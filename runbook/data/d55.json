@@ -4,7 +4,7 @@
   "phase": "p10",
   "title": "Grounding and provenance",
   "tagline": "An answer you can check: claims tied to evidence, numbers tied to sources, and definitions that hold.",
-  "minutes": 55,
+  "minutes": 60,
   "why": "Most wrong answers that reach a customer or an executive look well sourced. The citation exists, the number has decimals, the chart renders. Testing these systems means checking support claim by claim, tracing each figure to its origin, and pinning definitions down before the model ever writes a query.",
   "objectives": [
     "Check whether a cited passage entails the claim attached to it, and say which of three citation failures you are looking at",

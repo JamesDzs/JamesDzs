@@ -333,7 +333,7 @@
         {
           "t": "code",
           "lang": "text",
-          "title": "Engine metrics during a promo ramp, one triage replica, max-num-seqs 64 (about 300 output tokens per request)",
+          "title": "Engine metrics during a promo ramp, one triage replica, max-num-seqs 64 (about 300 output tokens per request: a label and a short summary)",
           "code": "time   req/s running waiting kv_use queue_p50 ttft_p50 ttft_p99 itl_p50 gen_tok/s\n10:00    2      13       0   0.17     0.01s    0.19s    0.41s   22 ms       590\n10:05    4      31       0   0.42     0.01s    0.21s    0.55s   26 ms     1,190\n10:10    7      64       3   0.86     0.12s    0.40s    1.40s   31 ms     2,060\n10:11    8      64      34   0.86     2.40s    2.70s    5.60s   31 ms     2,060\n10:12    8      64     102   0.86     9.80s   10.10s   15.30s   31 ms     2,060",
           "notes": [
             "Running stops at 64, the max-num-seqs cap. KV usage is 0.86, so the cap binds before memory does.",
@@ -509,7 +509,7 @@
               "cost": [
                 "Per-user speed limited by memory bandwidth"
               ],
-              "choose": "Choose this for busy pools with short outputs, like Relay's triage, which writes about 40 tokens of JSON."
+              "choose": "Choose this for busy pools that run full batches at peak, like Relay's triage pool."
             }
           ]
         },
@@ -555,7 +555,7 @@
         },
         {
           "t": "check",
-          "q": "Relay enables speculative decoding on the triage pool, which runs near 60 concurrent sequences and writes about 40 output tokens per request. ITL p50 rises slightly and throughput falls. What is the most likely reason?",
+          "q": "Relay enables speculative decoding on the triage pool, which runs near 60 concurrent sequences at peak. ITL p50 rises slightly and throughput falls. What is the most likely reason?",
           "options": [
             "The draft model has corrupted the target model's outputs",
             "Prefix caching is now disabled by the speculation setting",
@@ -563,7 +563,7 @@
             "The KV cache has been switched to a lower-precision format"
           ],
           "answer": 2,
-          "explain": "Speculation pays off when decode leaves the GPU underused, which happens at low concurrency. At 60 sequences per step the GPU is busy, and with only 40 output tokens there is little decode time to save. Turn it off for this pool."
+          "explain": "Speculation pays off when decode leaves the GPU underused, which happens at low concurrency. At 60 sequences per step the GPU is already busy, so checking draft tokens competes with real work. Turn it off for this pool, or enable it only for low-load routes."
         }
       ]
     }
@@ -1086,19 +1086,19 @@
     {
       "id": "d32-x2",
       "title": "Design review: which speedups for triage?",
-      "brief": "Finance asks the team to serve triage with fewer GPUs. A proposal enables speculative decoding and 4-bit weights together. Facts: triage prompts average 2,400 tokens, of which 2,000 are shared instructions; outputs average 40 tokens of JSON; peak is about 60 concurrent sequences per replica; a misrouted ticket costs a human handoff, so misroute rate must not rise.",
+      "brief": "Finance asks the team to serve triage with fewer GPUs. A proposal enables speculative decoding and 4-bit weights together. Facts: triage prompts average 2,400 tokens, of which 2,000 are shared instructions; outputs average 300 tokens, a label plus a short summary; peak is about 60 concurrent sequences per replica; a misrouted ticket costs a human handoff, so misroute rate must not rise.",
       "steps": [
         {
-          "q": "Where does most of the GPU work for triage go?",
+          "q": "What do you measure first?",
           "options": [
-            "Decode, since every output token is sequential",
-            "Prefill, since prompts are 60 times longer than outputs",
-            "Neither, since queueing dominates at all loads",
-            "Tokenization, since prompts are long"
+            "Average eval accuracy with 4-bit weights",
+            "How GPU time splits between prefill and decode at peak",
+            "Speculative decoding speed at four concurrent requests",
+            "Peak throughput with max-num-seqs set to 256"
           ],
           "answer": 1,
-          "explain": "With 2,400 input and 40 output tokens per request, prefill does most of the work. Speculation only speeds decode, so its ceiling for this route is small even before considering the busy batches.",
-          "reveal": "A profile of one replica at peak shows about two thirds of GPU step time spent on prefill tokens. Decode steps are shared by up to 60 sequences, so each request adds little decode work."
+          "explain": "Each speedup attacks one phase, so you need to know which phase the pool spends its time on before ranking them. A low-load speculation test or a peak throughput number answers a question this pool does not have, and an average accuracy hides category losses.",
+          "reveal": "A profile of one replica at peak shows about two thirds of GPU step time spent on prefill tokens. Decode steps are shared by up to 60 sequences, so each request's 300 output tokens add less GPU time than its 2,400-token prompt."
         },
         {
           "q": "What do you try first?",
@@ -1109,7 +1109,7 @@
             "A shorter max-model-len"
           ],
           "answer": 1,
-          "explain": "Most of every prompt is identical instructions, so prefix caching can skip most prefill for free. It needs only a stable layout and a check of the hit-rate metric. Speculation targets the small decode share, and 4-bit weights carry quality risk.",
+          "explain": "Most of every prompt is identical instructions, so prefix caching can skip most prefill for free. It needs only a stable layout and a check of the hit-rate metric. Speculation targets the smaller decode share, at peak concurrency where it struggles, and 4-bit weights carry quality risk.",
           "reveal": "The current prompt puts the ticket ID on line 1. After moving it, the hit rate is 0.71 and prefill p50 falls from 0.26 s to 0.09 s."
         },
         {
@@ -1133,7 +1133,7 @@
             "No changes, because every speedup has a risk"
           ],
           "answer": 1,
-          "explain": "The layout fix removes most prefill at no quality risk, and 8-bit adds concurrency with flat misroutes. Speculation targets a small decode share at high concurrency, and 4-bit failed the category check."
+          "explain": "The layout fix removes most prefill at no quality risk, and 8-bit adds concurrency with flat misroutes. Speculation targets the smaller decode share at peak concurrency, and 4-bit failed the category check."
         }
       ],
       "debrief": "The proposal reached for the two most talked-about speedups without asking which phase dominated. Triage is prefill-heavy with a long shared prefix, so the free layout fix gave the biggest gain. 8-bit weights passed a per-category eval and freed memory for more sequences; 4-bit failed on one category the average would have hidden. The lesson: name the phase, check the precondition metric, and evaluate quality by category before counting any speedup in a capacity plan."

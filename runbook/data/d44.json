@@ -501,11 +501,11 @@
           "t": "code",
           "lang": "text",
           "title": "Triage accuracy before and after distillation",
-          "code": "slice              n    base-8B  student-8B  teacher\nshipping         412     71%       93%        94%\nreturns          305     68%       91%        92%\nbilling          198     64%       88%        90%\naccount_access   121     59%       84%        88%\nrare_other        64     41%       52%        79%\n-- regression suite --\njson_valid       500     97%      99.6%       99%\ngeneral_instr    200     82%       66%         -\n-- fresh set, tickets from the month after training --\nall_slices       300     66%       74%        90%",
+          "code": "slice              n    base-8B  student-8B  teacher\nshipping         412     71%       93%        94%\nreturns          305     68%       91%        92%\nbilling          198     64%       88%        90%\naccount_access   121     59%       84%        88%\nrare_other        64     41%       52%        79%\n-- regression suite --\njson_valid       500     97%      99.6%       99%\ngeneral_instr    200     82%       66%         -\n-- fresh set, tickets from the month after training --\nall_slices       300     66%       86%        90%",
           "notes": [
             "The four large slices nearly reach the teacher. The 64 rare tickets do not: 52 percent against 79.",
             "Valid JSON went up while general instruction following fell from 82 to 66: the student is narrower than the base.",
-            "On the fresh set the gain shrinks from over 20 points on the large slices to 8 overall. Check for near-duplicate tickets shared between train and eval.",
+            "On the fresh set the student still leads the base by 20 points and trails the teacher by 4, in line with the weighted eval rows (about 88 against 91), so the eval gains are not an artifact of leakage. If this row had collapsed, the first suspect would be near-duplicate tickets shared between train and eval.",
             "A ship decision reads every row: send the four large slices to the student, keep rare tickets on the teacher."
           ]
         },
@@ -539,7 +539,7 @@
             "Retrain with more epochs until rare_other matches the teacher"
           ],
           "answer": 1,
-          "explain": "The student matches the teacher closely on the high-volume slices, where the cost saving is, and falls far short on rare tickets. Routing by slice keeps quality and still saves most of the cost. More epochs would deepen the memorization the fresh set already hints at."
+          "explain": "The student matches the teacher closely on the high-volume slices, where the cost saving is, and falls far short on rare tickets. Routing by slice keeps quality and still saves most of the cost. The fresh set confirms the gain holds on later tickets, and more epochs would only push the student toward memorizing its sample."
         }
       ]
     }
@@ -946,7 +946,7 @@
           "Narrow data overwrote general skills"
         ],
         [
-          "Replies repeat a training sentence word for word",
+          "Replies reuse a stock line common in the training data",
           "A templated phrase dominates the training data"
         ],
         [

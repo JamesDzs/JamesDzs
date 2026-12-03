@@ -1,0 +1,1288 @@
+{
+  "id": "d57",
+  "day": 57,
+  "phase": "p10",
+  "title": "Multimodal systems: images, video, voice",
+  "tagline": "Models that see, hear and generate media: the contract at the boundary, what it costs, and how it fails.",
+  "minutes": 62,
+  "why": "Media features fail in ways text features do not: a bill that triples because photos went up at full resolution, a video job that never finishes, a voice agent that talks over the caller. Each has a precise cause at the boundary between your code and the model. Knowing that boundary is how you test, cost and debug these systems without touching the model itself.",
+  "objectives": [
+    "Read a provider's modality contract and estimate what an image costs before sending it",
+    "Choose between a text extraction pipeline and a vision model for a document task",
+    "Design a vision step that returns what is visible, how much, and how sure, and routes exceptions",
+    "Integrate a video or image generation job asynchronously, with polling or callbacks, storage and provenance",
+    "Break a voice turn into its latency budget and tell a turn-detection fault from a slow model"
+  ],
+  "lessons": [
+    {
+      "id": "d57-l1",
+      "title": "Input and output are separate capabilities",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **modality** is a kind of content: text, image, audio, video. Understanding a modality and generating it are separate capabilities. A model that reads photos and video may only write text, and a video generator may read nothing but a prompt and a few reference images. \"Multimodal\" on a model card tells you neither."
+        },
+        {
+          "t": "p",
+          "text": "So write down the **modality contract** at each boundary you call: accepted input types, maximum sizes and durations, output types, the controls you can set, and how each is billed. Then route on it. Your LiteLLM gateway from day 35 should never fall back from a vision-capable model to one that silently drops the image."
+        },
+        {
+          "t": "compare",
+          "caption": "How three providers count an image (current documentation, details vary by model)",
+          "columns": [
+            "",
+            "Anthropic",
+            "OpenAI",
+            "Google Gemini"
+          ],
+          "rows": [
+            [
+              "Unit",
+              "28-pixel patches",
+              "32-pixel patches, or 512-pixel tiles on older models",
+              "258 tokens per small image or per 768-pixel tile"
+            ],
+            [
+              "Size control",
+              "Downscaled to a per-model long-edge and token cap",
+              "A `detail` setting plus per-model limits",
+              "A `media_resolution` setting on newer models"
+            ],
+            [
+              "What raises cost",
+              "Higher-resolution tiers allow up to several times more tokens",
+              "High or original detail on large images",
+              "More tiles from larger images"
+            ],
+            [
+              "What you control",
+              "Resize before upload",
+              "Resize and choose detail",
+              "Resize and choose resolution"
+            ]
+          ],
+          "verdict": "Do not memorize the formulas. Estimate per image from the current docs, then resize to what the task needs."
+        },
+        {
+          "t": "p",
+          "text": "One concrete case from Anthropic's documentation: an image costs about width over 28 times height over 28 visual tokens, so a 1000 by 1000 image is 36 times 36, or 1,296 tokens. On a high-resolution tier, a large photo can reach the cap of about 4,800, nearly four times as much. A receipt read at 1000 pixels rarely needs more."
+        },
+        {
+          "t": "h",
+          "text": "Documents and screenshots"
+        },
+        {
+          "t": "tradeoff",
+          "title": "Reading a document",
+          "options": [
+            {
+              "name": "Text extraction pipeline",
+              "gain": [
+                "Exact characters and coordinates",
+                "Cheap per page at volume",
+                "Output is easy to validate"
+              ],
+              "cost": [
+                "Loses meaning carried by layout or images",
+                "Breaks on unusual layouts and handwriting"
+              ],
+              "choose": "Choose this when documents are text-heavy, layouts repeat, and you need exact values: invoices, statements, forms."
+            },
+            {
+              "name": "Vision model on the page image",
+              "gain": [
+                "Reads charts, stamps and layout",
+                "Handles variety without templates"
+              ],
+              "cost": [
+                "More tokens per page",
+                "Can misread or invent a digit with confidence"
+              ],
+              "choose": "Choose this for screenshots, charts and messy one-off documents, and as a fallback when extraction fails validation."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Text extraction means OCR services such as AWS Textract or Google Document AI, or open parsers such as Docling, that return text with positions. Many teams run both: extraction first, a validator on the result, and a vision model only on pages that fail. Day 55's lineage record still applies; keep the page and crop each value came from."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Relay vision calls, before and after a mobile app release",
+          "code": "date        calls   avg_px        avg_in_tokens  cost_index\n2026-11-24  8,410   1024x768             1,102        1.00\n2026-11-25  8,377   1024x768             1,098        1.00\n2026-11-26  8,502   4032x3024            4,688        4.25\n2026-11-27  8,455   4032x3024            4,701        4.27\n\nrelease 2026-11-26: app v5.2 \"upload original photo for better quality\"",
+          "notes": [
+            "Call volume is flat. Tokens per call rose about 4.3 times on the day of the app release.",
+            "The provider downscaled the photos, so the cost stopped at its cap instead of growing with all 12 megapixels.",
+            "Uploads are also larger and slower, so latency rose with cost."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Vision cost spikes with flat traffic",
+          "text": "Chart input tokens per call next to image dimensions. If tokens track pixels, a client started sending larger images or a setting moved to high detail. Resize on the server before the model call, to the smallest size that keeps the task accurate on your eval set."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A fallback that drops the image",
+          "text": "A route falls back to a text-only model during an outage. The request succeeds, the image is ignored, and Relay answers \"I can't see any damage\". Mark routes with their modality contract and refuse fallbacks that do not match it."
+        },
+        {
+          "t": "check",
+          "q": "A model accepts images and video as input. What does that tell you about generating images with it?",
+          "options": [
+            "It can generate images at the same resolutions it reads",
+            "It can generate images, but only from reference inputs",
+            "Nothing; generation is a separate capability to check",
+            "It can generate video frames but not still images"
+          ],
+          "answer": 2,
+          "explain": "Input understanding and output generation are recorded separately on every serious model card. Assuming the reverse is the common confusion behind \"multimodal\" in product names."
+        }
+      ]
+    },
+    {
+      "id": "d57-l2",
+      "title": "Vision in a workflow: evidence, not proof",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A photo in a workflow is evidence for a decision, not the decision. Estimating from a photo is two uncertain tasks: **recognition**, what is visible, and **quantification**, how much of it there is. Food logging apps such as Cal AI and MyFitnessPal's meal scanner, and insurance damage tools such as Tractable, all face both."
+        },
+        {
+          "t": "p",
+          "text": "Relay's restaurant deployment meets this daily. A guest sends a photo of a delivery order and says two tacos are missing. Recognition can be right, these are tacos, while quantification is wrong because the box lid hides half the tray. Portion, recipe and hidden items change the answer even when the label is correct."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "Structured output from the vision step",
+          "code": "{\n  \"claim_id\": \"C-30981\", \"order_id\": \"55120\",\n  \"expected\": [{\"item\": \"carnitas taco\", \"qty\": 3}, {\"item\": \"elote\", \"qty\": 1}],\n  \"observed\": [\n    {\"item\": \"carnitas taco\", \"qty_visible\": 1, \"qty_range\": [1, 3],\n     \"confidence\": 0.62, \"evidence\": \"tray half covered by lid\"},\n    {\"item\": \"elote\", \"qty_visible\": 1, \"qty_range\": [1, 1], \"confidence\": 0.93}\n  ],\n  \"image_quality\": {\"occlusion\": true, \"blur\": false, \"angle\": \"oblique\"},\n  \"request_more\": \"photo of the open tray from above\",\n  \"decision\": \"none\"\n}",
+          "notes": [
+            "`qty_range` keeps the quantity uncertainty that a single number would hide.",
+            "Image quality flags are separate from item confidence, so the cause of uncertainty is visible.",
+            "`decision` is empty on purpose. A policy step decides, using the evidence and the order record."
+          ]
+        },
+        {
+          "t": "flow",
+          "title": "From photo to refund decision",
+          "steps": [
+            {
+              "actor": "Guest",
+              "label": "Sends a photo with the claim",
+              "detail": "The app resizes the photo before upload.",
+              "fail": "A full-resolution upload costs four times as much and adds seconds."
+            },
+            {
+              "actor": "Model",
+              "label": "Checks image quality",
+              "detail": "Flags occlusion, blur, angle and whether it shows the right order.",
+              "fail": "A photo of a different order is assessed as if it were this one."
+            },
+            {
+              "actor": "Model",
+              "label": "Lists visible items with quantity ranges",
+              "detail": "Compares with the order's expected items.",
+              "fail": "States \"1 of 3\" as fact when the lid hides the rest."
+            },
+            {
+              "actor": "API",
+              "label": "Asks for another angle when quality is low",
+              "detail": "One targeted request, at most once.",
+              "fail": "Asking repeatedly frustrates the guest and invites edited photos."
+            },
+            {
+              "actor": "Policy",
+              "label": "Decides or routes",
+              "detail": "Within the refund domain from day 56, a clear shortfall refunds; anything else goes to staff with the evidence.",
+              "fail": "A low-confidence estimate refunds automatically."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "What the vision step returns",
+          "options": [
+            {
+              "name": "A single answer",
+              "gain": [
+                "Simple to consume",
+                "Easy to show the guest"
+              ],
+              "cost": [
+                "Hides which part was uncertain",
+                "Wrong quantities look as sure as right ones"
+              ],
+              "choose": "Choose this when the downstream action is cheap and a person sees every result."
+            },
+            {
+              "name": "Structured evidence with ranges and flags",
+              "gain": [
+                "Policy can act on the uncertain part",
+                "Exceptions route with their reason"
+              ],
+              "cost": [
+                "More schema to maintain",
+                "Confidence values need calibration"
+              ],
+              "choose": "Choose this when the output drives money or safety: refunds, claims, nutrition advice."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Confidence values from a vision model are not calibrated by default. Measure them: label a few hundred real claim photos with true quantities, then check how often a 0.9 item is right. Track recognition accuracy and quantity accuracy separately, because they fail for different reasons and need different fixes."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A confident estimate that is wrong on quantity",
+          "text": "Models name items well and count poorly when items overlap or are partly hidden. A refund flow that trusts counts above a single confidence threshold will pay on cropped or covered photos. Gate quantity on image quality flags, not on the item's label confidence."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Disputed photo decisions",
+          "text": "Pull the stored photo, the structured output and the order record for each disputed case. Sort by image quality flags. If most disputes have occlusion or oblique angles, the fix is the \"another angle\" step and routing, not a stronger model."
+        },
+        {
+          "t": "reveal",
+          "prompt": "On 300 labeled claim photos, item recognition is 94 percent correct and quantity is 71 percent correct. Where do you spend effort first?",
+          "answer": "On quantity, and mostly outside the model: require an overhead photo of the open container, flag occlusion, and route unclear counts to staff. Recognition is already good enough that a better model would mainly improve the part that is not hurting you."
+        }
+      ]
+    },
+    {
+      "id": "d57-l3",
+      "title": "Generating images and video",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Treat image and video generation as a long **asynchronous job**. You submit a request, receive a task id, and later learn the result by polling or through a **callback**, an HTTP request the provider sends to your URL when the status changes. Runway's API documents this lifecycle, and its docs say a job takes from seconds to minutes depending on the model and duration."
+        },
+        {
+          "t": "flow",
+          "title": "One generation job, end to end",
+          "steps": [
+            {
+              "actor": "API",
+              "label": "Validates and submits the request",
+              "detail": "Checks prompt length, ratio and duration against the model's contract, stores a job row, sends the request with an idempotency guard.",
+              "fail": "A retry after a timeout submits a second paid job."
+            },
+            {
+              "actor": "Provider",
+              "label": "Returns a task id",
+              "detail": "The job is queued, throttled behind your rate limit, or running.",
+              "fail": "Nothing is returned on a network error, so the job row has no task id."
+            },
+            {
+              "actor": "Worker",
+              "label": "Polls with backoff or waits for a callback",
+              "detail": "ModelArk, for example, accepts a callback URL and retries delivery a few times.",
+              "fail": "The callback endpoint is unreachable, and nobody polls as a backstop."
+            },
+            {
+              "actor": "Worker",
+              "label": "Downloads and stores the output",
+              "detail": "Provider output URLs expire, within a day or two at Runway and ModelArk.",
+              "fail": "The product links to the provider URL, which 404s the next day."
+            },
+            {
+              "actor": "Worker",
+              "label": "Records provenance and runs checks",
+              "detail": "Stores prompt, references, seed, model id and any content credentials, then runs automatic checks.",
+              "fail": "Nobody can say which inputs produced a published asset."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "How your service waits",
+          "options": [
+            {
+              "name": "Synchronous call",
+              "gain": [
+                "Simplest code",
+                "Result in the same request"
+              ],
+              "cost": [
+                "HTTP and worker timeouts cut off long jobs",
+                "A slow job holds a connection"
+              ],
+              "choose": "Choose this only for fast image calls that finish well inside your timeout."
+            },
+            {
+              "name": "Asynchronous job with a callback",
+              "gain": [
+                "No held connections",
+                "Survives restarts with a stored task id"
+              ],
+              "cost": [
+                "A public endpoint to secure and verify",
+                "Missed callbacks need a polling backstop"
+              ],
+              "choose": "Choose this for video, batches, and any job that can run for minutes."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "Two job states as a worker sees them (abridged)",
+          "code": "{\"id\": \"task_7f1c\", \"status\": \"THROTTLED\", \"createdAt\": \"2026-12-01T09:00:04Z\"}\n\n{\"id\": \"task_9a20\", \"status\": \"FAILED\",\n \"failure\": \"Prompt or input flagged by content moderation\",\n \"failureCode\": \"moderation_flagged\",\n \"createdAt\": \"2026-12-01T09:01:10Z\"}",
+          "notes": [
+            "Throttled is not an error: the job waits behind your rate limit. A dashboard that shows it as stuck sends people chasing nothing.",
+            "At Runway, moderation shows up as a failed task, not an HTTP error, and a moderated generation costs the same as a successful one.",
+            "Google's Veo documentation for the Gemini API says a video blocked by safety filters is not charged. Read the contract; the same failure costs differently by provider."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Control and consistency"
+        },
+        {
+          "t": "compare",
+          "caption": "Ways to steer a generation",
+          "columns": [
+            "",
+            "Text prompt alone",
+            "Reference-conditioned"
+          ],
+          "rows": [
+            [
+              "Inputs",
+              "A description",
+              "Description plus images, frames, video or audio clips"
+            ],
+            [
+              "Good for",
+              "Exploration, mood boards",
+              "A specific product, character, style or first and last frame"
+            ],
+            [
+              "Consistency across shots",
+              "Poor; details drift",
+              "Better; identity and style carry over"
+            ],
+            [
+              "Costs",
+              "Cheap to start, many retries",
+              "Prepared references, rights to use them, stricter input rules"
+            ],
+            [
+              "Examples",
+              "Any text-to-image or text-to-video call",
+              "Veo reference images, Seedance omni reference, Runway reference media"
+            ]
+          ],
+          "verdict": "Use references whenever the output must match something real or stay consistent across shots."
+        },
+        {
+          "t": "p",
+          "text": "A **seed** fixes the random starting point, so the same seed and settings usually give a similar result on the same model version. It helps reproduce a candidate, not keep a character consistent across different prompts. Cost is quoted per image or per second of video, so a 300-product catalog with three 8-second candidates each is 7,200 seconds of video before any retries."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Getting a usable asset",
+          "options": [
+            {
+              "name": "Generate many and select",
+              "gain": [
+                "Parallel, fast wall-clock time",
+                "Good for broad exploration"
+              ],
+              "cost": [
+                "Pays for every rejected candidate",
+                "Selection needs checks or a person"
+              ],
+              "choose": "Choose this when many assets are needed and acceptance can be checked cheaply, such as thumbnails."
+            },
+            {
+              "name": "Iterate on one",
+              "gain": [
+                "Converges on a precise result",
+                "Fewer total generations"
+              ],
+              "cost": [
+                "Sequential, slow wall-clock time",
+                "Edits can change unrelated details"
+              ],
+              "choose": "Choose this for one hero asset with exact requirements, such as a campaign shot."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Provenance has two mechanisms. **C2PA content credentials** attach a signed manifest describing origin and edits; a hash binds it to the exact file, and stripping the metadata removes it unless a watermark or fingerprint can recover it. **SynthID** embeds an imperceptible watermark that Google says survives cropping and compression; Veo output carries it. Many platforms strip metadata on upload, so check after publishing."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A video job sits in processing",
+          "text": "Read the provider's status, not your own. Throttled means wait. Running past the provider's stated range means check its status page and your job's expiry setting. A job that is done at the provider while yours says processing means your callback or poller failed: reconcile by polling all open task ids."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A character changes appearance between shots",
+          "text": "Each shot generated from text alone samples a new face, outfit or product detail. Generate a reference set once, pass it to every shot, and use the last frame of one shot as the first frame of the next where the model supports it."
+        },
+        {
+          "t": "check",
+          "q": "A moderated video job fails at a provider that bills moderated jobs. Your worker retries failed jobs three times automatically. What happens?",
+          "options": [
+            "Nothing; failed jobs are free to retry",
+            "You pay for four identical rejections and risk account suspension",
+            "The provider relaxes moderation on the third attempt",
+            "The job succeeds once the rate limit clears"
+          ],
+          "answer": 1,
+          "explain": "Moderation failures are deterministic for the same input, so retrying repeats the charge and the rejection. Runway warns that repeated moderated requests can suspend an account. Retry only transient failures, and route moderation failures to a person."
+        }
+      ]
+    },
+    {
+      "id": "d57-l4",
+      "title": "Voice and real time",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A voice agent is built one of two ways. A **cascaded** pipeline runs speech to text, then a language model, then text to speech. A **speech-to-speech** model takes audio in and produces audio out in one model, such as OpenAI's Realtime API or Gemini Live. Frameworks such as LiveKit Agents and Pipecat orchestrate either, and ElevenLabs Agents offers both a configurable cascade and a speech-to-speech option."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Choosing the voice architecture",
+          "options": [
+            {
+              "name": "Cascaded pipeline",
+              "gain": [
+                "Swap each part independently",
+                "Text transcript at every step for logs, evals and rails",
+                "Reuse your existing text agent and tools"
+              ],
+              "cost": [
+                "Latency adds up across three stages",
+                "Tone and emphasis are lost in the transcript"
+              ],
+              "choose": "Choose this when you need control, auditability and your existing guardrails, such as Relay taking orders."
+            },
+            {
+              "name": "Speech-to-speech model",
+              "gain": [
+                "Lower and steadier latency",
+                "Hears tone and can respond in kind"
+              ],
+              "cost": [
+                "Fewer places to insert checks",
+                "One vendor for the whole turn"
+              ],
+              "choose": "Choose this when conversational feel matters most and the action surface is small."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "trace",
+          "title": "One turn on Relay's restaurant phone line (cascaded)",
+          "code": "t=0       caller stops speaking\nt=900ms   end of turn declared (silence timeout 900ms)\nt=1060ms  STT final transcript\nt=1640ms  LLM first token (via LiteLLM)\nt=1700ms  first sentence complete, sent to TTS\nt=1930ms  TTS first audio byte\nt=2010ms  audio starts playing to caller\n\nturn latency 2010ms\n  endpointing 900  STT 160  LLM 580  sentence 60  TTS 230  transport 80",
+          "notes": [
+            "The stages sum to 2,010 ms, and the largest is waiting to decide the caller has finished.",
+            "Streaming the LLM output to TTS sentence by sentence keeps the \"sentence\" stage at 60 ms.",
+            "A faster model would save part of 580 ms. Better turn detection could save more of the 900."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Turn detection decides when the caller has finished. **Voice activity detection** (VAD) hears silence; a short silence timeout makes the agent fast and makes it cut in when a caller pauses mid-sentence. LiveKit documents a turn detector model that uses the meaning of the words as well as the audio, and dynamic endpointing that adapts the wait to each caller."
+        },
+        {
+          "t": "p",
+          "text": "**Barge-in** is the caller interrupting the agent. The agent must stop speaking quickly, discard the unspoken text, and keep only what was actually said in its history. LiveKit and the speech-to-speech APIs handle this by default, and a single utterance marked uninterruptible will talk over anyone. Echo from a speakerphone can also trigger false interruptions."
+        },
+        {
+          "t": "compare",
+          "caption": "Evaluating media outputs",
+          "columns": [
+            "",
+            "What to measure",
+            "How"
+          ],
+          "rows": [
+            [
+              "Voice transcripts",
+              "Word error rate on names, addresses, menu items",
+              "Recorded calls with reference transcripts; Whisper or another model as a baseline"
+            ],
+            [
+              "Voice turns",
+              "Latency p50 and p95 per stage, overlap time, false barge-ins",
+              "Timestamps per stage in the trace"
+            ],
+            [
+              "Voice tasks",
+              "Orders placed correctly end to end",
+              "Simulated callers with scripts and noise"
+            ],
+            [
+              "Images and video",
+              "Matches the brief, references kept, no artifacts",
+              "Rubric with pairwise human ratings, plus automatic checks of ratio, duration and credentials"
+            ],
+            [
+              "Vision estimates",
+              "Recognition and quantity accuracy, calibration",
+              "Labeled photos, scored separately"
+            ]
+          ],
+          "verdict": "Measure each stage on its own and the task end to end; a good average score can hide a stage that fails on one kind of input."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A voice agent talks over the caller",
+          "text": "Line up caller speech and agent speech on one timeline. If the agent starts while the caller is mid-sentence, the endpointing is too eager. If the agent keeps speaking after the caller starts, interruptions are disabled or the audio buffer is not cleared. If interruptions fire when nobody spoke, look for echo."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Testing voice with clean, scripted audio",
+          "text": "Agents pass every test read aloud in a quiet room. Real callers pause, correct themselves, talk over background noise and spell street names. Build the eval set from recorded calls, with consent, and include hesitations and noise."
+        },
+        {
+          "t": "check",
+          "q": "In the trace above, which change most reduces turn latency without making the agent cut callers off?",
+          "options": [
+            "Use a turn detector that judges whether the sentence is finished",
+            "Lower the silence timeout from 900 ms to 200 ms",
+            "Switch the LLM to a smaller, faster model",
+            "Wait for the full LLM reply before starting TTS"
+          ],
+          "answer": 0,
+          "explain": "Endpointing is the largest stage. A semantic turn detector ends confident turns early and waits on unfinished sentences. A 200 ms timeout is faster and cuts in at every pause, and a smaller model saves only part of the 580 ms."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Vision cost spikes because full-resolution images are sent",
+      "causes": [
+        "A client began uploading original photos",
+        "A detail or resolution setting moved up"
+      ],
+      "look": "Input tokens per call next to image dimensions, by client version and day.",
+      "confirm": "Tokens per call rise with pixels while call volume stays flat.",
+      "fix": "Resize on the server to the smallest size that holds accuracy on your eval set."
+    },
+    {
+      "symptom": "A confident estimate that is wrong on quantity",
+      "causes": [
+        "Items hidden or overlapping in the photo",
+        "Label confidence used as quantity confidence"
+      ],
+      "look": "Image quality flags and quantity ranges on disputed cases.",
+      "confirm": "Wrong counts cluster on occluded or oblique photos.",
+      "fix": "Ask for one more angle, gate counts on quality flags, route unclear counts with evidence."
+    },
+    {
+      "symptom": "A video job sits in processing or is rejected by a content filter",
+      "causes": [
+        "Throttled behind your rate limit",
+        "Moderation failure shown as a failed task",
+        "Missed callback"
+      ],
+      "look": "The provider's task status and failure code, and your callback logs.",
+      "confirm": "Provider says throttled, failed with a moderation code, or done while your row says processing.",
+      "fix": "Wait on throttled, route moderation failures without retrying, reconcile open tasks by polling."
+    },
+    {
+      "symptom": "A character changes appearance between shots",
+      "causes": [
+        "Each shot generated from text alone",
+        "References not passed to every shot"
+      ],
+      "look": "The stored inputs for each shot: references, first frame, seed, model id.",
+      "confirm": "Drifting shots lack the reference set or used a different model version.",
+      "fix": "One reference set for all shots, chained first and last frames where supported."
+    },
+    {
+      "symptom": "Generated media links return 404 a day later",
+      "causes": [
+        "The product links to provider output URLs, which expire"
+      ],
+      "look": "Where published asset URLs point.",
+      "confirm": "The host is the provider's storage and the asset is older than a day or two.",
+      "fix": "Download every output to your own storage when the job succeeds."
+    },
+    {
+      "symptom": "Duplicate paid generations for one request",
+      "causes": [
+        "A timeout on submit triggered a blind retry",
+        "Two workers both resumed the same job"
+      ],
+      "look": "Job rows and provider task ids per request id.",
+      "confirm": "Two task ids share one request id with close timestamps.",
+      "fix": "Store the job before submitting, guard with an idempotency key, and look up before retrying."
+    },
+    {
+      "symptom": "A voice agent talks over the caller",
+      "causes": [
+        "Silence timeout too short for natural pauses",
+        "Interruptions disabled on some speech",
+        "Echo triggering false turns"
+      ],
+      "look": "A timeline of caller and agent speech for affected calls.",
+      "confirm": "Agent speech starts while the caller is mid-sentence, or continues after barge-in.",
+      "fix": "Use a semantic turn detector or adaptive endpointing, keep interruptions on, enable echo cancellation."
+    },
+    {
+      "symptom": "Callers wait two seconds or more after they stop speaking",
+      "causes": [
+        "Long fixed endpointing delay",
+        "TTS waits for the full LLM reply"
+      ],
+      "look": "Per-stage timestamps in the turn trace.",
+      "confirm": "One stage dominates the sum, usually endpointing or a non-streaming hop.",
+      "fix": "Stream sentence by sentence to TTS and fix the dominant stage first."
+    },
+    {
+      "symptom": "Invoice totals extracted by the vision model are off by a digit",
+      "causes": [
+        "The model misread a dense or low-resolution page",
+        "No validation against line items"
+      ],
+      "look": "The page crop for the value and the sum of line items.",
+      "confirm": "Line items do not add up to the stated total in the output.",
+      "fix": "Extract text first, validate sums, and send only failing pages to vision."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Modality",
+      "def": "A kind of content a model handles: text, image, audio or video. Input and output modalities are listed separately."
+    },
+    {
+      "term": "Modality contract",
+      "def": "The accepted inputs, size and duration limits, outputs, controls and billing units at one model or service boundary."
+    },
+    {
+      "term": "Visual tokens",
+      "def": "The units an image is billed in after the provider resizes it into patches or tiles."
+    },
+    {
+      "term": "Text extraction",
+      "def": "OCR or parsing that returns a document's characters and positions, without a generative model."
+    },
+    {
+      "term": "Reference conditioning",
+      "def": "Guiding generation with images, frames, video or audio in addition to a text prompt, to keep identity or style."
+    },
+    {
+      "term": "Seed",
+      "def": "A number that fixes the random starting point of a generation, making results repeatable on the same model and settings."
+    },
+    {
+      "term": "Callback",
+      "def": "An HTTP request a provider sends to your URL when a job's status changes, instead of you polling."
+    },
+    {
+      "term": "C2PA content credentials",
+      "def": "A signed manifest attached to media describing its origin and edits, bound to the exact content by a hash."
+    },
+    {
+      "term": "SynthID",
+      "def": "Google's imperceptible watermark embedded in generated images, audio, video and text, checked with a detector."
+    },
+    {
+      "term": "Cascaded voice pipeline",
+      "def": "Speech to text, then a language model, then text to speech, each a separate component."
+    },
+    {
+      "term": "Speech-to-speech model",
+      "def": "A single model that takes audio in and produces audio out, handling a conversational turn end to end."
+    },
+    {
+      "term": "Endpointing",
+      "def": "Deciding when a speaker has finished a turn, from silence, a turn detector model, or both."
+    },
+    {
+      "term": "Barge-in",
+      "def": "A caller speaking while the agent is talking; the agent should stop and keep only what it actually said."
+    }
+  ],
+  "apply": {
+    "title": "Price and time one media call in your own project",
+    "minutes": 20,
+    "steps": [
+      "Pick one image your project sends to a model. Record its dimensions and estimate its tokens from your provider's current vision docs.",
+      "Send it at full size and resized to 1000 pixels on the long edge. Compare reported input tokens and whether the answer changed.",
+      "If you call any generation API, write down its job states, whether it supports callbacks, and how long output URLs live. Check your code stores outputs.",
+      "If you have a voice prototype, log a timestamp at each stage for five turns and find which stage dominates."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d57-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "modality-contract"
+      ],
+      "diagnostic": true,
+      "q": "Your gateway routes an image question to a fallback model during an outage. The answer comes back fluent and says nothing about the image. What is the most likely cause?",
+      "options": [
+        "The image was too large and the provider compressed it",
+        "The fallback model accepts text only, and the image was dropped",
+        "The fallback model has a smaller context window",
+        "The image token count exceeded the rate limit"
+      ],
+      "answer": 1,
+      "explain": "A fluent answer that ignores the image points to a route whose input contract excludes images. Compression or resizing would still leave an image to describe, which is why the size answer is the tempting wrong one.",
+      "why": [
+        "A resized image is still seen; the answer would mention it.",
+        "",
+        "A short prompt with one image does not fill a context window.",
+        "A rate limit returns a 429, not a fluent answer."
+      ]
+    },
+    {
+      "id": "d57-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "vision-cost"
+      ],
+      "artifact": {
+        "lang": "log",
+        "title": "Vision calls per day",
+        "code": "date        calls   avg_px      avg_in_tokens\n2026-11-25  8,377   1024x768           1,098\n2026-11-26  8,502   4032x3024          4,688\n\nnote: provider downscales oversized images to its cap"
+      },
+      "q": "Cost per call quadrupled. What is the best fix?",
+      "options": [
+        "Switch to a cheaper model for all vision calls",
+        "Cache vision answers by image hash",
+        "Lower the max output tokens on vision calls",
+        "Resize images on the server before calling the model"
+      ],
+      "answer": 3,
+      "explain": "Input tokens rose with image size while call volume stayed flat, so cost follows pixels. Resizing to what the task needs restores the old cost. A cheaper model is tempting, and it still pays for the extra pixels and may lose accuracy.",
+      "why": [
+        "Lowers the price per token but keeps four times the tokens.",
+        "Guests send new photos; hits would be rare.",
+        "Input, not output, is what grew.",
+        ""
+      ]
+    },
+    {
+      "id": "d57-q03",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "documents",
+        "extraction"
+      ],
+      "context": "Relay's restaurant groups upload about 20,000 supplier invoices a month from a dozen suppliers with stable layouts. Totals feed food-cost reports that owners forward to accountants.",
+      "q": "Which approach fits best?",
+      "options": [
+        "A vision model reads every page and returns the fields",
+        "Text extraction with validation of sums, and a vision model only for pages that fail",
+        "Manual entry by staff, since accuracy matters",
+        "A vision model reads every page twice and keeps agreeing values"
+      ],
+      "answer": 1,
+      "explain": "Stable layouts and exact numbers favor extraction, which gives exact characters cheaply, and sum validation catches what it misreads. A vision model per page is tempting for its flexibility, and it costs more and can invent a digit with confidence.",
+      "why": [
+        "More tokens per page and a confident misread digit has no check.",
+        "",
+        "Accurate but expensive at 20,000 pages a month.",
+        "Doubles cost, and two reads can agree on the same misread."
+      ]
+    },
+    {
+      "id": "d57-q04",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "vision-workflow",
+        "uncertainty"
+      ],
+      "context": "Relay refunded a guest for two missing tacos after the vision step reported \"1 of 3 carnitas tacos visible, confidence 0.91\". The restaurant later showed all three were delivered. The photo shows the tray at an angle with the lid half closed.",
+      "q": "Which change addresses the cause?",
+      "options": [
+        "Raise the refund confidence threshold from 0.90 to 0.95",
+        "Switch to a larger and more capable vision model",
+        "Gate counts on image quality; ask for an overhead photo",
+        "Ask the guest to confirm the missing count in text"
+      ],
+      "answer": 2,
+      "explain": "The model named the item correctly and could not see the rest; the 0.91 described recognition, not the count. Quality flags catch occlusion whatever the label confidence. Raising the threshold is tempting, and the model would still be confident about what it could see.",
+      "why": [
+        "The confidence was about the item, so a higher bar would still pass.",
+        "No model can count tacos under a lid.",
+        "",
+        "The guest's own count is the claim being checked."
+      ]
+    },
+    {
+      "id": "d57-q05",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "async-jobs",
+        "generation"
+      ],
+      "context": "The online store wants a \"make a product video\" button. Generation takes from about a minute to several minutes. The API sits behind nginx with a 60-second timeout, and workers already consume a job queue.",
+      "q": "How should the button work?",
+      "options": [
+        "Raise the nginx timeout to ten minutes and call the provider synchronously",
+        "Call the provider from the browser directly with the API key",
+        "Retry the synchronous call until it finishes within 60 seconds",
+        "Enqueue a job, return a job id, and let a worker submit, receive the callback, and store the video"
+      ],
+      "answer": 3,
+      "explain": "A minutes-long job belongs in the queue the team already runs, with the result stored and the browser polling your own job status. Raising timeouts is tempting and holds connections and workers for minutes, and breaks on any restart.",
+      "why": [
+        "Long-held connections tie up workers and fail on restarts.",
+        "Exposes the provider key to every visitor.",
+        "Each retry submits another paid job and none will finish in 60 seconds.",
+        ""
+      ]
+    },
+    {
+      "id": "d57-q06",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "generation",
+        "moderation"
+      ],
+      "artifact": {
+        "lang": "log",
+        "title": "Video worker log",
+        "code": "10:02:14 job j_441 submit task_9a20\n10:03:40 task_9a20 FAILED failureCode=moderation_flagged\n10:03:41 job j_441 retry 1 submit task_9a51\n10:05:02 task_9a51 FAILED failureCode=moderation_flagged\n10:05:03 job j_441 retry 2 submit task_9a77"
+      },
+      "q": "What should the worker do differently?",
+      "options": [
+        "Stop retrying moderation failures and route the job to a person",
+        "Retry with exponential backoff instead of immediately",
+        "Retry on a different provider with a looser filter",
+        "Shorten the prompt and retry automatically"
+      ],
+      "answer": 0,
+      "explain": "A moderation failure is deterministic for the same inputs, so retries repeat the rejection and, at providers that bill them, the cost, and can put the account at risk. Backoff is the right fix for throttling, which is why it tempts here.",
+      "why": [
+        "",
+        "Backoff suits transient errors; this one repeats with the same inputs.",
+        "Shopping for a looser filter is a policy decision, not a retry rule.",
+        "Automatic prompt edits can change meaning and still fail."
+      ]
+    },
+    {
+      "id": "d57-q07",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "consistency",
+        "generation"
+      ],
+      "q": "Which of these help keep a character looking the same across shots? Select all that apply.",
+      "options": [
+        "Passing the same reference images to every shot",
+        "Using the last frame of one shot as the first frame of the next",
+        "Keeping the same model version for the whole sequence",
+        "Raising the output resolution of each shot",
+        "Generating each shot on a different model to compare"
+      ],
+      "answers": [
+        0,
+        1,
+        2
+      ],
+      "explain": "References and chained frames carry identity forward, and a single model version avoids style shifts between releases. Resolution changes detail, not identity, and mixing models makes drift worse."
+    },
+    {
+      "id": "d57-q08",
+      "type": "order",
+      "level": 1,
+      "tags": [
+        "voice",
+        "latency"
+      ],
+      "q": "Put the stages of one cascaded voice turn in order.",
+      "items": [
+        "The caller stops speaking",
+        "The turn detector declares the end of the turn",
+        "Speech to text returns the final transcript",
+        "The language model produces its first sentence",
+        "Text to speech returns the first audio",
+        "The caller hears the reply"
+      ],
+      "explain": "Each stage waits for the one before, so turn latency is their sum. Streaming lets later stages start on partial input, which is why the first sentence, not the full reply, goes to text to speech."
+    },
+    {
+      "id": "d57-q09",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "provenance"
+      ],
+      "q": "Match each provenance term to what it does.",
+      "pairs": [
+        [
+          "C2PA manifest",
+          "Signed statements about an asset's origin and edits"
+        ],
+        [
+          "Hard binding",
+          "A hash that ties the manifest to the exact content"
+        ],
+        [
+          "Soft binding",
+          "A watermark or fingerprint that helps find a manifest after stripping"
+        ],
+        [
+          "SynthID",
+          "An imperceptible watermark embedded in the generated media itself"
+        ]
+      ],
+      "explain": "Manifests and hard bindings prove what a file is while the metadata travels with it. Watermarks survive when metadata is stripped, which is why durable credentials pair the two."
+    },
+    {
+      "id": "d57-q10",
+      "type": "open",
+      "level": 2,
+      "tags": [
+        "voice",
+        "evaluation"
+      ],
+      "context": "Relay will take phone orders for restaurant groups with a cascaded voice agent built on LiveKit Agents.",
+      "q": "How would you evaluate it before launch?",
+      "rubric": [
+        "Recorded or realistic calls with pauses, corrections and noise, not clean scripts",
+        "Transcript accuracy on names, addresses and menu items",
+        "Per-stage latency at p50 and p95 from the trace",
+        "Turn-taking metrics: agent starts during caller speech, failure to stop on barge-in",
+        "End-to-end task success: orders placed correctly, with escalation when needed"
+      ],
+      "model": "Build a set from consented recorded calls and simulated callers with hesitations, corrections and kitchen noise. Measure word error rate on names, addresses and menu items, latency per stage at p50 and p95, how often the agent starts while the caller is mid-sentence or keeps talking after barge-in, and whether orders are placed correctly or escalated when they should be."
+    },
+    {
+      "id": "d57-q11",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "generation",
+        "selection"
+      ],
+      "q": "A restaurant group needs consistent thumbnails for 40 dishes by Friday, all in one approved style, built from the restaurant's own dish photos. Which approach fits?",
+      "options": [
+        "Iterate on each thumbnail by hand until it is perfect",
+        "Generate from text alone so the style stays fresh",
+        "Generate a few candidates per dish from the photo and a style reference, then select",
+        "Use a single seed for all 40 dishes to keep them alike"
+      ],
+      "answer": 2,
+      "explain": "Many assets with a cheap acceptance check suit generating several and selecting, and references keep the dish real and the style consistent. A shared seed is tempting, and it does not keep style across 40 different inputs.",
+      "why": [
+        "Forty hand iterations will not finish by Friday.",
+        "Text alone would misrepresent the real dishes.",
+        "",
+        "A seed fixes the random start, not the style across different inputs."
+      ]
+    },
+    {
+      "id": "d57-q12",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "voice",
+        "latency"
+      ],
+      "artifact": {
+        "lang": "trace",
+        "title": "One voice turn",
+        "code": "endpointing  900ms  (silence timeout)\nSTT final    160ms\nLLM TTFT     580ms\nsentence      60ms\nTTS first    230ms\ntransport     80ms\ntotal       2010ms"
+      },
+      "q": "Callers say the agent is slow to reply. Where do you start?",
+      "options": [
+        "Switch the LLM provider for a faster time to first token",
+        "Replace the TTS voice with a faster one",
+        "Move the servers closer to the callers",
+        "Turn detection, since endpointing is the largest stage"
+      ],
+      "answer": 3,
+      "explain": "Endpointing is 900 of 2,010 ms, about 45 percent, more than any other stage. A turn detector or adaptive endpointing attacks it without cutting callers off. The LLM is the tempting target because it is the most visible part, and it accounts for 580 ms.",
+      "why": [
+        "580 ms is real, and still smaller than the 900 ms spent waiting.",
+        "TTS is 230 ms, about an eighth of the turn.",
+        "Transport is 80 ms; moving servers saves little.",
+        ""
+      ]
+    }
+  ],
+  "drills": [
+    {
+      "id": "d57-x1",
+      "title": "The phone agent that interrupts callers",
+      "brief": "Since Monday, restaurant guests calling Relay's phone line complain that it cuts them off while they give their address or order. Last Friday the team shipped a latency improvement and a new, louder text-to-speech voice. A teammate is sure the new voice is echoing back into the line.",
+      "artifact": {
+        "lang": "trace",
+        "title": "Call c_5512, one turn",
+        "code": "00:41.200 caller  \"I'm at 214 Linden... uh...\"\n00:41.910 caller  (silence)\n00:42.230 agent   end of turn (vad, silence 320ms)\n00:42.980 agent   speaks \"Got it, 214 Linden. What would you like to order?\"\n00:43.050 caller  \"...Street, apartment 3B\"\n00:43.060 agent   interrupted, stops at 00:43.240"
+      },
+      "steps": [
+        {
+          "q": "What does this trace tell you first?",
+          "options": [
+            "The agent heard its own voice and treated it as speech",
+            "The agent declared the end of turn during a short mid-sentence pause",
+            "Speech to text failed to transcribe the street name",
+            "The LLM ignored part of the caller's address"
+          ],
+          "answer": 1,
+          "explain": "The caller trailed off with \"uh\", paused 320 ms, and the agent took the turn. The agent did stop when the caller resumed, so barge-in works. Echo would show interruptions with no caller speech, which this trace does not.",
+          "reveal": "Across 200 affected calls, 81 percent of cut-offs start after a silence between 250 and 500 ms that follows a filler word or an unfinished phrase."
+        },
+        {
+          "q": "What do you check next?",
+          "options": [
+            "The TTS volume settings",
+            "The LLM's prompt for address handling",
+            "The caller's phone carrier",
+            "The diff of Friday's turn-handling configuration"
+          ],
+          "answer": 3,
+          "explain": "The symptom is about when the turn ends, and Friday's latency change is the obvious candidate. Reading the config diff is cheap and decisive.",
+          "reveal": "Friday's change replaced the turn detector model with VAD-only detection and a fixed 300 ms minimum delay, to save about half a second per turn.",
+          "artifact": {
+            "lang": "diff",
+            "title": "Friday's config change",
+            "code": "- turn_detection: turn_detector_model\n- endpointing: {min_delay: 0.5, max_delay: 3.0}\n+ turn_detection: vad\n+ endpointing: {min_delay: 0.3, max_delay: 0.3}"
+          }
+        },
+        {
+          "q": "What is the best fix?",
+          "options": [
+            "Restore the turn detector with adaptive delays",
+            "Revert to VAD with a fixed 900 ms delay",
+            "Keep VAD at 300 ms and coach callers not to pause",
+            "Disable interruptions so the agent finishes its sentence"
+          ],
+          "answer": 0,
+          "explain": "A semantic turn detector waits on \"214 Linden... uh\" and ends clear turns early, so most of the speed survives. A long fixed delay makes every turn slow; disabling interruptions would make the agent talk over callers for real.",
+          "reveal": "In a replay of 200 recorded calls, cut-offs fall from 14 percent of turns to 2 percent, and median turn latency rises by 120 ms."
+        },
+        {
+          "q": "How could this have been caught before release?",
+          "options": [
+            "More scripted test calls read aloud in a quiet room",
+            "A load test of the voice servers at peak volume",
+            "An eval on recorded calls measuring cut-ins next to latency",
+            "A review of the TTS vendor's latest release notes"
+          ],
+          "answer": 2,
+          "explain": "The change improved the one metric that was measured, latency, and broke one nobody measured. Turn-taking metrics on real calls with pauses would have shown the trade before shipping."
+        }
+      ],
+      "debrief": "Root cause: a latency change swapped semantic turn detection for VAD with a fixed 300 ms delay, so pauses inside an address ended the turn. The echo theory failed because barge-in worked and no interruptions occurred without caller speech. Restoring the turn detector with adaptive delays kept most of the speed. Evaluate voice changes on recorded calls and always measure turn-taking next to latency."
+    },
+    {
+      "id": "d57-x2",
+      "title": "Design review: product videos for the online store",
+      "brief": "The online store wants an 8-second video for each of its 300 best-selling products, generated from the existing product photos, for product pages and social posts. Merchandising wants it within two weeks, and legal asks that generated media be identifiable as such. The team has the worker fleet and queue from part one.",
+      "steps": [
+        {
+          "q": "How should generation be conditioned?",
+          "options": [
+            "Text prompts describing each product",
+            "A single seed for all 300 products",
+            "The product photo as a reference, plus a short text direction",
+            "Stock footage edited by a model"
+          ],
+          "answer": 2,
+          "explain": "The video must show the real product, so the photo has to condition generation. Text alone invents details customers will later return the product over.",
+          "reveal": "Pilot on 20 products: with the photo as reference, 16 of 20 first candidates keep the product's shape and label. With text alone, 5 of 20 do."
+        },
+        {
+          "q": "How do the jobs run?",
+          "options": [
+            "Queue jobs, store each task id before polling or callbacks, and download outputs to your storage",
+            "A script calls the provider synchronously in a loop overnight",
+            "The browser starts each job when a merchandiser opens a product",
+            "Submit all 300 at once and check back next week"
+          ],
+          "answer": 0,
+          "explain": "Stored task ids survive restarts, a polling backstop covers missed callbacks, and downloads protect against expiring URLs. Submitting everything at once runs into throttling and expiry windows.",
+          "reveal": "Jobs flow through the queue at the account's rate limit. Throttled tasks wait without errors, and two moderation failures are routed to a person."
+        },
+        {
+          "q": "How many candidates per product, and how are they chosen?",
+          "options": [
+            "One candidate each, published directly",
+            "Ten candidates each, chosen by a model alone",
+            "Iterate on each product until a merchandiser approves",
+            "Three candidates each, automatic checks, then a merchandiser picks"
+          ],
+          "answer": 3,
+          "explain": "Three 8-second candidates for 300 products is 7,200 seconds of video, which fits the pilot's pass rate and the deadline. Automatic checks drop wrong ratios and durations, and a person makes the final call on product accuracy.",
+          "reveal": "At an illustrative $0.10 per second, 7,200 seconds is $720 before retries; the pilot suggests about one product in ten needs a second round."
+        },
+        {
+          "q": "What satisfies legal's request?",
+          "options": [
+            "A line in the site terms saying some media may be generated",
+            "Keep credentials and watermarks, and check they survive publishing",
+            "Rely on the provider's watermark and check nothing else",
+            "A visible \"AI\" label in the corner of each video only"
+          ],
+          "answer": 1,
+          "explain": "Credentials and watermarks are only useful if they survive your pipeline; transcoding or social upload can strip metadata. Checking after publishing is the step teams skip."
+        }
+      ],
+      "debrief": "The design conditions on real product photos, runs generation as stored asynchronous jobs with downloads and a polling backstop, generates a few candidates and selects with checks and a person, and keeps provenance intact through publishing. Costs are planned in seconds of video before retries. The general lesson: integrate generation as a job pipeline with a contract, not as a function call."
+    }
+  ],
+  "uses": [
+    {
+      "when": "Customers send photos with support requests and the vision bill grows faster than traffic.",
+      "reach": "Server-side resizing to the smallest size that holds accuracy, with tokens per call tracked by client version.",
+      "why": "Image cost follows pixels up to the provider's cap, so resizing cuts cost and latency together.",
+      "skip": "Tasks that need fine detail, such as small print or dense screenshots; test before shrinking."
+    },
+    {
+      "when": "Thousands of similar documents must become exact structured data.",
+      "reach": "Text extraction with validation, and a vision model only for pages that fail validation.",
+      "why": "Extraction gives exact characters cheaply; vision handles the messy remainder.",
+      "skip": "A few hundred varied documents a month, where a vision model alone is simpler."
+    },
+    {
+      "when": "A photo supports a claim for money, such as a refund or an insurance estimate.",
+      "reach": "Structured output with quantity ranges and image-quality flags, one request for another angle, and policy-based routing.",
+      "why": "Recognition and quantity fail differently, and routing on the uncertain part protects the payout.",
+      "skip": "Photos used only for context, where a person reads every case anyway."
+    },
+    {
+      "when": "A feature generates video or batches of images.",
+      "reach": "An asynchronous job pipeline: stored task ids, callbacks with a polling backstop, downloads to your storage, provenance records.",
+      "why": "Jobs run for minutes, output URLs expire, and callbacks can be missed.",
+      "skip": "Fast single-image calls that finish well inside your request timeout."
+    },
+    {
+      "when": "Generated assets must show a real product or keep one character across shots.",
+      "reach": "Reference-conditioned generation with a fixed reference set and chained frames.",
+      "why": "References carry identity and style that text cannot pin down.",
+      "skip": "Early exploration where variety is the point."
+    },
+    {
+      "when": "Callers complain a voice agent is slow or interrupts them.",
+      "reach": "Per-stage timestamps in the trace, a semantic turn detector or adaptive endpointing, and streaming between stages.",
+      "why": "Turn latency is a sum of stages, and endpointing trades speed against cutting in.",
+      "skip": "Push-to-talk interfaces, where the user marks the end of each turn."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Vision",
+      "by": "Claude API documentation",
+      "kind": "docs",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/vision",
+      "why": "How images are counted in patches, resized and capped, with a worked cost table. Read the resolution and token cost section."
+    },
+    {
+      "title": "Images and vision",
+      "by": "OpenAI API documentation",
+      "kind": "docs",
+      "url": "https://developers.openai.com/api/docs/guides/images-vision",
+      "why": "The detail setting and patch versus tile counting. Useful to see how the same image costs differently by model."
+    },
+    {
+      "title": "API Getting Started Guide",
+      "by": "Runway Dev documentation",
+      "kind": "docs",
+      "url": "https://docs.dev.runwayml.com/guides/using-the-api/",
+      "why": "A clean example of the submit-then-poll lifecycle for video and image generation. Read it with the task failures page."
+    },
+    {
+      "title": "Create video generation task API",
+      "by": "BytePlus ModelArk documentation",
+      "kind": "docs",
+      "url": "https://docs.byteplus.com/en/docs/ModelArk/create-video-generation-task-api",
+      "why": "Seedance jobs with references, seed, callback URL and task expiry. Read the callback and expiry parameters."
+    },
+    {
+      "title": "C2PA and Content Credentials Explainer",
+      "by": "C2PA",
+      "kind": "spec",
+      "url": "https://spec.c2pa.org/specifications/specifications/2.2/explainer/Explainer.html",
+      "why": "Manifests, hard and soft bindings, and why stripped metadata needs a watermark. Thirty minutes."
+    },
+    {
+      "title": "Turns overview",
+      "by": "LiveKit Agents documentation",
+      "kind": "docs",
+      "url": "https://docs.livekit.io/agents/build/turns/",
+      "why": "Turn detection modes, endpointing delays and interruption settings in one page. Read before tuning a voice agent."
+    },
+    {
+      "title": "Pipecat Documentation",
+      "by": "Pipecat",
+      "kind": "docs",
+      "url": "https://docs.pipecat.ai/getting-started/introduction",
+      "why": "The open-source pipeline framework for voice agents. Read the core concepts to see how a cascaded turn is assembled."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-multimodal-model",
+      "note": "You saved that input and output are separate; this day turns that into a routing rule and a fallback check."
+    },
+    {
+      "id": "concept-modality-contract",
+      "note": "Your contract gains billing units and size limits, so you can price an image before sending it."
+    },
+    {
+      "id": "concept-video-generation",
+      "note": "This day treats a video model as a job behind an API: states, callbacks, expiry and cost per second."
+    },
+    {
+      "id": "concept-reference-conditioned-creation",
+      "note": "You apply references to the two practical problems: matching a real product and keeping a character across shots."
+    },
+    {
+      "id": "concept-photo-food-estimation",
+      "note": "The two uncertain tasks in your entry become two separately measured accuracies with different fixes."
+    },
+    {
+      "id": "concept-photo-to-claim-assessment",
+      "note": "The vision step returns evidence with ranges and flags, and policy routes the payout decision."
+    },
+    {
+      "id": "product-veo",
+      "note": "An example of provider contract details that matter: reference images, a SynthID watermark, and no charge for blocked videos."
+    },
+    {
+      "id": "product-seedance",
+      "note": "The ModelArk API shows references, seeds, callbacks and job expiry for a video model."
+    },
+    {
+      "id": "product-seedream",
+      "note": "A reminder that an image model and a video model in one family have different contracts and evaluations."
+    },
+    {
+      "id": "product-runway",
+      "note": "Its API is the clearest example here of the task lifecycle, throttling and billed moderation failures."
+    },
+    {
+      "id": "product-elevenlabs",
+      "note": "Its agent platform offers both a cascaded pipeline and a speech-to-speech option, the central voice decision of lesson four."
+    }
+  ]
+}

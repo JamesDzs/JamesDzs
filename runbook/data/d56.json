@@ -4,7 +4,7 @@
   "phase": "p10",
   "title": "Human review and bounded autonomy",
   "tagline": "Deciding what the system may do alone, inside what domain, when it must hand off, and how to make review real.",
-  "minutes": 55,
+  "minutes": 60,
   "why": "Most AI incidents in production are operating failures: an action the system was never meant to take alone, a handoff nobody picked up, a reviewer who stopped reading. Each leaves a clear mark in a queue table, an audit log or a latency distribution. This day teaches you to design the operating envelope and to read those marks.",
   "objectives": [
     "Choose assist, delegate or own for an action from its cost of error, reversibility and verifiability, and name who is accountable",

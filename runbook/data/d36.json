@@ -1,0 +1,1273 @@
+{
+  "id": "d36",
+  "day": 36,
+  "phase": "p7",
+  "title": "The hardware under the model",
+  "tagline": "GPUs, memory and bandwidth: enough hardware sense to size a deployment, read a spec sheet, and price a token.",
+  "minutes": 58,
+  "why": "Most self-hosted model problems are hardware arithmetic in disguise: a model that does not fit, a GPU that waits on a CPU, a split that runs slower than one card, a bill that triples at night. Two formulas, memory needed and cost per token, plus the idea that generation is limited by moving data, explain most of them. With them you can read a spec sheet, size a deployment and question a capacity plan before money is spent.",
+  "objectives": [
+    "Say which work in a model server runs on the host CPU and which on the GPU, and spot a CPU bottleneck from nvidia-smi and top",
+    "Size a model deployment in memory from parameters, bytes per parameter, KV cache and overhead",
+    "Read the memory lines of two accelerator spec sheets and decide whether a model fits on one card or needs two",
+    "Explain why token generation is limited by memory bandwidth and what that implies for the hardware you choose",
+    "Convert a price per GPU-hour and a measured throughput into cost per million tokens, and explain why it rises at low traffic"
+  ],
+  "lessons": [
+    {
+      "id": "d36-l1",
+      "title": "CPU, GPU, accelerator: who does what",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A GPU server is a small team. The **host CPU** runs the operating system, the HTTP server, tokenization, scheduling and data loading. The **GPU** runs the model's matrix arithmetic out of its own fast memory. Other chips move data in and out. When one member is slow, the others wait, and the waiting is what you see as low throughput."
+        },
+        {
+          "t": "layers",
+          "title": "One Relay triage replica, from the network inward",
+          "layers": [
+            {
+              "name": "NIC or DPU",
+              "role": "Moves packets; a **DPU** (data processing unit, such as NVIDIA BlueField) can also offload networking, storage and security work from the host.",
+              "breaks": "Network saturation or offload misconfiguration shows as slow transfers with idle CPU and GPU."
+            },
+            {
+              "name": "Host CPU and DRAM",
+              "role": "Runs the API server: HTTP, tokenizing prompts, detokenizing output, scheduling batches.",
+              "breaks": "One busy core starves the GPU; GPU utilization falls while requests queue."
+            },
+            {
+              "name": "PCIe or NVLink",
+              "role": "Carries weights at load time, inputs and outputs per step, and traffic between GPUs when a model is split.",
+              "breaks": "A split model over a slow link spends each step waiting for the other GPU."
+            },
+            {
+              "name": "GPU and HBM",
+              "role": "Holds weights and KV cache in **HBM** (high-bandwidth memory stacked beside the chip) and runs every layer.",
+              "breaks": "Out of memory at load or under load; generation limited by HBM bandwidth."
+            },
+            {
+              "name": "Local NVMe and object storage",
+              "role": "Keeps model files at rest and feeds them in at startup.",
+              "breaks": "Slow cold starts: a replica takes minutes to read tens of gigabytes, as in Day 29's drill."
+            }
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Processors and what they are for in an AI system",
+          "columns": [
+            "",
+            "Good at",
+            "In Relay",
+            "Watch out for"
+          ],
+          "rows": [
+            [
+              "CPU",
+              "Branchy logic, many small tasks, large cheap DRAM",
+              "API server, tokenizer, workers, Postgres",
+              "Single-threaded hot spots in the serving path"
+            ],
+            [
+              "GPU",
+              "Thousands of parallel multiply-adds on data in HBM",
+              "The 8B triage model on vLLM",
+              "Idle while waiting on CPU, memory or a peer GPU"
+            ],
+            [
+              "Custom accelerator",
+              "The same math with a narrower software stack, such as Google TPU or AWS Trainium and Inferentia",
+              "Not used; an option at a cloud that offers them",
+              "Model and engine support differ from GPUs"
+            ],
+            [
+              "DPU or SmartNIC",
+              "Network, storage and security offload",
+              "Not needed at Relay's scale",
+              "Not a substitute for a GPU; Day 37 covers cluster networking"
+            ]
+          ],
+          "verdict": "Name the bottleneck before buying anything. A faster GPU does nothing for a server whose CPU is the slow member."
+        },
+        {
+          "t": "p",
+          "text": "Training and inference stress the machine differently. Training holds weights, gradients and optimizer state, roughly 16 bytes per parameter with a common mixed-precision setup, and keeps the arithmetic units busy with large batches. Inference holds weights and KV cache, and generation spends most of its time reading memory. That is why inference hardware choices start with memory, not with peak FLOPS."
+        },
+        {
+          "t": "tradeoff",
+          "title": "GPU or CPU inference for a small model",
+          "options": [
+            {
+              "name": "CPU",
+              "gain": [
+                "No GPU to buy, schedule or keep warm",
+                "Large cheap memory",
+                "Runs anywhere your code runs"
+              ],
+              "cost": [
+                "Far lower memory bandwidth, so slow generation",
+                "Poor at many concurrent requests"
+              ],
+              "choose": "Choose this for embeddings, small classifiers or a quantized model of a billion or two parameters at low volume, or for local development with llama.cpp or Ollama."
+            },
+            {
+              "name": "GPU",
+              "gain": [
+                "Fast generation from HBM bandwidth",
+                "Batches many requests per step"
+              ],
+              "cost": [
+                "Expensive per hour, idle or busy",
+                "Drivers, memory limits and cold starts"
+              ],
+              "choose": "Choose this when volume or latency targets need batching, or the model is several billion parameters or more."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "A triage replica at 14:20 (abridged nvidia-smi and top)",
+          "code": "$ nvidia-smi\nGPU  Name        Memory-Usage           GPU-Util\n  0  48GB card   41198MiB / 45776MiB        31%\n\n$ top -o %CPU   (16 cores)\n  PID  %CPU  %MEM  COMMAND\n 4121  99.8   2.1  api-server   (HTTP, tokenize, detokenize)\n 4188  21.0   9.8  engine-core  (scheduler, GPU launches)\n  913   1.2   0.3  node-exporter",
+          "notes": [
+            "Memory at 90 percent is expected: the engine reserves most of the card at startup for KV cache, idle or busy.",
+            "GPU-Util of 31 percent means a kernel was running in 31 percent of sampled time. The GPU is mostly waiting.",
+            "One process sits at a full core while 15 cores are idle. The API server is the bottleneck, not the GPU."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "GPU utilization at 30 percent with one CPU core pegged",
+          "text": "Check per-process CPU, not the machine average. If the serving process sits at 100 percent of one core, tokenizing, detokenizing or request handling is starving the GPU. Run more API server processes, use the fast tokenizer, or move pre-processing out of the serving path. Then confirm GPU-Util and throughput rise together."
+        },
+        {
+          "t": "check",
+          "q": "Relay's triage replica shows GPU-Util at 30 percent, one CPU core at 100 percent and the other 15 near idle. Requests are queuing. What do you change first?",
+          "options": [
+            "Move to a GPU with more memory",
+            "Quantize the model to 4-bit",
+            "Raise the maximum batch size in the engine",
+            "Add serving processes or offload CPU work in the API path"
+          ],
+          "answer": 3,
+          "explain": "The GPU is idle most of the time while one CPU core is saturated, so the host is the bottleneck. Changing anything on the GPU side, memory, batch size or precision, makes an already waiting GPU wait faster."
+        }
+      ]
+    },
+    {
+      "id": "d36-l2",
+      "title": "Memory is the constraint",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A model fits when weights, KV cache and runtime overhead together fit in accelerator memory. Weights are parameters times bytes per parameter. The **KV cache** is the per-token memory each running conversation holds, which Day 32 explains. Overhead is the engine, activations and buffers. Day 34 showed where the bytes per parameter come from; here is the whole sum."
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Weights: 8 billion parameters times 2 bytes at 16-bit is 16 GB. In this lesson 1 GB means 1,000,000,000 bytes.",
+            "KV cache per token, for an illustrative 8B architecture with 32 layers, 8 key-value heads of 128 values each, at 2 bytes: 2 (keys and values) x 32 x 8 x 128 x 2 = 131,072 bytes, about 0.131 MB.",
+            "Overhead: keep about 10 percent of the card free, 4.8 GB of 48, and allow about 3.2 GB for the runtime, activations and buffers (illustrative).",
+            "KV pool: 48 - 4.8 - 16 - 3.2 = 24 GB. Divided by 131,072 bytes, that is about 183,000 tokens.",
+            "Concurrency: at 4,000 tokens per ticket in flight, about 45 tickets at once. At the full 8,192-token context, about 22."
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Relay triage replica on one 48 GB accelerator (illustrative)",
+          "code": "item                         16-bit weights   8-bit weights\nweights (8B params)              16.0 GB          8.0 GB\nruntime + activations             3.2 GB          3.2 GB\nheadroom (10% of 48 GB)           4.8 GB          4.8 GB\nKV cache pool                    24.0 GB         32.0 GB\ntotal                            48.0 GB         48.0 GB\n\nKV per token                     131,072 bytes\ntokens that fit in KV pool       ~183,000        ~244,000\ntickets at 4,000 tokens each        45              61",
+          "notes": [
+            "Halving weight precision does not halve the deployment. It moves 8 GB into the KV pool, about a third more concurrent tickets.",
+            "The KV line is per token and per conversation, so long contexts eat concurrency faster than more users do.",
+            "Calculators such as Hugging Face's model memory estimator size the weights only; their own docs say so. Add the KV cache yourself."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Where model data lives",
+          "columns": [
+            "",
+            "What it holds",
+            "Relative speed to the GPU",
+            "If you rely on it during generation"
+          ],
+          "rows": [
+            [
+              "HBM on the accelerator",
+              "Weights, KV cache, activations",
+              "Fastest, terabytes per second",
+              "Normal operation"
+            ],
+            [
+              "Host DRAM",
+              "API server, CPU offloaded layers or cache",
+              "Over PCIe, a small fraction of HBM",
+              "Each offloaded layer slows every token"
+            ],
+            [
+              "NVMe and object storage",
+              "Model files at rest",
+              "Slower again",
+              "Only usable for loading, never for serving"
+            ]
+          ],
+          "verdict": "Plan for weights and the KV cache you need to sit entirely in HBM. Offloading to host memory is a way to run a model, not to serve it fast."
+        },
+        {
+          "t": "h",
+          "text": "Reading two spec sheets"
+        },
+        {
+          "t": "compare",
+          "caption": "Memory lines from the official spec pages, and a 70B dense model",
+          "columns": [
+            "",
+            "NVIDIA H200 SXM",
+            "AMD Instinct MI300X"
+          ],
+          "rows": [
+            [
+              "Memory capacity and type",
+              "141 GB HBM3e",
+              "192 GB HBM3"
+            ],
+            [
+              "Peak memory bandwidth",
+              "4.8 TB/s",
+              "5.3 TB/s"
+            ],
+            [
+              "GPU-to-GPU link listed",
+              "NVLink, 900 GB/s",
+              "Infinity Fabric, 8 links at 128 GB/s peak each"
+            ],
+            [
+              "70B at 16-bit on one card",
+              "Does not fit: 140 GB of weights leaves about 1 GB",
+              "Fits with about 52 GB for KV cache and overhead"
+            ],
+            [
+              "70B at 8-bit on one card",
+              "70 GB weights, about 71 GB left",
+              "70 GB weights, about 122 GB left"
+            ]
+          ],
+          "verdict": "Read capacity first to see what fits, then bandwidth to see how fast it generates. Check which numbers are per card and which are per eight-card platform."
+        },
+        {
+          "t": "tradeoff",
+          "title": "One large GPU or two smaller ones",
+          "options": [
+            {
+              "name": "One large-memory GPU",
+              "gain": [
+                "No traffic between GPUs on every step",
+                "One process, simpler failure modes"
+              ],
+              "cost": [
+                "Fewer suppliers and higher price per card",
+                "One failure takes the whole replica"
+              ],
+              "choose": "Choose this when the model and its KV cache fit on one card with room for your concurrency."
+            },
+            {
+              "name": "Two smaller GPUs, model split",
+              "gain": [
+                "Runs a model too big for either card",
+                "Combined bandwidth and KV space"
+              ],
+              "cost": [
+                "Every layer exchanges data between GPUs",
+                "Slow without a fast GPU-to-GPU link"
+              ],
+              "choose": "Choose this when no single card fits, and only with NVLink or an equivalent fast link between the pair."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Splitting one model across GPUs is called **tensor parallelism**: each GPU holds part of every layer, and the GPUs exchange partial results at every layer of every step. vLLM sets it with a single parallelism setting. On a fast link the exchange is a small cost. Over plain PCIe, which the H200 page lists at 128 GB/s against 900 GB/s for NVLink, it can erase the gain."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Out of memory at load time against out of memory at peak",
+          "text": "Failing while loading means weights plus reserved overhead do not fit; no traffic setting will help. Failing only when several long conversations arrive means the KV cache or activations grew past what was left; cap context length or concurrency. Engines such as vLLM reserve KV space up front, so at peak they queue or preempt instead of crashing."
+        },
+        {
+          "t": "check",
+          "q": "A 70B dense model at 16-bit needs about 140 GB for weights. Which deployment can serve it without splitting or quantizing?",
+          "options": [
+            "One MI300X with 192 GB",
+            "One H200 SXM with 141 GB",
+            "One 48 GB card with host memory offload",
+            "Two 48 GB cards over PCIe"
+          ],
+          "answer": 0,
+          "explain": "The 192 GB card holds the weights with about 52 GB to spare for KV cache and overhead. The 141 GB card is left with about 1 GB, too little for any KV cache. Offload and a split are exactly what the question excludes, and 96 GB would not hold the weights anyway."
+        }
+      ]
+    },
+    {
+      "id": "d36-l3",
+      "title": "Bandwidth, FLOPs and the roofline intuition",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Capacity** is how much fits, in bytes. **Bandwidth** is how fast memory can be read, in bytes per second. A **FLOP** is one floating-point operation, a unit of work; **FLOPS** is a rate, operations per second. A spec sheet gives all three, and which one limits you depends on how much arithmetic your workload does for each byte it reads."
+        },
+        {
+          "t": "p",
+          "text": "That ratio is **arithmetic intensity**: operations per byte moved. Each chip has a balance point, its peak FLOPS divided by its bandwidth. Work below the balance point waits on memory; work above it waits on arithmetic. The **roofline** picture is just this: performance rises with intensity until it hits the arithmetic ceiling."
+        },
+        {
+          "t": "analogy",
+          "text": "A chef who cooks fast but gets ingredients from a slow pantry. If each dish needs one quick chop per ingredient, the chef waits for the pantry runner. If each dish needs long work per ingredient, the pantry keeps up and the chef sets the pace. The analogy stops at batching: in a GPU, one trip to the pantry can feed many dishes at once."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Back-of-envelope for one decode step (rough, from spec figures)",
+          "code": "H200 SXM: about 990 TFLOPS dense FP16 / 4.8 TB/s  ->  ~200 FLOPs per byte\n\ndecode, 1 sequence: each 2-byte weight used for ~2 FLOPs  ->  ~1 FLOP per byte\ndecode, 64 sequences batched                        ->  ~64 FLOPs per byte\nprefill of a 2,000-token prompt                     ->  ~2,000 FLOPs per byte\n\nspeed limit for 1 sequence, 16 GB of weights read per token:\n  H200 at 4.8 TB/s       16 / 4,800  = 3.3 ms per token  -> ~300 tokens/s\n  48 GB card at ~0.9 TB/s 16 / 900   = 17.8 ms per token -> ~56 tokens/s",
+          "notes": [
+            "The spec page lists 1,979 TFLOPS for FP16 with a footnote: with sparsity. Dense work gets about half.",
+            "Single-sequence decode sits around 1 FLOP per byte, far below the balance point of about 200. It is limited by reading memory.",
+            "Batching raises intensity because one read of the weights serves every sequence in the batch. Prefill is already compute heavy.",
+            "The 48 GB card's bandwidth is illustrative. The speed limit ignores KV reads, which grow with context and batch."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "This is why Day 29 said batching is the main lever for throughput, and why Day 32 splits prefill from decode. For generation speed per user, memory bandwidth matters more than peak FLOPS. For prompt processing and training, FLOPS matter more. Quantization helps decode twice: fewer bytes to hold, and fewer bytes to read per token."
+        },
+        {
+          "t": "tradeoff",
+          "title": "More memory or a faster processor",
+          "options": [
+            {
+              "name": "More memory capacity",
+              "gain": [
+                "Bigger models or longer contexts fit",
+                "Larger KV pool, more concurrent users"
+              ],
+              "cost": [
+                "Does not make one sequence generate faster",
+                "Higher price per card"
+              ],
+              "choose": "Choose this when you hit out-of-memory or KV cache limits before you hit latency targets."
+            },
+            {
+              "name": "More memory bandwidth",
+              "gain": [
+                "Faster tokens per second per sequence",
+                "Faster decode at every batch size"
+              ],
+              "cost": [
+                "Usually comes with a newer, pricier generation",
+                "No help if the model does not fit"
+              ],
+              "choose": "Choose this when users wait on generation speed and the model already fits."
+            },
+            {
+              "name": "More peak FLOPS",
+              "gain": [
+                "Faster prefill on long prompts",
+                "Faster training steps"
+              ],
+              "cost": [
+                "Little effect on memory-bound decode",
+                "Spec figures may assume sparsity"
+              ],
+              "choose": "Choose this for training, long-prompt prefill or large batches that already sit near the arithmetic ceiling."
+            }
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Memory capacity against memory bandwidth",
+          "columns": [
+            "",
+            "Capacity",
+            "Bandwidth"
+          ],
+          "rows": [
+            [
+              "Unit",
+              "GB",
+              "TB/s"
+            ],
+            [
+              "Decides",
+              "What fits, and how many conversations at once",
+              "How fast each token is generated"
+            ],
+            [
+              "Symptom when short",
+              "Out of memory, small KV pool, queuing",
+              "Slow inter-token latency at any load"
+            ],
+            [
+              "Changed by",
+              "Quantization, smaller model, more or bigger cards",
+              "Faster card, fewer bytes per token"
+            ]
+          ],
+          "verdict": "A memory-bound workload does not mean the memory is full. It means data movement, not arithmetic, sets the pace."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Throughput far below the published figure",
+          "text": "Check the two usual causes first. Precision: an engine that loaded 32-bit weights reads twice the bytes of 16-bit. Batching: a test script that sends one request at a time measures single-sequence decode, the slowest possible case. Published figures assume a given precision, batch size, input and output length; match them before comparing."
+        },
+        {
+          "t": "check",
+          "q": "Relay's users complain that each triage explanation streams slowly, even at night with one request at a time. The model fits easily. Which hardware change helps most?",
+          "options": [
+            "A card with higher peak FLOPS and the same bandwidth",
+            "A card with more memory and the same bandwidth",
+            "A card with higher memory bandwidth",
+            "A second card, splitting the model across both"
+          ],
+          "answer": 2,
+          "explain": "A single sequence decodes at about one operation per byte, so reading the weights each token sets the pace. More bandwidth raises that ceiling directly. Extra FLOPS sit idle, extra capacity holds nothing that is missing, and a split adds traffic between cards to every step."
+        }
+      ]
+    },
+    {
+      "id": "d36-l4",
+      "title": "Utilization, GPU-hours and cost per token",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "You pay for GPUs in **GPU-hours**: one accelerator allocated for one hour, busy or idle. You sell, or justify, AI features in tokens or tasks. The conversion between them is a measured throughput, and it changes with load, prompt length and batch size. Utilization numbers on a dashboard sit between the two and are easy to misread."
+        },
+        {
+          "t": "compare",
+          "caption": "Utilization readings and what they actually say",
+          "columns": [
+            "",
+            "What it measures",
+            "What it does not tell you"
+          ],
+          "rows": [
+            [
+              "nvidia-smi GPU-Util",
+              "Share of sampled time any kernel was running",
+              "How much of the chip was busy, or whether the work was useful"
+            ],
+            [
+              "nvidia-smi memory used",
+              "Bytes allocated on the card",
+              "Load; serving engines reserve most memory at startup"
+            ],
+            [
+              "nvidia-smi memory utilization",
+              "Share of time memory was being read or written",
+              "Whether more batching would help"
+            ],
+            [
+              "Engine KV cache usage",
+              "Share of the KV pool holding live conversations",
+              "Speed; but near 100 percent means new requests queue"
+            ],
+            [
+              "Tokens per second per replica",
+              "Useful output delivered",
+              "Cost, until divided into the hourly price"
+            ]
+          ],
+          "verdict": "Tokens per second and KV cache usage describe the work. GPU-Util describes whether anything ran. Size and price from the first two."
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Load test one replica with your real prompt and output lengths, raising concurrency until the latency target is just met.",
+            "Record sustained tokens per second at that point: say 2,500 output tokens per second (illustrative).",
+            "Tokens per GPU-hour: 2,500 x 3,600 = 9,000,000.",
+            "Cost per million tokens at full load: price per GPU-hour divided by 9. At an illustrative 2.00 per GPU-hour, about 0.22.",
+            "Real cost: GPU-hours you paid for divided by tokens you actually served, per hour or per day."
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Relay triage pool, four replicas always on (illustrative price 2.00 per GPU-hour)",
+          "code": "hour    replicas  gpu_hours  cost   tokens_served  cost_per_M_tokens\n10:00       4         4      8.00     36.0M           0.22\n15:00       4         4      8.00     30.0M           0.27\n03:00       4         4      8.00     12.0M           0.67\n\nfull-load capacity: 4 x 2,500 tok/s x 3,600 s = 36.0M tokens per hour\nday: 4 replicas x 24 h = 96 GPU-hours = 192.00, whatever the traffic",
+          "notes": [
+            "At 10:00 the pool runs at capacity and cost per million tokens matches the load-test figure.",
+            "At 03:00 the same four GPU-hours serve a third of the tokens, so each token costs three times as much.",
+            "Nothing is broken at 03:00. The cost is idle capacity, and only scaling or filling it changes the number."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "GPU-hours or tokens as the unit of account",
+          "options": [
+            {
+              "name": "GPU-hours",
+              "gain": [
+                "Matches the invoice exactly",
+                "Easy to budget and reserve"
+              ],
+              "cost": [
+                "Says nothing about useful work",
+                "Hides idle capacity and slow configs"
+              ],
+              "choose": "Choose this for capacity planning, reservations and comparing against a cloud bill."
+            },
+            {
+              "name": "Tokens or tasks",
+              "gain": [
+                "Comparable with a hosted API price",
+                "Reflects batching, precision and idle time"
+              ],
+              "cost": [
+                "Changes with prompt mix and traffic shape",
+                "Needs throughput measured on your workload"
+              ],
+              "choose": "Choose this for pricing features, comparing self-hosting with an API, and spotting waste."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Cost per million tokens triples at low traffic",
+          "text": "A fixed pool sized for the peak costs the same at 03:00 as at 10:00. Scale replicas with traffic down to a sensible minimum, move deferrable work such as nightly summaries into the trough, or send off-peak traffic to a hosted API. Each choice trades cold starts or a second code path for a lower average."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Busy GPUs, rising cost per token",
+          "text": "If GPU-Util stays high while tokens per GPU-hour fall, the work per token grew. Check prompt length, context per conversation and output length. Longer prompts spend GPU time in prefill and fill the KV pool, so fewer tokens come out of each paid hour. Cloud instance catalogs and reservation terms set the price side; your load test sets the throughput side."
+        },
+        {
+          "t": "reveal",
+          "prompt": "A hosted API charges per token. Your self-hosted pool costs 0.22 per million tokens at full load and 0.80 averaged over the day. Which number do you compare with the API price, and what would make self-hosting win?",
+          "answer": "The day average, because you pay for every hour. Self-hosting wins when traffic is steady enough to keep the average close to full-load cost, or when you can scale replicas down and fill troughs with batch work. If the gap stays large, a hosted API for off-peak or spiky traffic may be cheaper."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "CUDA out of memory while the engine is loading the model, before any request",
+      "causes": [
+        "Weights plus reserved overhead exceed the card",
+        "Sized from active parameters of an MoE model",
+        "Loaded in 32-bit instead of 16-bit"
+      ],
+      "look": "The model card's total parameters, the dtype in the engine's startup log, and the card's memory.",
+      "confirm": "Parameters times bytes per parameter is near or above the card's capacity.",
+      "fix": "Quantize, choose a larger card, or split across GPUs with a fast link. Traffic settings cannot help."
+    },
+    {
+      "symptom": "Out of memory only at peak, when several long conversations arrive",
+      "causes": [
+        "KV cache or activations grow with concurrent long contexts",
+        "An engine without a reserved KV pool"
+      ],
+      "look": "Context lengths and concurrency at the time of the crash.",
+      "confirm": "Crashes coincide with several requests near the maximum context.",
+      "fix": "Cap maximum context and concurrency, or use an engine that reserves KV space and queues instead of crashing."
+    },
+    {
+      "symptom": "GPU utilization at 30 percent with one CPU core pegged",
+      "causes": [
+        "Single-threaded API server tokenizing and detokenizing",
+        "Pre-processing in the serving process"
+      ],
+      "look": "Per-process CPU in top next to nvidia-smi.",
+      "confirm": "One process at 100 percent of a core while GPU-Util is low and requests queue.",
+      "fix": "More API server processes, a fast tokenizer, or pre-processing moved out of the serving path."
+    },
+    {
+      "symptom": "Throughput far below the published figure for the same model and card",
+      "causes": [
+        "Wrong precision loaded",
+        "Test sends one request at a time",
+        "Different prompt and output lengths"
+      ],
+      "look": "Engine startup log for dtype, the load test's concurrency, and the published test conditions.",
+      "confirm": "Matching precision and concurrency to the published setup closes most of the gap.",
+      "fix": "Load in 16-bit or the intended quantized format, and measure at realistic concurrency."
+    },
+    {
+      "symptom": "A model split across two GPUs runs slower than expected",
+      "causes": [
+        "GPUs connected only through PCIe or across CPU sockets",
+        "Model fits on one card, so the split only adds traffic"
+      ],
+      "look": "The link type between the GPUs in `nvidia-smi topo -m`.",
+      "confirm": "The topology shows a PCIe or cross-socket path instead of NVLink.",
+      "fix": "Use NVLink-connected pairs, or run independent replicas, quantizing so each fits on one card."
+    },
+    {
+      "symptom": "Cost per million tokens triples at low traffic",
+      "causes": [
+        "Fixed replica count sized for the peak",
+        "No deferrable work in the trough"
+      ],
+      "look": "GPU-hours paid against tokens served, by hour.",
+      "confirm": "The same GPU-hours serve a fraction of peak tokens off-peak.",
+      "fix": "Scale down to a minimum, shift batch work into the trough, or route off-peak traffic to an API."
+    },
+    {
+      "symptom": "Memory used stays near full on an idle model server",
+      "causes": [
+        "The engine reserves memory for the KV cache at startup"
+      ],
+      "look": "The engine's memory reservation setting and its KV cache usage metric.",
+      "confirm": "KV cache usage is near zero while memory used stays high.",
+      "fix": "Nothing to fix. Watch KV cache usage and queue time, not memory used."
+    },
+    {
+      "symptom": "Tokens streamed slowly even with one user and plenty of free memory",
+      "causes": [
+        "Decode limited by memory bandwidth",
+        "Weights in 32-bit or partly offloaded to host memory"
+      ],
+      "look": "Inter-token latency against the card's bandwidth divided by bytes read per token.",
+      "confirm": "Measured speed sits near the bandwidth ceiling, or offload is enabled.",
+      "fix": "Fewer bytes per token through quantization, or a card with more bandwidth; remove offload."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "HBM",
+      "def": "High-bandwidth memory: DRAM stacked beside the accelerator chip, holding weights and KV cache, with bandwidth in terabytes per second."
+    },
+    {
+      "term": "Host DRAM",
+      "def": "The server's ordinary main memory attached to the CPU. Large and cheap, but reached by the GPU only over a much slower link."
+    },
+    {
+      "term": "DPU",
+      "def": "Data processing unit: a network card with its own processors that offloads networking, storage and security work from the host CPU."
+    },
+    {
+      "term": "Memory bandwidth",
+      "def": "How many bytes per second memory can deliver. It sets the speed limit for generating each token."
+    },
+    {
+      "term": "FLOPs and FLOPS",
+      "def": "FLOPs counts floating-point operations as work; FLOPS is operations per second as a rate. Spec figures depend on precision and may assume sparsity."
+    },
+    {
+      "term": "Arithmetic intensity",
+      "def": "Operations performed per byte moved from memory. Below the chip's balance point the work is limited by memory, above it by arithmetic."
+    },
+    {
+      "term": "Roofline",
+      "def": "A picture of performance rising with arithmetic intensity until it hits the processor's arithmetic ceiling; used to tell memory-bound from compute-bound work."
+    },
+    {
+      "term": "Tensor parallelism",
+      "def": "Splitting each layer of one model across several GPUs, which then exchange partial results at every layer of every step."
+    },
+    {
+      "term": "NVLink",
+      "def": "NVIDIA's direct GPU-to-GPU link, much faster than PCIe, which makes splitting a model across GPUs practical."
+    },
+    {
+      "term": "GPU-hour",
+      "def": "One accelerator allocated for one hour, whether busy or idle. The unit clouds bill and capacity plans count."
+    },
+    {
+      "term": "GPU-Util",
+      "def": "nvidia-smi's share of sampled time in which any kernel ran. High values do not mean the chip's arithmetic units were fully used."
+    },
+    {
+      "term": "Sustained throughput",
+      "def": "Tokens per second a replica keeps up while meeting its latency target with realistic requests. The number to convert into cost."
+    }
+  ],
+  "apply": {
+    "title": "Size and price one model you use or might self-host",
+    "minutes": 20,
+    "steps": [
+      "Pick an open-weight model you use or are considering. From its model card or config, write down total parameters, number of layers, key-value heads and head size.",
+      "Compute weights at 16-bit and 8-bit, KV cache bytes per token, and how many 4,000-token conversations fit on a 24 GB and a 48 GB card after 8 GB of overhead.",
+      "If you have any GPU or a laptop with llama.cpp or Ollama, generate 300 tokens with one request and note tokens per second. Compare it with bandwidth divided by the bytes of the weights.",
+      "Take any cloud catalog's hourly price for one GPU and a throughput you measured or found, and compute cost per million tokens at full load and at one third load."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d36-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "memory-sizing"
+      ],
+      "diagnostic": true,
+      "q": "A dense model has 13 billion parameters stored at 16 bits each. About how much accelerator memory do the weights alone need?",
+      "options": [
+        "About 13 GB",
+        "About 26 GB",
+        "About 52 GB",
+        "About 6.5 GB"
+      ],
+      "answer": 1,
+      "explain": "Sixteen bits is two bytes, so 13 billion parameters need about 26 GB. The tempting 13 GB counts one byte per parameter, which is 8-bit; 52 GB is 32-bit. KV cache and overhead come on top.",
+      "why": [
+        "One byte per parameter is 8-bit, not 16-bit.",
+        "",
+        "Four bytes per parameter is 32-bit.",
+        "Half a byte per parameter is 4-bit."
+      ]
+    },
+    {
+      "id": "d36-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "cpu-bottleneck",
+        "gpu-util"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "triage replica under load",
+        "code": "nvidia-smi   GPU-Util 29%   Memory-Usage 41198MiB / 45776MiB\ntop          api-server 99.9% CPU   engine-core 18% CPU   (16 cores)\nengine       queue 34   kv_cache_usage 22%"
+      },
+      "q": "What limits this replica?",
+      "options": [
+        "The KV cache is full, so requests queue",
+        "GPU arithmetic, since inference is compute bound",
+        "GPU memory, which is 90 percent used",
+        "The API server process on one CPU core"
+      ],
+      "answer": 3,
+      "explain": "Requests queue while the KV cache is only 22 percent used and the GPU runs kernels 29 percent of the time. The one saturated process is the API server, so the host is starving the GPU. Memory used is high because the engine reserves it at startup.",
+      "why": [
+        "KV cache usage is 22 percent, so there is room for more conversations.",
+        "At 29 percent GPU-Util the GPU is mostly idle, not saturated.",
+        "Engines reserve most memory at startup; 90 percent used is normal at any load.",
+        ""
+      ]
+    },
+    {
+      "id": "d36-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "oom",
+        "kv-cache"
+      ],
+      "context": "Relay's experimental summarizer runs an 8B model through a simple FastAPI wrapper around a generic generate call, on a 24 GB card. It loads fine and serves short threads for days. It crashes with CUDA out of memory each time three or four 12,000-token threads arrive together.",
+      "q": "What is the most likely cause, and the fix?",
+      "options": [
+        "The weights do not fit on the card; quantize the model to 4-bit",
+        "A slow memory leak in Python; restart the service every night",
+        "Memory grows with long contexts; cap them or use a serving engine",
+        "The GPU has a hardware fault; move the service to another node"
+      ],
+      "answer": 2,
+      "explain": "It loads and runs for days, so the weights fit. Crashes only when several long threads coincide point at memory that grows per conversation: KV cache and activations. Capping length and concurrency, or an engine that reserves a KV pool and queues, removes the crash. A leak would grow over time regardless of input length.",
+      "why": [
+        "It loads and serves for days, so the weights fit.",
+        "A leak would build up over time, not track long threads arriving together.",
+        "",
+        "A faulty GPU would fail on short threads too."
+      ]
+    },
+    {
+      "id": "d36-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "one-vs-two-gpus",
+        "interconnect"
+      ],
+      "context": "A team must serve a 70B dense model at 16-bit, about 140 GB of weights, with room for KV cache. They can rent one 192 GB accelerator or two 96 GB cards joined only by PCIe.",
+      "q": "Which should they choose, and why?",
+      "options": [
+        "One 192 GB card, because no per-layer traffic crosses a slow link",
+        "Two 96 GB cards, because two GPUs give twice the arithmetic",
+        "Two 96 GB cards, because the split leaves more total KV space",
+        "One 192 GB card, because larger cards always generate faster"
+      ],
+      "answer": 0,
+      "explain": "The model fits on the single card with about 52 GB for KV and overhead, and splitting over PCIe would add an exchange at every layer of every token. More total memory on the pair does not offset that. Larger cards are not automatically faster; bandwidth decides that.",
+      "why": [
+        "",
+        "Decode is limited by memory reads, and the PCIe exchange per layer eats the extra arithmetic.",
+        "The extra KV space comes with per-layer traffic over a slow link.",
+        "Capacity does not set speed; bandwidth does."
+      ]
+    },
+    {
+      "id": "d36-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "throughput",
+        "batching"
+      ],
+      "context": "A vendor page reports thousands of tokens per second for Relay's 8B model on its card type. Relay's benchmark, on the same card, reports 54 tokens per second.",
+      "artifact": {
+        "lang": "python",
+        "title": "bench.py (excerpt)",
+        "code": "for prompt in prompts:            # 500 prompts\n    t0 = time.time()\n    out = client.completions.create(model=\"triage-8b\", prompt=prompt,\n                                    max_tokens=256)\n    record(out.usage.completion_tokens, time.time() - t0)"
+      },
+      "q": "Why is the measured figure so much lower?",
+      "options": [
+        "The model was loaded in 32-bit precision",
+        "The script sends one request at a time, so nothing is batched",
+        "The vendor measured with a smaller model",
+        "The client library adds network overhead per token"
+      ],
+      "answer": 1,
+      "explain": "The loop waits for each request before sending the next, which measures single-sequence decode, about the bandwidth speed limit. Published figures come from many concurrent requests sharing each weight read. Precision could matter too, but this script would understate throughput even at the right precision.",
+      "why": [
+        "Possible in general, but nothing here shows it, and the script alone explains the gap.",
+        "",
+        "The page reports the same model on the same card.",
+        "Per-token network overhead is small and would not explain a gap of this size."
+      ]
+    },
+    {
+      "id": "d36-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "memory-bandwidth",
+        "decode"
+      ],
+      "q": "A model fits comfortably on its card, and users complain that each answer streams slowly even when they are the only user. Which spec line best predicts improvement on a new card?",
+      "options": [
+        "Peak FP16 TFLOPS",
+        "Memory capacity in GB",
+        "Memory bandwidth in TB/s",
+        "Number of video decoders"
+      ],
+      "answer": 2,
+      "explain": "A single sequence does about one operation per byte read, so each token waits on reading the weights. Bandwidth sets that pace. Peak FLOPS would sit idle, and extra capacity adds room the model does not need.",
+      "why": [
+        "Single-sequence decode leaves most arithmetic idle.",
+        "The model already fits; more room does not speed reading.",
+        "",
+        "Video decoders do not touch language model generation."
+      ]
+    },
+    {
+      "id": "d36-q07",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "cost-per-token",
+        "gpu-hours"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "triage pool, two weeks (illustrative price 2.00 per GPU-hour)",
+        "code": "week  gpu_hours  avg_gpu_util  output_tokens  mean_prompt_tokens  cost_per_M_out\n  1      672          91%          2.1B              1,800             0.64\n  2      672          93%          1.3B              5,400             1.03"
+      },
+      "q": "Why did cost per million output tokens rise while the GPUs stayed just as busy?",
+      "options": [
+        "Longer prompts used GPU time and KV cache, so fewer tokens came out",
+        "The GPU-hour price rose between the two weeks",
+        "The GPUs ran hotter in week two and throttled their clocks",
+        "Utilization above 90 percent always lowers serving efficiency"
+      ],
+      "answer": 0,
+      "explain": "Same GPU-hours, same cost, but prompts tripled in length. Prompt processing and the larger KV footprint used the time, so output per hour fell from 2.1 to 1.3 billion tokens. GPU-Util only says kernels ran, not that they produced output tokens.",
+      "why": [
+        "",
+        "GPU-hours and the price are the same both weeks, so cost is identical.",
+        "Throttling would lower utilization, which rose.",
+        "High utilization is normal for a busy server and is not the cause."
+      ]
+    },
+    {
+      "id": "d36-q08",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "cpu-vs-gpu"
+      ],
+      "context": "An internal tool embeds about 30 short help-center snippets a minute with a small embedding model. Latency of a second is acceptable.",
+      "q": "Where should the model run?",
+      "options": [
+        "On a dedicated GPU replica kept warm",
+        "On the reply model's hosted API",
+        "On a split pair of GPUs for redundancy",
+        "On CPUs in the existing worker fleet"
+      ],
+      "answer": 3,
+      "explain": "A small model at low volume with relaxed latency is the case where CPU inference is enough and avoids paying for an idle GPU. A dedicated GPU would sit idle most of the hour. A chat model API is the wrong tool for embeddings.",
+      "why": [
+        "A warm GPU for 30 small requests a minute is idle most of the hour.",
+        "A chat API is not an embedding model.",
+        "Splitting a small model adds cost and traffic for no benefit.",
+        ""
+      ]
+    },
+    {
+      "id": "d36-q09",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "gpu-util",
+        "metrics"
+      ],
+      "q": "Which statements about GPU readings are true? Select all that apply.",
+      "options": [
+        "GPU-Util is the share of sampled time in which any kernel ran",
+        "Memory used near full on an idle vLLM server is expected",
+        "nvidia-smi memory utilization is the share of time memory was read or written",
+        "GPU-Util at 95 percent means 95 percent of arithmetic units are busy",
+        "High GPU-Util proves the batch size is well chosen"
+      ],
+      "answers": [
+        0,
+        1,
+        2
+      ],
+      "explain": "GPU-Util and memory utilization are time-based: whether anything ran, or whether memory was touched, during each sample. Serving engines reserve memory at startup. None of these say how much of the chip did useful work, so they cannot prove a batch size is right."
+    },
+    {
+      "id": "d36-q10",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "cost-per-token",
+        "gpu-hours"
+      ],
+      "q": "Put the steps for turning a GPU price into cost per million tokens in order.",
+      "items": [
+        "Load test one replica with real prompt and output lengths",
+        "Raise concurrency until the latency target is just met",
+        "Record sustained tokens per second at that point",
+        "Multiply by 3,600 to get tokens per GPU-hour",
+        "Divide the price per GPU-hour by millions of tokens per hour",
+        "Recompute with tokens actually served to get the real average"
+      ],
+      "explain": "Throughput must be measured at the latency you will run at, with your own request shapes, before it is converted. The full-load figure is a floor; the real average divides paid hours by tokens actually served."
+    },
+    {
+      "id": "d36-q11",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "hardware-roles"
+      ],
+      "q": "Match each component to its main job in a model server.",
+      "pairs": [
+        [
+          "Host CPU",
+          "HTTP, tokenizing and scheduling batches"
+        ],
+        [
+          "HBM",
+          "Holding weights and KV cache during generation"
+        ],
+        [
+          "NVLink",
+          "Exchanging partial results between GPUs of a split model"
+        ],
+        [
+          "DPU",
+          "Offloading networking, storage and security from the host"
+        ],
+        [
+          "NVMe storage",
+          "Holding model files and feeding them in at startup"
+        ]
+      ],
+      "explain": "Each component has one place in the request path. Knowing which one a symptom belongs to, such as a slow start, a starved GPU or a slow split, tells you which spec line or metric to read."
+    },
+    {
+      "id": "d36-q12",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "memory-sizing",
+        "kv-cache"
+      ],
+      "context": "A team wants to serve a 70B dense model at 16-bit on one 192 GB accelerator for 20 concurrent conversations of 8,192 tokens. The model card gives 80 layers and 8 key-value heads of 128 values.",
+      "q": "Does it fit? Show the arithmetic and propose what you would change.",
+      "rubric": [
+        "Weights: 70 billion x 2 bytes = about 140 GB",
+        "KV per token: 2 x 80 x 8 x 128 x 2 = 327,680 bytes; per conversation about 2.7 GB; for 20 about 54 GB",
+        "Total about 194 GB before overhead, so it does not fit",
+        "Proposes a fix with its cost: 8-bit weights, fewer or shorter conversations, or a second card with a fast link"
+      ],
+      "model": "Weights are 70 billion times 2 bytes, about 140 GB. KV is 327,680 bytes per token, about 2.7 GB per 8,192-token conversation, about 54 GB for 20. That is about 194 GB before overhead, more than 192. At 8-bit weights it becomes about 124 GB plus overhead and fits, after a per-category eval."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d36-x1",
+      "title": "The split that made triage slower",
+      "brief": "To save money, Relay moved triage from 48 GB cards to a node type with two 24 GB cards. The 8B model at 16-bit needs 16 GB, so the team split it across both cards with tensor parallelism to keep room for KV cache. Since the move, triage p95 latency doubled and throughput per node fell by about a third. A teammate says the cheaper cards are simply slower.",
+      "artifact": {
+        "lang": "text",
+        "title": "before and after, same traffic",
+        "code": "setup                    p50_itl   p95_latency   tok/s per node\none 48 GB card            19 ms      1.9 s          2,400\ntwo 24 GB cards, TP=2     31 ms      3.8 s          1,600"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Compare the two cards' peak TFLOPS on their spec pages",
+            "Profile the tokenizer on the new node",
+            "Look at how the two GPUs are connected",
+            "Raise the engine's maximum batch size"
+          ],
+          "answer": 2,
+          "explain": "A split model exchanges data between the cards at every layer of every token, and the inter-token latency rose. The link between them is the cheapest thing to check and the most likely cause. Spec TFLOPS matter little for memory-bound decode.",
+          "reveal": "`nvidia-smi topo -m` shows the path between GPU0 and GPU1 as SYS: traffic crosses PCIe and the link between CPU sockets. There is no NVLink."
+        },
+        {
+          "q": "What does that mean for this deployment?",
+          "options": [
+            "Nothing; the link only matters for training",
+            "Each token waits on per-layer exchanges over a slow path",
+            "The cards cannot share the KV cache, so it is duplicated",
+            "The node is misconfigured and will crash under load"
+          ],
+          "answer": 1,
+          "explain": "Tensor parallelism trades memory for communication. Over a cross-socket PCIe path the exchanges dominate each step, which matches the higher inter-token latency. The KV cache is split, not duplicated.",
+          "reveal": "Each card alone has 24 GB. A 16-bit copy of the model would leave about 2 to 3 GB for KV cache after overhead and headroom, too little for Relay's concurrency. An 8-bit copy is 8 GB."
+        },
+        {
+          "q": "What do you change?",
+          "options": [
+            "Run two independent 8-bit replicas, one per card, after an eval",
+            "Go back to the 48 GB node type permanently",
+            "Keep the split and add a third card",
+            "Quantize to 4-bit and keep the split"
+          ],
+          "answer": 0,
+          "explain": "An 8-bit model fits on each 24 GB card with room for KV cache, so the node serves as two replicas with no traffic between cards. It keeps the cheaper hardware and removes the split. It needs Day 34's per-category eval for 8-bit first. More cards on a slow link add more exchanges.",
+          "reveal": "The 8-bit eval matches 16-bit within a point on every language. Two replicas per node give a p95 of 1.7 s and 2,700 tokens per second per node."
+        },
+        {
+          "q": "What would have caught this before the move?",
+          "options": [
+            "Reading each card's FLOPS on its spec sheet",
+            "Asking the cloud provider for a benchmark",
+            "Checking that the model fits in total memory",
+            "A load test of the planned topology with production traffic shape"
+          ],
+          "answer": 3,
+          "explain": "Total memory said the model fits, and it did. Only a load test on the real topology shows the cost of the link between cards. Spec sheets and generic benchmarks do not describe your split on your node."
+        }
+      ],
+      "debrief": "Root cause: the 8B model was split across two cards joined only by a cross-socket PCIe path, so every token waited on per-layer exchanges. The cheaper cards were not the problem. Two independent 8-bit replicas, one per card, removed the traffic and beat the original setup. The general lesson: split a model only when no single card can hold it, check the link with `nvidia-smi topo -m`, and load test the exact topology before migrating."
+    },
+    {
+      "id": "d36-x2",
+      "title": "Design review: what does a summary really cost?",
+      "brief": "Relay also uses its 8B pool to summarize long ticket threads for human agents. Finance asks whether self-hosting is cheaper than a hosted API that charges per token. The pool runs four replicas around the clock. Use an illustrative price of 2.00 per GPU-hour.",
+      "steps": [
+        {
+          "q": "Which throughput figure do you base the cost on?",
+          "options": [
+            "The vendor's published tokens per second for the card",
+            "Peak FLOPS divided by FLOPs per token",
+            "Single-request tokens per second from a quick test",
+            "Sustained tokens per second at the latency target with real threads"
+          ],
+          "answer": 3,
+          "explain": "Cost per token must come from what one replica actually sustains on your request shapes at the latency you promise. Published figures use other shapes, a single-request test ignores batching, and FLOPS arithmetic ignores that decode waits on memory.",
+          "reveal": "The load test gives 2,500 output tokens per second per replica at the p95 latency target."
+        },
+        {
+          "q": "What is the cost per million output tokens at full load?",
+          "options": [
+            "About 0.22",
+            "About 0.56",
+            "About 2.22",
+            "About 0.02"
+          ],
+          "answer": 0,
+          "explain": "2,500 tokens per second times 3,600 seconds is 9 million tokens per GPU-hour, and 2.00 divided by 9 is about 0.22. The other figures come from unit slips, such as mixing seconds with hours or misplacing a factor of ten.",
+          "reveal": "Over a day the pool pays for 96 GPU-hours, 192.00, and serves 240 million output tokens. The real cost is 0.80 per million, 3.6 times the full-load figure."
+        },
+        {
+          "q": "Why is the real figure 3.6 times higher, and what do you change?",
+          "options": [
+            "The GPUs are slower than the test showed; buy faster cards",
+            "The model is too large to batch well; quantize it to 4-bit",
+            "Idle replicas off-peak; scale to traffic and fill the trough",
+            "The engine batch size is too small; raise the maximum"
+          ],
+          "answer": 2,
+          "explain": "Full-load capacity for the day is 864 million tokens and the pool served 240 million, about 28 percent. The cost is idle GPU-hours. Scaling down off-peak and filling the trough with work that can wait attack that directly; faster cards or quantization lower the full-load figure but leave the idle hours.",
+          "reveal": "With two replicas from 22:00 to 07:00 and overnight batch summaries, the pool pays for 78 GPU-hours and serves 300 million tokens: about 0.52 per million."
+        },
+        {
+          "q": "What do you report to finance?",
+          "options": [
+            "Real cost per million tokens and per summary, with paid hours",
+            "Average GPU utilization across the pool for the month",
+            "The full-load cost of 0.22 per million output tokens",
+            "The number of GPUs in the pool and their spec sheet"
+          ],
+          "answer": 0,
+          "explain": "Finance compares against a per-token API price, so the honest figure is paid GPU-hours divided by tokens served, also expressed per summary. Showing the full-load figure and paid hours explains the gap and what would close it. Utilization and GPU counts do not convert to price."
+        }
+      ],
+      "debrief": "Self-hosting looked four times cheaper than it was because the full-load figure ignored idle hours. Converting GPU-hours to tokens with a measured throughput, then dividing paid hours by tokens actually served, gave the real number, and scaling plus trough filling brought it down. The general lesson: price self-hosted inference on tokens served per paid hour, and compare that with the API, never the full-load figure."
+    }
+  ],
+  "uses": [
+    {
+      "when": "You are about to request GPUs for a self-hosted model and someone asks how big they need to be.",
+      "reach": "Size it: parameters times bytes per parameter, plus KV bytes per token times tokens in flight, plus overhead and headroom.",
+      "why": "Weights and KV cache must sit in accelerator memory together, and the KV part grows with every concurrent conversation.",
+      "skip": "Hosted APIs, where the provider sizes hardware and you size rate limits and budgets instead."
+    },
+    {
+      "when": "A self-hosted model server is slow and the team wants bigger GPUs.",
+      "reach": "Read nvidia-smi next to per-process CPU in top, and the engine's queue and KV cache metrics, before changing hardware.",
+      "why": "A starved GPU, a full KV pool and memory-bound decode have different fixes, and only one of them is a bigger card.",
+      "skip": "Cases where the engine's own metrics already show a full KV cache with healthy CPU; then capacity is the answer."
+    },
+    {
+      "when": "Finance asks whether self-hosting a model is cheaper than an API.",
+      "reach": "Load test for sustained tokens per second at your latency target, convert GPU-hours to cost per million tokens, then divide paid hours by tokens actually served.",
+      "why": "The API charges per token served, while GPUs charge per hour whether busy or idle.",
+      "skip": "Prototypes with tiny volume, where an API is cheaper by inspection."
+    },
+    {
+      "when": "A model does not fit on the card you have.",
+      "reach": "Quantize to 8-bit first, then consider a larger card, and split across GPUs only with a fast link such as NVLink.",
+      "why": "Fewer bytes per weight shrinks memory and speeds decode, while a split adds per-layer traffic between cards.",
+      "skip": "Models far larger than any one card, where splitting is unavoidable and the link quality decides the hardware."
+    },
+    {
+      "when": "Choosing between two accelerators for an inference service.",
+      "reach": "Compare memory capacity for fit and memory bandwidth for generation speed, from the official spec pages, then load test both.",
+      "why": "Generation is usually limited by reading memory, so peak FLOPS predicts little for decode.",
+      "skip": "Training or prefill-heavy batch jobs, where arithmetic throughput matters more."
+    },
+    {
+      "when": "A small model serves low, steady traffic with relaxed latency, such as embeddings for an internal tool.",
+      "reach": "CPU inference in the existing worker fleet, or a quantized GGUF model with llama.cpp.",
+      "why": "A dedicated GPU would sit idle most of the hour, and CPUs handle small models at low volume.",
+      "skip": "Anything with many concurrent users or models of several billion parameters with tight latency."
+    }
+  ],
+  "resources": [
+    {
+      "title": "H200 GPU",
+      "by": "NVIDIA",
+      "kind": "docs",
+      "url": "https://www.nvidia.com/en-us/data-center/h200/",
+      "why": "The official spec table: memory, bandwidth, interconnect and peak TFLOPS by precision. Read the footnotes, especially which figures assume sparsity."
+    },
+    {
+      "title": "AMD Instinct MI300X",
+      "by": "AMD Instinct Customer Acceptance Guide",
+      "kind": "docs",
+      "url": "https://instinct.docs.amd.com/projects/system-acceptance/en/latest/gpus/mi300x.html",
+      "why": "AMD's documentation for one accelerator against the eight-card platform, with links to the product page and data sheet. Useful practice in telling per-card from per-platform figures."
+    },
+    {
+      "title": "GPU Performance Background User's Guide",
+      "by": "NVIDIA Deep Learning Performance documentation",
+      "kind": "guide",
+      "url": "https://docs.nvidia.com/deeplearning/performance/dl-performance-gpu-background/index.html",
+      "why": "The official explanation of arithmetic intensity and memory-bound against math-bound work. Read the sections on performance limiters; skip the kernel details."
+    },
+    {
+      "title": "Making Deep Learning go Brrrr From First Principles",
+      "by": "Horace He",
+      "kind": "guide",
+      "url": "https://horace.io/brrr_intro.html",
+      "why": "The best short essay on compute, memory bandwidth and overhead as three separate bottlenecks. Thirty minutes, and it changes how you read a slow server."
+    },
+    {
+      "title": "All About Transformer Inference",
+      "by": "How To Scale Your Model (Google DeepMind authors)",
+      "kind": "book",
+      "url": "https://jax-ml.github.io/scaling-book/inference/",
+      "why": "A careful chapter on why decode is memory bound, KV cache sizing and batching. Read the opening sections and the worked examples; the math beyond arithmetic is optional."
+    },
+    {
+      "title": "nvidia-smi",
+      "by": "NVIDIA System Management Interface documentation",
+      "kind": "docs",
+      "url": "https://docs.nvidia.com/deploy/nvidia-smi/index.html",
+      "why": "The exact definitions of GPU and memory utilization and the topology command. Look up a field here before drawing a conclusion from it."
+    },
+    {
+      "title": "Model memory estimator",
+      "by": "Hugging Face Accelerate documentation",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/accelerate/usage_guides/model_size_estimator",
+      "why": "A calculator for weight memory by precision, with the honest caveat that it covers loading only. Use it for the weights line, then add KV cache yourself."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-gpu",
+      "note": "You can now tell when the GPU is the bottleneck and when it is waiting on the CPU, memory or a peer card."
+    },
+    {
+      "id": "concept-cpu",
+      "note": "This day names the CPU's work in a model server, tokenizing and scheduling, and shows how one busy core starves a GPU."
+    },
+    {
+      "id": "concept-ai-accelerator",
+      "note": "You compare any accelerator, GPU or not, on capacity, bandwidth and software support for your engine, not on peak figures."
+    },
+    {
+      "id": "concept-dpu",
+      "note": "You place the DPU at the network edge of a server and know it is never a substitute for model arithmetic."
+    },
+    {
+      "id": "concept-hbm",
+      "note": "This day turns HBM into the two numbers you size with: capacity for what fits, bandwidth for how fast tokens come out."
+    },
+    {
+      "id": "concept-dram",
+      "note": "You treat host memory offload as a way to run a model, not to serve it, because every offloaded layer slows each token."
+    },
+    {
+      "id": "concept-memory-bandwidth",
+      "note": "You apply your entry's warning directly: memory-bound decode means data movement sets the pace, even with free memory."
+    },
+    {
+      "id": "concept-flops",
+      "note": "You read FLOPS lines with their precision and sparsity footnotes, and know they mostly matter for prefill and training."
+    },
+    {
+      "id": "concept-arithmetic-intensity",
+      "note": "You estimate decode at about one operation per byte against a balance point near two hundred, and batch to close the gap."
+    },
+    {
+      "id": "concept-gpu-hours",
+      "note": "Your entry says resource time is not work; this day converts paid GPU-hours into cost per token served."
+    },
+    {
+      "id": "concept-compute",
+      "note": "You split compute into arithmetic, memory capacity and bandwidth, and name which one a given symptom points at."
+    },
+    {
+      "id": "product-nvidia-h200-sxm",
+      "note": "You read its memory lines to decide a 70B model does not fit at 16-bit, and its footnotes to halve sparse TFLOPS."
+    },
+    {
+      "id": "product-amd-instinct-mi300x",
+      "note": "You use its per-card memory, not the eight-card platform total, to see a 70B 16-bit model fit with room for KV cache."
+    },
+    {
+      "id": "compute-silicon",
+      "note": "This day gives you the arithmetic to question any capacity plan in this sector before hardware is bought."
+    }
+  ]
+}

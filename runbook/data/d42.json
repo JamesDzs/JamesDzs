@@ -1,0 +1,1297 @@
+{
+  "id": "d42",
+  "day": 42,
+  "phase": "p8",
+  "title": "Knowledge graphs and GraphRAG",
+  "tagline": "When relationships carry the answer: typed edges, bounded traversal, and where a graph beats a vector index.",
+  "minutes": 55,
+  "why": "Your Atlas is already a knowledge graph, and agents already traverse it by the rules in your reading guide. This day explains why those rules exist, what goes wrong when a graph is extracted by a model, queried by a model or read by a model, and what a GraphRAG system can honestly claim from a path. Graph failures are quiet: a reversed edge returns nothing, a hub returns everything, and a path reads like a cause.",
+  "objectives": [
+    "Say which questions need typed, directed edges and which a vector index already answers, using your Atlas as the example.",
+    "Design an extraction pipeline with a small enforced schema, entity resolution to stable ids, and provenance kept separate from interpretation.",
+    "Choose between a vector entry point with one or two hops, a fixed traversal template, a model-written graph query, and community summaries.",
+    "Diagnose duplicate entities, reversed edges, hub explosions and stale edges from a query result or a log.",
+    "Read a shortest path edge by edge in its recorded direction and state what it does and does not support."
+  ],
+  "lessons": [
+    {
+      "id": "d42-l1",
+      "title": "What a knowledge graph adds",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **knowledge graph** stores entities as nodes and the relationships between them as typed, directed edges, each with a record of where the claim came from. A vector index stores passages and finds ones that look like the question. A graph stores the relationships themselves, so it can answer how two things connect, what sits two steps away, and how many of something exist."
+        },
+        {
+          "t": "p",
+          "text": "Your Atlas is the worked example for this whole day. It holds 453 entries (47 sectors, 144 concepts, 130 products, 86 companies and 46 research syntheses) and 1,186 directed relationships. Every entry lists its sources with a role such as official-product or official-technical, and every edge lists at least one source URL. It is published as static JSON with a reading guide that tells agents how to traverse it."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "One Atlas entry and its recorded edges (condensed from graph.json)",
+          "code": "{\n  \"id\": \"concept-knowledge-graph\",\n  \"type\": \"concept\",\n  \"sectorId\": \"retrieval-memory\",\n  \"sources\": [\n    {\"role\": \"official-product\", \"url\": \"https://neo4j.com/graphrag/\"},\n    {\"role\": \"official-technical\", \"url\": \"https://neo4j.com/docs/neo4j-graphrag-python/...\"}\n  ],\n  \"knowledgeAdmission\": {\"status\": \"curated\"},\n  \"out\": [\n    [\"part_of\",  \"retrieval-memory\",     \"is a concept in this sector\"],\n    [\"enables\",  \"concept-rag\",          \"retrieves connected entities and paths\"],\n    [\"uses\",     \"concept-data-lineage\", \"attaches provenance to factual edges\"]\n  ],\n  \"in\": [\n    [\"concept-agent-memory\", \"can_use\",  \"stores relationships between remembered entities\"],\n    [\"company-neo4j\",        \"provides\", \"supports explicit graph storage and retrieval\"]\n  ]\n}",
+          "notes": [
+            "The id is stable and readable. Agents resolve it first, then everything else hangs off it.",
+            "Each edge has a type, a direction and a short label. `company-neo4j provides concept-knowledge-graph` is a different claim from the reverse.",
+            "Source roles say what kind of evidence backs the entry. An official product page supports what the supplier says it offers, not that it works well."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Questions a vector index answers, and questions it cannot",
+          "columns": [
+            "Question",
+            "Example over your Atlas",
+            "Vector index",
+            "Graph"
+          ],
+          "rows": [
+            [
+              "What is X?",
+              "What is hybrid retrieval?",
+              "Finds the entry text",
+              "Not needed"
+            ],
+            [
+              "Multi-hop",
+              "What does the thing that knowledge graphs enable itself use?",
+              "Finds pages mentioning both words, not the chain",
+              "Two recorded hops, with the middle node"
+            ],
+            [
+              "Aggregation",
+              "How many products illustrate hybrid retrieval?",
+              "Returns some similar passages; cannot count",
+              "Counts `illustrates` edges: 3"
+            ],
+            [
+              "How are A and B related?",
+              "How is Neo4j related to Pinecone?",
+              "Returns pages about each",
+              "A path, to be read edge by edge"
+            ]
+          ],
+          "verdict": "Use vectors to find a starting entry from free text. Use the graph when the answer is a relationship, a chain or a count."
+        },
+        {
+          "t": "reveal",
+          "prompt": "The graph path from `company-neo4j` to `company-pinecone` is two edges long. Before reading on, what would you guess it says, and what can you conclude from it?",
+          "answer": "Both companies have a `participates_in` edge to the sector `retrieval-memory`. The path says they work in the same sector, nothing more. It is not a partnership, a comparison of quality, or a competitive claim, which is exactly what your reading guide warns about."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Vector RAG or GraphRAG",
+          "options": [
+            {
+              "name": "Vector RAG",
+              "gain": [
+                "Works on raw documents with no modeling",
+                "Handles any question phrased in free text",
+                "Cheap to build and refresh"
+              ],
+              "cost": [
+                "Cannot follow chains or count",
+                "Relationships stay implicit inside passages"
+              ],
+              "choose": "Choose this when answers live inside single passages, which covers most help-center and document Q&A."
+            },
+            {
+              "name": "GraphRAG",
+              "gain": [
+                "Answers multi-hop, aggregation and how-related questions",
+                "Each claim traces to a typed, sourced edge"
+              ],
+              "cost": [
+                "A schema to design and enforce",
+                "Extraction, resolution and freshness to operate",
+                "Wrong edges look authoritative"
+              ],
+              "choose": "Choose this when the answer is a relationship between entities and you can keep those relationships correct."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Relay adds a small graph for one reason. Questions such as 'is the 40-118-B covered by the sale-items exception to the boot warranty?' need product, policy and exception linked in the right direction, and the facts live in three different articles. Vector search finds each article. Only the edges say which exception applies to which product."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A missing edge is not evidence of absence",
+          "text": "A graph knows only what someone recorded. If the Atlas has no edge between two companies, that means no relationship was admitted, not that none exists. Your reading guide says the same about read failures. Answers built on a graph should say 'the graph records no link' rather than 'there is no link'."
+        },
+        {
+          "t": "check",
+          "q": "Which question about your Atlas is a vector index least able to answer on its own?",
+          "options": [
+            "What does the entry on reranking say?",
+            "Which entries mention context budgets?",
+            "How many sectors are recorded as enabled by retrieval and memory?",
+            "Is there an entry about vector databases?"
+          ],
+          "answer": 2,
+          "explain": "Counting requires the typed edges: 12 sectors have an `enabled_by` edge to `retrieval-memory`. A vector index returns similar passages and cannot count relationships. The other three are lookups that text or vector search handles."
+        }
+      ]
+    },
+    {
+      "id": "d42-l2",
+      "title": "Building one: extraction, resolution, schema",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Most graphs behind GraphRAG are built by a model reading documents and emitting triples: subject, relationship type, object, plus the passage that supports it. That is fast and covers a lot of text. It also produces the three classic graph defects: the same entity under several names, relationship types that multiply, and edges that point the wrong way."
+        },
+        {
+          "t": "flow",
+          "title": "From documents to a graph you can trust",
+          "steps": [
+            {
+              "actor": "Extractor model",
+              "label": "Extract triples against a schema",
+              "detail": "Given the allowed node kinds and relationship types, emit subject, type, object and the supporting passage.",
+              "fail": "Without a schema, the model invents types such as `is_related_to` and `connects_with` for one meaning."
+            },
+            {
+              "actor": "Validator",
+              "label": "Check types and direction",
+              "detail": "Reject types outside the schema and edges whose source and target kinds do not fit the type.",
+              "fail": "A `provides` edge from a concept to a company slips in pointing backward."
+            },
+            {
+              "actor": "Resolver",
+              "label": "Resolve entities to stable ids",
+              "detail": "Match names to existing ids by exact key, then fuzzy or semantic similarity, and record new aliases.",
+              "fail": "'Neo4j GraphRAG' and 'neo4j-graphrag-python' become two nodes."
+            },
+            {
+              "actor": "Pipeline",
+              "label": "Attach provenance",
+              "detail": "Store the source document id and version, the passage, the extractor and the date on each edge.",
+              "fail": "Edges cannot be traced or refreshed when the document changes."
+            },
+            {
+              "actor": "Reviewer",
+              "label": "Review a sample and new types",
+              "detail": "A person checks a sample of edges and approves any proposed new type.",
+              "fail": "Bad edges reach answers with the same authority as good ones."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Real tools follow this shape. Neo4j's GraphRAG Python package has a knowledge graph builder pipeline with a schema to ground extraction, a pruner that cleans the graph against the schema, and entity resolvers based on exact property matches, fuzzy string similarity or spaCy embeddings. LlamaIndex's property graph index offers a schema-guided extractor that can enforce allowed entities and relations strictly. Microsoft GraphRAG extracts entities, relationships and claims from text units."
+        },
+        {
+          "t": "h",
+          "text": "Entity resolution and stable ids"
+        },
+        {
+          "t": "p",
+          "text": "**Entity resolution** decides whether two mentions are the same thing. Your Atlas gets the most important part right: stable ids such as `product-neo4j-graphrag`, and the company `company-neo4j` kept separate from its product. The node index has an `aliases` field, but all 453 entries leave it empty today, so resolution relies on titles, tags and summaries. Filling aliases is the cheapest way to stop a future import from creating a duplicate."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "A model-extracted batch from three new articles, before and after resolution",
+          "code": "extracted mention              resolver match            decision\n\"Neo4j GraphRAG\"               product-neo4j-graphrag    merge, add alias\n\"neo4j-graphrag-python\"        product-neo4j-graphrag    merge, add alias\n\"Neo4j\"                        company-neo4j             merge\n\"Neo4j GraphRAG\" (as company)  fuzzy 0.91 company-neo4j REJECT: kind mismatch\n\"GraphRAG\"                     ambiguous: Microsoft      hold for review\n                               GraphRAG or the concept?\n\nwithout resolution: 5 new nodes, 3 of them duplicates\nwith resolution:    0 duplicates, 1 item held, 2 aliases added",
+          "notes": [
+            "Fuzzy matching alone would merge the product into the company. A kind check (company against product) blocks the over-merge.",
+            "'GraphRAG' alone could mean a vendor library, Microsoft's project or the general pattern. Ambiguous mentions go to a person.",
+            "Every accepted alias makes the next import's exact match work, so resolution gets cheaper over time."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Two nodes for the same entity under different spellings",
+          "text": "Search the node index for each spelling and compare ids, kinds and edges. If two ids describe one thing, merge into the older id, move every edge, keep the other spelling as an alias, and redirect the old id so links do not break. Then find which import skipped resolution."
+        },
+        {
+          "t": "h",
+          "text": "A small, enforced set of relationship types"
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Relationship types and provenance in your Atlas (computed from graph.json)",
+          "code": "relationship types: 96 across 1,186 edges\n  top 10 types cover   657 edges (55%)\n  types used once       38\n\ninverse pairs, both directions in use\n  enables 23          enabled_by 49\n  implements 15       implemented_by 2\n  constrains 7        constrained_by 2\nnear-synonyms\n  overlaps_with 25    overlaps 2\n\nprovenance on edges: 445 of 1,186\n  plain string  287  (atlas-synthesis 202, analyst-interpretation 71,\n                      official-documentation 14)\n  object        158  (analyst-interpretation 138, primary-documentation 20)\nsource URLs on edges: 1,186 of 1,186",
+          "notes": [
+            "Every edge carries sources, which many extracted graphs lack. That is the hard part, and it is done.",
+            "Inverse pairs mean the same meaning can be stored in either direction. A query for one form misses edges stored in the other.",
+            "Provenance has two shapes. A reader that checks `provenance.kind` silently skips the 287 string values. A schema validator would catch this at publish time."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Model-extracted edges or curated edges",
+          "options": [
+            {
+              "name": "Model-extracted",
+              "gain": [
+                "Covers large corpora quickly",
+                "Keeps up with new documents automatically"
+              ],
+              "cost": [
+                "Duplicates, invented types and reversed edges",
+                "Wrong edges look as authoritative as right ones",
+                "Extraction runs cost model calls per chunk"
+              ],
+              "choose": "Choose this for large, changing corpora, with a schema, a validator, resolution and sampled review."
+            },
+            {
+              "name": "Curated by people",
+              "gain": [
+                "Each edge reviewed and explained",
+                "Types stay consistent"
+              ],
+              "cost": [
+                "Slow; coverage limited by reviewer time"
+              ],
+              "choose": "Choose this for small graphs where every edge may be cited, such as Relay's policy graph or your Atlas."
+            },
+            {
+              "name": "Extracted, then admitted by review",
+              "gain": [
+                "Model proposes, person approves",
+                "Coverage grows without lowering the bar"
+              ],
+              "cost": [
+                "A review queue to staff",
+                "Approval fatigue lets weak edges through"
+              ],
+              "choose": "Choose this when the graph grows steadily and published edges must meet a stated admission rule."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Keep **source claims**, **assertions** and **interpretations** apart. A source claim is what a document says, quoted or cited. An assertion is an edge the graph states as fact. An interpretation is a synthesis, such as 'this concept explains this sector'. Your Atlas encodes this with source roles and provenance kinds such as primary-documentation and analyst-interpretation. A GraphRAG answer should carry that label through, so a reader knows which kind of claim each sentence rests on."
+        },
+        {
+          "t": "check",
+          "q": "A model extracts edges from vendor pages into a graph. Queries for 'what enables customer service' return half the expected results. The schema allows both `enables` and `enabled_by`. What is the best fix?",
+          "options": [
+            "Ask the extractor model in its prompt to be more careful about direction",
+            "Pick one direction per meaning, rewrite inverse edges, and reject the inverse type",
+            "Add a third type, related_to, for every edge whose direction is uncertain",
+            "Answer these questions from a vector index over the vendor pages instead"
+          ],
+          "answer": 1,
+          "explain": "With two types for one meaning, every query must remember both forms, and generated queries will not. One canonical direction, enforced at write time, removes the problem. A vaguer `related_to` type loses the meaning the query needs."
+        }
+      ]
+    },
+    {
+      "id": "d42-l3",
+      "title": "GraphRAG patterns",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**GraphRAG** means using a graph to choose or build the context a model answers from. There are three common patterns: start from a search hit and expand along edges, run a graph query written in advance or by a model, and summarize clusters of the graph for questions about the whole corpus. Each answers different questions at a different cost, and plain retrieval still wins for most single-passage questions."
+        },
+        {
+          "t": "h",
+          "text": "Entry point, then a bounded expansion"
+        },
+        {
+          "t": "p",
+          "text": "The most useful pattern finds a starting node with vector or keyword search, then follows one or two hops of recorded edges and puts the nodes, edges and their sources into the prompt. Neo4j's GraphRAG Python package calls this a vector-plus-Cypher retriever: a vector search, then a fixed traversal query from each hit. Microsoft GraphRAG's local search does the same from entities related to the question. Your reading guide describes it for agents: resolve the id, explore one or two recorded hops, return a bounded selection."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Two hops from concept-knowledge-graph, following edges in their recorded direction",
+          "code": "start: concept-knowledge-graph    direction: outgoing    max hops: 2\n\nhop 1                              hop 2, via the hop-1 node\nenables -> concept-rag             part_of        -> retrieval-memory\n                                   augments       -> concept-model\n                                   contrasts_with -> concept-sft\n                                   uses           -> concept-embeddings\n                                   optimizes      -> concept-context-budget\nuses -> concept-data-lineage       part_of        -> lakehouse-pipelines\n                                   describes      -> concept-lakehouse\npart_of -> retrieval-memory        (no outgoing edges)\n\nreturned: 3 hop-1 edges, 7 hop-2 edges, each with its intermediary\nignoring direction instead: 5 nodes at hop 1, 38 at hop 2",
+          "notes": [
+            "Each hop-2 row keeps its middle node. 'Knowledge graph, enables RAG, which contrasts with SFT' is a true reading. 'Knowledge graphs relate to SFT' drops the middle and invents a link.",
+            "One hop-2 edge is `contrasts_with`. A chain through a contrast is not a chain of support, which is why your guide says not to imply transitivity.",
+            "Following direction returns 7 rows; ignoring it returns 38 nodes. Direction is also your first size control."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "One hop or two hops of expansion",
+          "options": [
+            {
+              "name": "One hop",
+              "gain": [
+                "Small, predictable context",
+                "Every edge directly about the entry"
+              ],
+              "cost": [
+                "Misses answers that need a middle node"
+              ],
+              "choose": "Choose this by default, and for any entry with many neighbors."
+            },
+            {
+              "name": "Two hops",
+              "gain": [
+                "Answers 'what does the thing it enables use' questions",
+                "Finds context one step removed"
+              ],
+              "cost": [
+                "Size grows with the middle nodes' degree",
+                "Weak chains through contrasts or hubs"
+              ],
+              "choose": "Choose this for named question templates that need it, with a type whitelist, a direction rule and a cap on rows."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Fixed templates and model-written queries"
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Cypher: Relay's fixed template against a model-written query",
+          "code": "// fixed template: product -> policy -> exception, direction fixed, 2 hops max\nMATCH (p:Product {sku: $sku})-[:COVERED_BY]->(pol:Policy)\nOPTIONAL MATCH (pol)-[:HAS_EXCEPTION]->(ex:Exception)\nWHERE ex.applies_to_sale = $on_sale\nRETURN p.sku, pol.id, pol.title, pol.source_doc, pol.doc_version,\n       collect(ex.id) AS exceptions\nLIMIT 20\n\n// model-written for \"which policy covers 40-118-B?\"\nMATCH (pol:Policy)-[:COVERED_BY]->(p:Product {sku: '40-118-B'})\nRETURN pol.title\n// rows: 0   (edges are stored Product -> Policy)\n// model's answer: \"No policy covers this product.\"",
+          "notes": [
+            "The template was written and tested once by an engineer, with direction, depth and row limit fixed. The model only fills in parameters.",
+            "The generated query reversed the edge. It ran without error, returned nothing, and the model turned an empty result into a confident false statement.",
+            "Return source document and version with every row so the answer can cite them and staleness can be checked."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Model-written graph queries or fixed traversal templates",
+          "options": [
+            {
+              "name": "Model-written (text to Cypher)",
+              "gain": [
+                "Handles questions nobody anticipated",
+                "No template to write per question type"
+              ],
+              "cost": [
+                "Reversed directions and invented labels return empty results",
+                "Unbounded patterns can scan the whole graph",
+                "Hard to test exhaustively"
+              ],
+              "choose": "Choose this for internal exploration by people who can read the query, with read-only access and timeouts."
+            },
+            {
+              "name": "Fixed templates with parameters",
+              "gain": [
+                "Tested once, correct every time",
+                "Bounded depth and size",
+                "Easy to log and cache"
+              ],
+              "cost": [
+                "Only covers the question types you wrote",
+                "A router must pick the right template"
+              ],
+              "choose": "Choose this for customer-facing answers and agents, with a fallback to plain retrieval when no template fits."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A generated graph query returns nothing",
+          "text": "Log the generated query next to the answer. Run it with the relationship direction flipped and without the type filter. If rows appear, the schema in the prompt did not state direction or the graph stores an inverse type. Treat empty results as 'no recorded edge' in the answer, never as 'none exists'."
+        },
+        {
+          "t": "h",
+          "text": "Community summaries for whole-corpus questions"
+        },
+        {
+          "t": "p",
+          "text": "Some questions are about the whole corpus: 'what are the main themes across these sectors?'. No single entry point answers them. Microsoft GraphRAG clusters the extracted graph into a hierarchy of communities, writes a model-generated report for each, and answers global questions by mapping over those reports and reducing the partial answers. It is powerful for theme questions and expensive to build; its project README warns that indexing can be expensive and recommends starting small."
+        },
+        {
+          "t": "compare",
+          "caption": "Which pattern for which question",
+          "columns": [
+            "Pattern",
+            "Fits",
+            "Fails when"
+          ],
+          "rows": [
+            [
+              "Plain vector or hybrid retrieval",
+              "The answer is in one passage",
+              "The answer is a chain or a count"
+            ],
+            [
+              "Entry point plus one or two hops",
+              "Questions about one entity and its neighbors",
+              "The entry is a hub, or edges are stale"
+            ],
+            [
+              "Fixed template",
+              "Known, frequent multi-hop question types",
+              "The question does not match any template"
+            ],
+            [
+              "Model-written query",
+              "Ad hoc exploration by people",
+              "Direction or labels are wrong; results are empty or huge"
+            ],
+            [
+              "Community summaries",
+              "Themes across the whole corpus",
+              "Precise facts; summaries are model text, a step from sources"
+            ]
+          ],
+          "verdict": "Start with plain retrieval, add an entry-plus-expansion path for entity questions, and write templates for the multi-hop questions your logs show are frequent."
+        },
+        {
+          "t": "check",
+          "q": "Relay wants the agent to answer 'does the warranty exception for sale items apply to my order?'. The question type is frequent and customer-facing. Which pattern fits best?",
+          "options": [
+            "A model-written Cypher query generated per question",
+            "Community summaries over the whole policy graph",
+            "A fixed template from order to products to policies to exceptions",
+            "Vector search over policy articles with k raised to 20"
+          ],
+          "answer": 2,
+          "explain": "A frequent, customer-facing multi-hop question is what templates are for: direction, depth and size are fixed and tested. Model-written queries can reverse an edge and return nothing, summaries are too far from the source facts, and more vector results do not link order to exception."
+        }
+      ]
+    },
+    {
+      "id": "d42-l4",
+      "title": "Operating a graph",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A graph in production needs the same care as an index: it goes stale, it collects duplicates, its edges get stored backward, and a few nodes connect to everything. On top of that, it invites a reading error that indexes do not: treating a path as an explanation. Your reading guide's rules are the operating rules for a graph that agents read."
+        },
+        {
+          "t": "compare",
+          "caption": "Why the rules in your agent reading guide exist",
+          "columns": [
+            "Rule",
+            "Failure it prevents",
+            "Example in your Atlas"
+          ],
+          "rows": [
+            [
+              "Resolve an existing stable id first",
+              "Answers built on a near-duplicate or the wrong node",
+              "`company-neo4j` and `product-neo4j-graphrag` are different nodes"
+            ],
+            [
+              "Explore one or two recorded hops, bounded",
+              "Context floods through a hub",
+              "`foundation-models` reaches 238 of 453 entries in two hops"
+            ],
+            [
+              "Keep each second hop's intermediary",
+              "Invented direct links and false transitivity",
+              "Knowledge graph to SFT exists only through RAG and a contrast"
+            ],
+            [
+              "Read source, type, target in its original direction",
+              "Reversed claims and empty queries",
+              "Twelve sectors point `enabled_by` at `retrieval-memory`"
+            ],
+            [
+              "A shortest path is a discovery route",
+              "Causal or partnership claims from proximity",
+              "KV cache reaches customer service in three edges"
+            ]
+          ],
+          "verdict": "Each rule is cheap to follow and expensive to skip. Put them into code where you can: id resolution, hop caps, direction-aware queries, and answers that quote edges."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Shortest path, ignoring direction: concept-kv-cache to customer-service",
+          "code": "concept-kv-cache   -part_of->     inference-serving    traversed forward\nfoundation-models  -depends_on->  inference-serving    traversed backward\ncustomer-service   -enabled_by->  foundation-models    traversed backward\n\ntempting sentence:\n  \"The KV cache drives customer-service outcomes.\"\n\nwhat the three edges record, in their own direction:\n  The KV cache is a concept in the inference-serving sector.\n  Foundation models depend on inference serving to be useful.\n  The customer-service sector is enabled by model capability.\n\nwhat they do not record: any edge between KV cache and customer service,\nany effect size, or any claim that one causes the other.",
+          "notes": [
+            "Two of the three edges are walked backward. Read in their own direction, they describe membership and dependency, not influence.",
+            "A path is the cheapest way to discover that two topics are near each other. It is a reason to go and read, not a finding.",
+            "A GraphRAG answer can say 'your Atlas connects these through inference serving and foundation models' and quote the edges. It cannot say one affects the other."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "An answer asserts causation from a path",
+          "text": "Models turn chains of edges into stories. Require the answer to quote each edge with its type and direction, and forbid causal verbs unless an edge type is itself causal and sourced. In evals, include path questions where the honest answer is 'connected only through a shared sector'."
+        },
+        {
+          "t": "p",
+          "text": "**Hub nodes** are nodes with far more edges than the rest, such as sectors. In your Atlas, `foundation-models` has 48 edges to 45 neighbors, and the second hop adds 193 more: 238 of 453 entries, over half the graph. Expansion through a hub returns most of the graph, and shortest paths route through hubs, which is why so many paths look meaningful. Cap neighbors per hop, filter by edge type, and treat sector nodes as stops during expansion."
+        },
+        {
+          "t": "p",
+          "text": "Freshness works like the index freshness from day 39. If edges come from documents, store the source document id and version on each edge. When change data capture reports a new version, delete the edges extracted from the old version and re-extract. Without that link, the vector index shows the new policy while the graph still asserts the old one, and the two disagree in the same answer."
+        },
+        {
+          "t": "code",
+          "lang": "sql",
+          "title": "Relay's small graph in Postgres: a bounded two-hop walk",
+          "code": "-- nodes(id, kind, title)\n-- edges(src, type, dst, source_doc, doc_version, extracted_at)\nWITH RECURSIVE walk(node, depth, visited, via) AS (\n  SELECT 'sku:40-118-B'::text, 0, ARRAY['sku:40-118-B'], ''::text\n  UNION ALL\n  SELECT e.dst, w.depth + 1, w.visited || e.dst,\n         w.via || e.type || '>' || e.dst || ' '\n  FROM walk w\n  JOIN edges e ON e.src = w.node\n  WHERE w.depth < 2\n    AND e.type IN ('COVERED_BY', 'HAS_EXCEPTION')\n    AND e.dst <> ALL (w.visited)\n)\nSELECT node, depth, via FROM walk WHERE depth > 0 LIMIT 50;",
+          "notes": [
+            "Joining on `e.src = w.node` fixes the direction. Following edges backward would need a separate, deliberate join.",
+            "The depth cap, type whitelist and LIMIT bound the size. The visited array stops cycles, which the Postgres documentation warns can make a recursive query loop.",
+            "For a graph of a few thousand edges this runs in milliseconds and needs no new system."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "A graph database or relational tables for a small graph",
+          "options": [
+            {
+              "name": "Two tables in Postgres",
+              "gain": [
+                "No new system; same backups and permissions",
+                "Joins to orders and products directly",
+                "Recursive queries cover bounded walks"
+              ],
+              "cost": [
+                "Variable-length patterns are verbose",
+                "Path algorithms must be written by hand"
+              ],
+              "choose": "Choose this for graphs of thousands to low millions of edges queried with a few known templates."
+            },
+            {
+              "name": "A graph database such as Neo4j",
+              "gain": [
+                "Concise pattern queries in Cypher",
+                "Built-in path and graph algorithms",
+                "GraphRAG libraries plug in directly"
+              ],
+              "cost": [
+                "A second system to sync and secure",
+                "A new query language for the team"
+              ],
+              "choose": "Choose this when traversal is the main workload, queries are varied, or you need graph algorithms."
+            },
+            {
+              "name": "Static JSON plus a reading guide",
+              "gain": [
+                "No server; versioned, cacheable, read-only",
+                "Any agent can read it"
+              ],
+              "cost": [
+                "Every reader reimplements traversal",
+                "The whole file is loaded to traverse"
+              ],
+              "choose": "Choose this for a published reference graph like your Atlas, where the guide carries the traversal rules."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Your Atlas chose the third option, and it fits: a read-only public graph with a manifest, an index, per-node pages and a publication version. The cost is that traversal correctness lives in each reading agent. That is why the guide spells out direction, hop limits and intermediaries. A small shared traversal script, or a read-only query tool, would move those rules from prose into code."
+        },
+        {
+          "t": "check",
+          "q": "An agent answering over your Atlas expands two hops from `concept-rag` with no type filter or cap, and its answer cites dozens of loosely related products. What is the most likely cause?",
+          "options": [
+            "The expansion passed through a hub such as a sector node",
+            "The Atlas has duplicate RAG entries",
+            "The agent followed edges in their recorded direction",
+            "The vector index returned the wrong starting entry"
+          ],
+          "answer": 0,
+          "explain": "`concept-rag` has a `part_of` edge to `retrieval-memory`, a sector with 35 edges, so the second hop pulls in that whole sector. Following recorded direction shrinks results instead. Capping neighbors and stopping at sector nodes keeps the context focused."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Two nodes for the same entity under different spellings",
+      "causes": [
+        "An import skipped entity resolution",
+        "No aliases recorded, so exact matching failed"
+      ],
+      "look": "Search the node index for each spelling; compare ids, kinds and edges.",
+      "confirm": "Both nodes describe one thing and split its edges between them.",
+      "fix": "Merge into the older id, move edges, store the spelling as an alias, and redirect the retired id."
+    },
+    {
+      "symptom": "A generated graph query returns nothing for a question the graph should answer",
+      "causes": [
+        "Edge direction reversed in the query",
+        "The graph stores an inverse type such as `enabled_by` instead of `enables`"
+      ],
+      "look": "The logged query; run it with the direction flipped and without the type filter.",
+      "confirm": "Rows appear with the direction flipped or the inverse type.",
+      "fix": "Canonical direction per meaning, enforced at write time; fixed templates for frequent questions."
+    },
+    {
+      "symptom": "An answer asserts causation from a path through the graph",
+      "causes": [
+        "The model narrated a shortest path as a story",
+        "Edges were walked backward and read forward"
+      ],
+      "look": "The edges behind the answer, each with its type and recorded direction.",
+      "confirm": "No edge on the path is a sourced causal type.",
+      "fix": "Require quoted edges in answers, forbid causal verbs without causal edges, and add path cases to evals."
+    },
+    {
+      "symptom": "A traversal explodes through one hub node and floods the context",
+      "causes": [
+        "Expansion passed through a sector or other high-degree node",
+        "No per-hop cap or type filter"
+      ],
+      "look": "Degree of each node on the expansion path and rows returned per hop.",
+      "confirm": "Most returned rows share one intermediary.",
+      "fix": "Cap neighbors per hop, whitelist edge types, treat hubs as stop nodes, and report truncation."
+    },
+    {
+      "symptom": "Graph answers are stale while the documents were updated",
+      "causes": [
+        "Edges carry no source document version",
+        "Re-extraction is not triggered by document changes"
+      ],
+      "look": "Source document and version on the edges used, against the document's current version.",
+      "confirm": "Edges cite a version older than the one the vector index serves.",
+      "fix": "Store doc id and version per edge; on change, delete and re-extract that document's edges."
+    },
+    {
+      "symptom": "A reader that filters on provenance kind silently drops most edges",
+      "causes": [
+        "Provenance stored in more than one shape",
+        "No schema validation at publish time"
+      ],
+      "look": "Count edges per provenance shape and per kind value.",
+      "confirm": "The dropped edges all use the shape the reader does not parse.",
+      "fix": "Normalize to one shape and validate the schema before publishing."
+    },
+    {
+      "symptom": "Fuzzy resolution merged a company into its own product",
+      "causes": [
+        "Name similarity used without a kind check",
+        "Threshold tuned on easy cases"
+      ],
+      "look": "Merge log entries with high similarity and different node kinds.",
+      "confirm": "The merged node has edges that only make sense for one of the two kinds.",
+      "fix": "Block merges across kinds and send ambiguous names to review."
+    },
+    {
+      "symptom": "Relationship types keep multiplying, and queries miss edges stored under near-synonyms",
+      "causes": [
+        "Extractor allowed to invent types",
+        "No owner approving new types"
+      ],
+      "look": "Type counts: how many types are used once, and near-synonym pairs.",
+      "confirm": "A query over the canonical type misses edges stored under a synonym.",
+      "fix": "A fixed type list with domain and range, a validator, and an approval step for new types."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Knowledge graph",
+      "def": "Entities stored as nodes and relationships as typed, directed edges, each with provenance, so the relationships themselves can be queried."
+    },
+    {
+      "term": "Typed, directed edge",
+      "def": "A relationship with a named meaning and a direction: source, type, target. Reading it backward changes the claim."
+    },
+    {
+      "term": "Provenance",
+      "def": "The record of where a node or edge came from: source document and version, passage, extractor or author, date, and the kind of claim."
+    },
+    {
+      "term": "Entity resolution",
+      "def": "Deciding whether different mentions refer to the same entity, and attaching them to one stable id with recorded aliases."
+    },
+    {
+      "term": "Stable id",
+      "def": "An identifier that never changes for an entity, such as `product-neo4j-graphrag`, so edges, links and answers keep pointing at the same thing."
+    },
+    {
+      "term": "Schema",
+      "def": "The allowed node kinds and relationship types, with which kinds each type may connect. Enforced by a validator at write time."
+    },
+    {
+      "term": "GraphRAG",
+      "def": "Using a graph to select or build the context a model answers from: expansion from an entry point, graph queries, or community summaries."
+    },
+    {
+      "term": "Traversal template",
+      "def": "A graph query written and tested in advance, with fixed direction, depth and limits, that takes only parameters at run time."
+    },
+    {
+      "term": "Text to Cypher",
+      "def": "Having a model write a graph query from a natural-language question. Flexible, and prone to reversed directions and unbounded patterns."
+    },
+    {
+      "term": "Community summary",
+      "def": "A model-written report about a cluster of related nodes, used to answer questions about themes across a whole corpus."
+    },
+    {
+      "term": "Hub node",
+      "def": "A node with far more edges than most, such as a sector. Expansion through it returns a large share of the graph."
+    },
+    {
+      "term": "Intermediary",
+      "def": "The middle node of a two-hop result. Keeping it shows what the connection actually is and prevents invented direct links."
+    },
+    {
+      "term": "Recursive CTE",
+      "def": "A Postgres WITH RECURSIVE query that repeatedly joins its own output, used for bounded walks over edges stored in tables."
+    }
+  ],
+  "apply": {
+    "title": "Walk two hops in your own Atlas by hand",
+    "minutes": 20,
+    "steps": [
+      "Pick an entry you care about in your Atlas and resolve its stable id from data/node-index.json or the website search. Write down its id, kind and sector.",
+      "From data/graph.json, list every edge where it is the source and every edge where it is the target. Write each as source, type, target in its recorded direction, with the number of source URLs and the provenance kind if present.",
+      "Choose at most three hop-1 neighbors that are not sector hubs and list their outgoing edges as hop 2, keeping each intermediary. Stop at 15 rows and note that the result is truncated if you stopped early.",
+      "Write two sentences a GraphRAG answer could defend from these edges, each quoting the edges it rests on, and one tempting sentence it could not defend, with the reason."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d42-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "graph-vs-vector",
+        "multi-hop"
+      ],
+      "diagnostic": true,
+      "q": "A team's document Q&A uses vector search. Which new question type most clearly justifies adding a knowledge graph?",
+      "options": [
+        "Questions answered by one paragraph of one document",
+        "Questions phrased differently from the documents' wording",
+        "Questions asking how many suppliers provide parts used by a given product",
+        "Questions in a language other than the documents"
+      ],
+      "answer": 2,
+      "explain": "Counting suppliers through a product's parts needs typed relationships and a traversal, which a vector index cannot do. Paraphrase and other languages are what embeddings already handle, and single-paragraph answers need nothing more than retrieval.",
+      "why": [
+        "One paragraph is the case vector retrieval handles best.",
+        "Paraphrase is the main strength of dense retrieval.",
+        "",
+        "A multilingual embedding model addresses language; a graph does not."
+      ]
+    },
+    {
+      "id": "d42-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "edge-direction",
+        "text-to-cypher"
+      ],
+      "context": "Your Atlas has been loaded into a graph database with relationship types copied from graph.json. A model writes a query for 'what does retrieval and memory enable?'.",
+      "artifact": {
+        "lang": "text",
+        "code": "MATCH (:Node {id: 'retrieval-memory'})-[:enables]->(x)\nRETURN x.id\n// rows: 0\n\nedges touching retrieval-memory: 35 (all incoming)\n  12 of them: (sector)-[:enabled_by]->(retrieval-memory)"
+      },
+      "q": "Why did the query return nothing?",
+      "options": [
+        "The import into the database silently dropped every edge of type enables",
+        "The meaning is stored as enabled_by edges pointing in, not enables edges out",
+        "Sectors such as retrieval-memory cannot have relationships of their own",
+        "The model needed a vector index to find the starting node before querying"
+      ],
+      "answer": 1,
+      "explain": "The 12 sectors record the relationship from their side with the inverse type `enabled_by`. A query for outgoing `enables` from retrieval-memory finds nothing, even though the graph holds the answer. The fix is one canonical direction per meaning or a template that knows both.",
+      "why": [
+        "The Atlas has 23 `enables` edges elsewhere; nothing suggests they were dropped.",
+        "",
+        "Sectors have many edges; this one has 35.",
+        "The start node was matched by its id; finding it was not the problem."
+      ]
+    },
+    {
+      "id": "d42-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "causation",
+        "paths"
+      ],
+      "context": "An agent over your Atlas answers: 'KV caching improves customer-service outcomes, through inference serving and foundation models.'",
+      "artifact": {
+        "lang": "text",
+        "code": "concept-kv-cache   -part_of->     inference-serving\nfoundation-models  -depends_on->  inference-serving\ncustomer-service   -enabled_by->  foundation-models"
+      },
+      "q": "What is wrong with the answer?",
+      "options": [
+        "Nothing; a three-edge path is strong evidence of influence",
+        "The path has the wrong edge types for these nodes",
+        "The agent should have used two hops instead of three",
+        "It reads a discovery path as a causal claim the edges do not make"
+      ],
+      "answer": 3,
+      "explain": "The edges record sector membership, a dependency and an enabling category, two of them walked backward. None says KV caching affects customer service. A path is a reason to read further, not a finding. Hop count is not the problem.",
+      "why": [
+        "Path length says nothing about influence; the edges' meanings do, and none is causal.",
+        "The types are recorded as shown; the error is in the reading.",
+        "The path is three edges long; the error is the causal reading, not the hop count.",
+        ""
+      ]
+    },
+    {
+      "id": "d42-q04",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "hub-nodes",
+        "expansion"
+      ],
+      "context": "An agent expands two hops from foundation-models in your Atlas with no filters, and its prompt now holds 238 entries.",
+      "q": "What is the most effective change?",
+      "options": [
+        "Raise the model's context window so all 238 entries fit at once",
+        "Move the Atlas into a graph database before running the expansion",
+        "Cap neighbors per hop, filter edge types, and stop at sector hubs",
+        "Expand to three hops so the agent sees the complete picture"
+      ],
+      "answer": 2,
+      "explain": "foundation-models has 48 edges, so two hops reach 238 of 453 entries, over half the Atlas. Bounding the expansion with caps, type filters and stop nodes keeps context relevant. A bigger window or a graph database does not change what was selected.",
+      "why": [
+        "Fitting 238 loosely related entries into the context buries the relevant ones.",
+        "Storage does not change what a traversal selects.",
+        "",
+        "A third hop makes the explosion worse."
+      ]
+    },
+    {
+      "id": "d42-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "freshness",
+        "provenance"
+      ],
+      "context": "Relay's warranty article changed on November 20: sale items are no longer excluded. The vector index re-embedded it the same day through change data capture. On December 1, Relay told a customer their sale boots were excluded, citing the graph path Product to Policy to Exception.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "Graph edges came from the old article version and were never re-extracted",
+        "The model hallucinated the exclusion from what it learned in training",
+        "The vector index still holds the November version of the old article",
+        "The edge from Policy to Exception is stored in the reverse direction"
+      ],
+      "answer": 0,
+      "explain": "The answer cites a graph path, and the vector index is already fresh, so the graph is the stale copy. Edges need the source document version and a re-extraction trigger on change. Hallucination is the tempting answer, but the path in the answer shows where the claim came from.",
+      "why": [
+        "",
+        "The answer cites a recorded path, so the claim came from the graph, not from nowhere.",
+        "The index was refreshed the same day through change capture.",
+        "A backward edge would make the traversal return nothing, not an outdated exception."
+      ]
+    },
+    {
+      "id": "d42-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "graph-storage",
+        "postgres"
+      ],
+      "context": "Relay's policy graph has about 3,000 nodes and 9,000 edges. It is queried by four fixed templates, two hops at most, and joins to orders and products in Postgres.",
+      "q": "Where should it live?",
+      "options": [
+        "A dedicated graph database, since it is a graph",
+        "Two Postgres tables with recursive queries for the templates",
+        "A static JSON file loaded into each API worker",
+        "Inside the vector index as metadata on chunks"
+      ],
+      "answer": 1,
+      "explain": "A small graph with fixed, shallow templates that joins to Postgres data fits in two tables. A graph database adds a sync job and a new language for no gain at this size. Per-worker JSON copies drift, and chunk metadata cannot express edges between entities.",
+      "why": [
+        "Being a graph does not require a graph database; the workload is small and fixed.",
+        "",
+        "Copies in every worker drift apart and need a reload on each change.",
+        "Metadata on chunks cannot hold relationships between products and policies."
+      ]
+    },
+    {
+      "id": "d42-q07",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "text-to-cypher",
+        "templates"
+      ],
+      "context": "Relay's support agents want an internal tool to explore the policy graph with free-text questions. Customers will never see its output.",
+      "q": "Which approach fits best?",
+      "options": [
+        "Fixed templates only, so nothing unexpected runs",
+        "A model-written query with write access, so agents can fix edges",
+        "Community summaries generated nightly",
+        "A model-written query, read-only, shown alongside its results, with a timeout"
+      ],
+      "answer": 3,
+      "explain": "For internal exploration by people, model-written queries are worth their risk when the query is visible, access is read-only and a timeout bounds runaway patterns. Templates cannot cover free exploration, and write access turns a wrong query into a damaged graph.",
+      "why": [
+        "Templates cover known questions; exploration needs flexibility.",
+        "Write access lets a wrong generated query change the graph.",
+        "Summaries answer theme questions, not specific explorations.",
+        ""
+      ]
+    },
+    {
+      "id": "d42-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "provenance",
+        "graphrag-claims"
+      ],
+      "q": "Which statements could a GraphRAG system over your Atlas defend from its edges alone? Select all that apply.",
+      "options": [
+        "The Atlas records that company-neo4j provides product-neo4j-graphrag",
+        "Neo4j and Pinecone are partners, since they share a sector",
+        "The Atlas links knowledge graphs to SFT only through RAG, via a contrasts_with edge",
+        "Qdrant is better than Pinecone for hybrid search",
+        "Three products in the Atlas have an illustrates edge to hybrid retrieval"
+      ],
+      "answers": [
+        0,
+        2,
+        4
+      ],
+      "explain": "Attributed statements about what the graph records, including counts and intermediaries, are defensible. Partnership claims from a shared sector and quality rankings are not recorded by any edge, and the Atlas's source policy says supplier pages do not establish effectiveness."
+    },
+    {
+      "id": "d42-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "extraction",
+        "entity-resolution"
+      ],
+      "q": "Put the steps of building a graph from documents in order.",
+      "items": [
+        "Define node kinds and relationship types with direction",
+        "Extract triples and supporting passages with a model",
+        "Reject types and directions the schema does not allow",
+        "Resolve mentions to stable ids and record aliases",
+        "Attach source document, version and extractor to each edge",
+        "Review a sample and approve any new types"
+      ],
+      "explain": "The schema comes first because extraction and validation depend on it. Validation runs before resolution so invalid edges never touch real nodes. Provenance is attached once edges point at final ids, and review closes the loop."
+    },
+    {
+      "id": "d42-q10",
+      "type": "match",
+      "level": 3,
+      "tags": [
+        "graph-failures",
+        "diagnosis"
+      ],
+      "q": "Match each symptom to its most likely cause.",
+      "pairs": [
+        [
+          "Generated query returns zero rows",
+          "Edge direction reversed in the query"
+        ],
+        [
+          "Two-hop context holds a third of the graph",
+          "Expansion passed through a hub"
+        ],
+        [
+          "Graph contradicts the freshly indexed article",
+          "Edges not re-extracted after a change"
+        ],
+        [
+          "Product and company merged into one node",
+          "Fuzzy resolution with no kind check"
+        ],
+        [
+          "Answer says A causes B from a path",
+          "A discovery route narrated as a finding"
+        ]
+      ],
+      "explain": "Each graph failure has a distinct signature: empty results point at direction or types, floods at hubs, contradictions at freshness, odd merges at resolution, and causal language at the reading of paths."
+    },
+    {
+      "id": "d42-q11",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "graphrag-claims",
+        "atlas"
+      ],
+      "context": "You plan to let an assistant answer questions over your Atlas with GraphRAG: find an entry by search, expand one or two hops, and answer from the edges and entry text.",
+      "q": "What could such a system honestly claim, what could it not claim, and which design choices keep it honest?",
+      "rubric": [
+        "Can claim attributed facts about what the Atlas records: edges with type, direction, sources and provenance kind",
+        "Cannot claim causation, partnerships, rankings or effectiveness from edges or paths, or what you personally think",
+        "Treats a missing edge or failed read as 'not recorded', not as absence",
+        "Keeps intermediaries and recorded direction, and bounds expansion with caps and hub stops",
+        "Quotes edges and source roles in answers so the reader can see which kind of claim each sentence rests on"
+      ],
+      "model": "It can claim what the Atlas records: that an entry has a given edge type to another, with its sources and provenance kind, including counts and two-hop chains with their intermediaries. It cannot claim causation, partnerships, quality rankings, effectiveness or my personal views, and it must say 'not recorded' when no edge exists. To keep it honest, it resolves ids first, follows recorded direction, caps hops and stops at sector hubs, and quotes each edge and source role it relies on."
+    },
+    {
+      "id": "d42-q12",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "extraction",
+        "curation"
+      ],
+      "context": "Relay's policy graph drives refund eligibility answers. It has about 400 policies and exceptions, and policies change a few times a month.",
+      "q": "How should its edges be produced?",
+      "options": [
+        "Model-extracted every night with no review, so it is always fresh",
+        "Model-proposed on each policy change, approved by a policy owner",
+        "Written by hand once at launch and then left unchanged",
+        "Inferred from vector similarity between pairs of policy articles"
+      ],
+      "answer": 1,
+      "explain": "A small graph that decides refunds needs every edge to be right, and it changes often enough that hand-maintenance lags. A model proposing edges on change and an owner approving them gets both. Unreviewed extraction puts wrong edges into eligibility decisions, and similarity is not a relationship.",
+      "why": [
+        "Unreviewed extraction lets a wrong edge decide refunds.",
+        "",
+        "Policies change monthly, so a one-time graph goes stale.",
+        "Two articles being similar does not mean one governs the other."
+      ]
+    }
+  ],
+  "drills": [
+    {
+      "id": "d42-x1",
+      "title": "The warranty answer that cited an old exception",
+      "brief": "On December 2, a customer complains that Relay refused a warranty claim on boots bought in a sale, saying sale items are excluded. The warranty article was updated on November 20 to remove that exclusion, and the help-center vector index picked it up the same day. A teammate thinks the model is hallucinating an old policy from its training data.",
+      "artifact": {
+        "lang": "log",
+        "title": "Agent trace, ticket T-63318",
+        "code": "tool=policy_graph template=product_policy_exceptions sku=40-118-B on_sale=true\n  row: policy=warranty-boots exceptions=[exc-sale-items] doc=help-330 doc_version=7\ntool=search_help_center query=\"warranty sale boots\"\n  top1: help-330#c2 version=8 \"Sale items have the same warranty as full-price items.\"\nanswer: \"Sale items are excluded from the boot warranty (exception exc-sale-items).\""
+      },
+      "steps": [
+        {
+          "q": "What does the trace tell you first?",
+          "options": [
+            "The model invented the exclusion from memories of older policies",
+            "Graph and search disagree: version 7 against version 8 of help-330",
+            "The help-center vector index is stale and served the old article",
+            "The traversal template reversed an edge between policy and exception"
+          ],
+          "answer": 1,
+          "explain": "Both tools ran. The graph returned an exception citing version 7 while search returned version 8 with the opposite rule. The model followed the structured graph row. Blaming training data ignores the cited exception id.",
+          "reveal": "The graph's edges for help-330 all carry doc_version 7. The article is at version 8."
+        },
+        {
+          "q": "Why was the graph not updated?",
+          "options": [
+            "The extraction job crashed on November 20 and nobody noticed",
+            "Change capture refreshes the vector index, but nothing re-extracts edges",
+            "The template caches its results for two weeks after each query",
+            "Version 8 of the article contains no relationships worth extracting"
+          ],
+          "answer": 1,
+          "explain": "The vector index refreshed through change capture, so events exist. The question is whether anything consumed them for the graph. The pipeline config shows the graph is rebuilt only by a monthly batch.",
+          "reveal": "The graph is re-extracted by a monthly batch job, last run November 1. No consumer listens for help-center changes."
+        },
+        {
+          "q": "What is the right fix?",
+          "options": [
+            "Run the existing monthly extraction job every week instead",
+            "Drop the graph and answer warranty questions from vector search only",
+            "On change, delete old-version edges, re-extract, queue for approval",
+            "Tell the model in its prompt to prefer search results over graph rows"
+          ],
+          "answer": 2,
+          "explain": "Tying edges to the document version and re-extracting on change closes the gap entirely. A weekly job only shrinks it. Dropping the graph loses the multi-hop answers it was built for, and a prompt preference is a guess the model will not always follow.",
+          "reveal": "With the consumer in place, edges for a changed article are replaced within an hour, pending approval. Until approved, the template marks rows from superseded versions."
+        },
+        {
+          "q": "How do you catch this class of failure earlier?",
+          "options": [
+            "A nightly check that each edge's doc_version matches the article",
+            "A larger answering model that notices contradictions by itself",
+            "A person reviewing every warranty answer before it is sent",
+            "Removing version fields from edges so they can never disagree"
+          ],
+          "answer": 0,
+          "explain": "A version check is cheap, deterministic and directly measures staleness. A larger model might notice some contradictions but not reliably. Removing versions hides the problem.",
+          "reveal": "The first nightly run finds 41 edges from 9 articles on superseded versions."
+        }
+      ],
+      "debrief": "Root cause: the graph was rebuilt monthly while the vector index refreshed through change capture, so the two stores disagreed and the structured graph row won. The model was not hallucinating; the trace showed exactly which edge and version it used. The fix ties each edge to a document version, re-extracts on change with owner approval, and checks versions nightly. The lesson: every store derived from documents needs the same freshness path, and provenance on edges is what makes staleness visible."
+    },
+    {
+      "id": "d42-x2",
+      "title": "Design review: an assistant that answers over your Atlas",
+      "brief": "You want an assistant that answers questions over your Atlas, such as 'how is KV caching related to customer service?' or 'which products illustrate hybrid retrieval?'. The Atlas is static JSON: 453 entries, 1,186 edges, 96 relationship types, a node index and an agent reading guide. It must stay read-only and must not present your private notes as public content.",
+      "steps": [
+        {
+          "q": "Where should traversal run?",
+          "options": [
+            "Load graph.json into a graph database and let the model write Cypher",
+            "A small read-only tool over graph.json with resolve, neighbors and path",
+            "Paste the whole of graph.json into the prompt for every question",
+            "Embed every entry and answer with vector search alone, no edges"
+          ],
+          "answer": 1,
+          "explain": "A small tool turns the guide's rules into code: resolve ids, follow recorded direction, cap hops, keep intermediaries. At this size it needs no database. Pasting the whole graph floods the context, and vectors alone cannot count or follow edges.",
+          "reveal": "The tool exposes resolve(text), neighbors(id, direction, types, cap) and path(a, b). Every result carries edge type, direction, sources and provenance."
+        },
+        {
+          "q": "How should the tool handle inverse types such as enables and enabled_by?",
+          "options": [
+            "Ignore edge direction everywhere so both forms always match",
+            "Rewrite the Atlas first so that only one form of each pair exists",
+            "Map each pair to one meaning in the tool, quote edges as recorded",
+            "Return only edges whose type matches the wording of the question"
+          ],
+          "answer": 2,
+          "explain": "The tool can query both forms of a meaning while still quoting each edge as recorded, so answers stay faithful to the source. Rewriting the Atlas may be right later, but the tool should not depend on it. Ignoring direction turns membership into influence.",
+          "reveal": "With the mapping, 'what does retrieval-memory enable?' returns the 12 sectors, each quoted as 'X enabled_by retrieval-memory'."
+        },
+        {
+          "q": "For 'how is KV caching related to customer service?', what should the answer contain?",
+          "options": [
+            "A one-line conclusion that KV caching improves customer service",
+            "The three-edge path, quoted in recorded direction, as a discovery route",
+            "A refusal to answer, because no direct edge connects the two",
+            "A summary of every entry within two hops of both of the nodes"
+          ],
+          "answer": 1,
+          "explain": "Quoting the path with direction shows exactly what is recorded and avoids a causal claim. Refusing hides a useful discovery, and a two-hop dump from both ends passes through hubs and floods the answer.",
+          "reveal": "The answer reads: 'Your Atlas connects them through inference-serving and foundation-models: KV cache is part_of inference-serving; foundation-models depends_on inference-serving; customer-service enabled_by foundation-models. This is a route to explore, not a recorded effect.'"
+        },
+        {
+          "q": "How do you test the assistant before trusting it?",
+          "options": [
+            "Ask it ten questions informally and read through the answers",
+            "Eval cases for counts, shared-sector paths, reversed edges, not-recorded",
+            "Compare its answers against a general-purpose chatbot's answers",
+            "Measure answer length and latency across a hundred questions"
+          ],
+          "answer": 1,
+          "explain": "Each failure this day covered needs a case: counts test aggregation, shared-sector paths test the causation trap, reversed edges test direction handling, and missing edges test 'not recorded'. Ten ad hoc questions will miss most of them.",
+          "reveal": "The first run fails 4 of 30 cases, all path questions where the assistant used 'drives' or 'leads to'. A rule against causal verbs without a causal edge fixes all four."
+        }
+      ],
+      "debrief": "Design outcome: a read-only traversal tool over the static Atlas that resolves ids, maps inverse pairs, caps hops, stops at hubs and returns edges with direction and provenance, plus an answer format that quotes edges and labels paths as discovery routes. The eval targets the specific graph failures. The lesson: a static graph with a good reading guide is a sound design, and the guide's rules become reliable once they live in a small shared tool rather than in each agent's interpretation."
+    }
+  ],
+  "uses": [
+    {
+      "when": "Users ask how two things are connected, or what sits two steps from something, and vector search returns pages about each separately.",
+      "reach": "Find the entry by search, then expand one or two recorded hops and answer from the edges with their sources.",
+      "why": "The relationship is stored explicitly, so the answer can quote it instead of hoping a passage mentions both.",
+      "skip": "Questions answered inside one passage; plain or hybrid retrieval is cheaper and fresher."
+    },
+    {
+      "when": "A frequent, customer-facing question needs a chain, such as order to product to policy to exception.",
+      "reach": "A fixed traversal template with direction, depth and row limit set, taking only parameters from the model.",
+      "why": "Tested once, it returns the same correct shape every time and cannot reverse an edge.",
+      "skip": "Rare or exploratory questions; use a model-written query shown to a person instead."
+    },
+    {
+      "when": "You are building a graph from a large, changing document set with a model.",
+      "reach": "A schema of allowed types and directions, a validator, entity resolution to stable ids, and provenance per edge with document version.",
+      "why": "Extraction errors are caught at write time, and changed documents can have their edges replaced.",
+      "skip": "Small graphs that people curate by hand, where a review checklist does the same job."
+    },
+    {
+      "when": "Analysts ask what themes run across hundreds of documents.",
+      "reach": "Community summaries in the style of Microsoft GraphRAG's global search, started on a small sample to measure cost.",
+      "why": "Clustering and per-community reports let a model answer about the whole corpus without reading every document.",
+      "skip": "Precise factual questions, where summaries are a step removed from sources."
+    },
+    {
+      "when": "Your team wants a small graph of products and policies next to an existing Postgres database.",
+      "reach": "Two tables, nodes and edges, with recursive queries for bounded walks.",
+      "why": "No new system, direct joins to existing data, and recursive queries cover shallow, known traversals.",
+      "skip": "Traversal-heavy, varied workloads or graph algorithms at scale; a graph database such as Neo4j fits those."
+    },
+    {
+      "when": "You publish a reference graph for other people's agents to read.",
+      "reach": "Static JSON with a manifest, stable ids, a node index and a reading guide stating direction, hop limits and claim rules.",
+      "why": "Read-only files are versioned and cacheable, and the guide carries the traversal rules every reader needs.",
+      "skip": "Graphs that change by the minute or need access control per reader."
+    },
+    {
+      "when": "An assistant's answers start sounding causal about things your graph only links by category.",
+      "reach": "Require answers to quote each edge with type and direction, and add path cases to the eval.",
+      "why": "Quoted edges make the actual claim visible, and evals catch causal wording before users do.",
+      "skip": "Graphs whose edge types are themselves sourced causal claims, where stating them is the point."
+    }
+  ],
+  "resources": [
+    {
+      "title": "User Guide: RAG",
+      "by": "Neo4j GraphRAG Python documentation",
+      "kind": "docs",
+      "url": "https://neo4j.com/docs/neo4j-graphrag-python/current/user_guide_rag.html",
+      "why": "The retriever types side by side: vector, vector plus Cypher, hybrid, and text to Cypher. Read the retriever overview to map this day's patterns onto real classes."
+    },
+    {
+      "title": "User Guide: Knowledge Graph Builder",
+      "by": "Neo4j GraphRAG Python documentation",
+      "kind": "docs",
+      "url": "https://neo4j.com/docs/neo4j-graphrag-python/current/user_guide_kg_builder.html",
+      "why": "A concrete extraction pipeline with schema, pruning and entity resolvers. Read the pipeline overview and the resolver section."
+    },
+    {
+      "title": "Dataflow",
+      "by": "Microsoft GraphRAG documentation",
+      "kind": "docs",
+      "url": "https://microsoft.github.io/graphrag/index/default_dataflow/",
+      "why": "How text becomes entities, relationships, claims, communities and community reports. Twenty minutes; it explains what you pay for at indexing time."
+    },
+    {
+      "title": "Global Search",
+      "by": "Microsoft GraphRAG documentation",
+      "kind": "docs",
+      "url": "https://microsoft.github.io/graphrag/query/global_search/",
+      "why": "The map-reduce over community reports for whole-corpus questions, and why the community level you choose changes the answer. Short."
+    },
+    {
+      "title": "Using a Property Graph Index",
+      "by": "LlamaIndex documentation",
+      "kind": "docs",
+      "url": "https://developers.llamaindex.ai/python/framework/module_guides/indexing/lpg_index_guide/",
+      "why": "Extractors with and without a strict schema, and retrievers from synonym expansion to text to Cypher and Cypher templates. Good for comparing the template and model-written options."
+    },
+    {
+      "title": "WITH Queries (Common Table Expressions)",
+      "by": "PostgreSQL documentation",
+      "kind": "docs",
+      "url": "https://www.postgresql.org/docs/current/queries-with.html",
+      "why": "The recursive query section, including search order and cycle detection. Read it before keeping a small graph in Postgres tables."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-knowledge-graph",
+      "note": "Your entry is the worked example; this day adds the failure modes of typed, directed edges and how to read them honestly."
+    },
+    {
+      "id": "product-neo4j-graphrag",
+      "note": "You see its retrievers and its builder mapped onto entry-plus-expansion, templates, text to Cypher and entity resolution."
+    },
+    {
+      "id": "company-neo4j",
+      "note": "This day separates the company from its product the way your Atlas does, and shows why a resolver must keep them apart."
+    },
+    {
+      "id": "concept-rag",
+      "note": "GraphRAG is one retrieval method among those your entry lists; this day says when it earns its operating cost."
+    },
+    {
+      "id": "concept-hybrid-retrieval",
+      "note": "The graph becomes another candidate signal, entered from a search hit, with its own freshness and size limits."
+    },
+    {
+      "id": "concept-data-lineage",
+      "note": "Document version on every edge is the lineage that lets a graph be refreshed and an answer be traced."
+    },
+    {
+      "id": "retrieval-memory",
+      "note": "As a hub with 35 incoming edges and none outgoing, it shows both the hub problem and the inverse-type problem in your own data."
+    },
+    {
+      "id": "concept-agent-memory",
+      "note": "Graph memory inherits every issue here: resolution, direction, staleness and claims that outrun the recorded edges."
+    },
+    {
+      "id": "concept-cdc-freshness",
+      "note": "Change capture that refreshes the vector index must also trigger re-extraction, or the graph and index disagree."
+    }
+  ]
+}

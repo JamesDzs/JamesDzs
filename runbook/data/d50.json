@@ -790,7 +790,7 @@
       "q": "What is the most likely cause?",
       "options": [
         "The access token expired, and the workflow did not retry",
-        "The stored refresh token outlived its maximum lifetime of about a week",
+        "The stored refresh token reached its maximum lifetime of about a week",
         "Temporal lost the token when the worker restarted",
         "The payment tool's scope was renamed during the wait"
       ],

@@ -1,0 +1,1272 @@
+{
+  "id": "d39",
+  "day": 39,
+  "phase": "p8",
+  "title": "Data in motion: change capture, freshness, lineage",
+  "tagline": "How a change in the source reaches every copy, how fresh each copy must be, and how to prove where a number or answer came from.",
+  "minutes": 56,
+  "why": "Relay answers customers from copies: warehouse tables, chunk embeddings, a search index. When a policy is deleted, a column renamed or a permission revoked, every copy has to follow, and when one does not, the symptom is a confident wrong answer with no error anywhere. This day covers how changes leave Postgres, how fresh each AI index must be, how to trace an answer back to a source version, and which tests stop bad data before it spreads.",
+  "objectives": [
+    "Choose log-based change capture, polling or dual writes for a source, and name the failure each one brings",
+    "Read a Debezium change event for an insert, an update and a delete with its tombstone, and say what an index consumer must do with each",
+    "Diagnose a growing replication slot from `pg_replication_slots` and stop it from filling the database disk",
+    "Set freshness targets per change type for an AI index and measure them end to end with a probe",
+    "Trace a wrong answer back through chunk, document version and source, and decide between failing a pipeline and quarantining rows"
+  ],
+  "lessons": [
+    {
+      "id": "d39-l1",
+      "title": "Change data capture",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Change data capture** (CDC) turns every insert, update and delete in a source database into an ordered stream that other systems consume. It is how Relay's warehouse and help-center index stay in step with PostgreSQL without anyone copying tables by hand. There are three ways to get changes out, and they fail very differently."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Getting changes out of the source",
+          "options": [
+            {
+              "name": "Log-based CDC",
+              "gain": [
+                "Sees every change, including hard deletes",
+                "Preserves commit order per row",
+                "Little load on the source"
+              ],
+              "cost": [
+                "A connector and a replication slot to operate",
+                "Schema changes are not in the stream",
+                "A stopped consumer makes the source keep WAL"
+              ],
+              "choose": "Choose this for a database you control where deletes and order matter, which is most systems of record."
+            },
+            {
+              "name": "Polling by timestamp",
+              "gain": [
+                "Only needs read access and SQL",
+                "Easy to reason about"
+              ],
+              "cost": [
+                "Misses hard deletes entirely",
+                "Misses updates that do not touch the timestamp",
+                "Repeated scans load the source"
+              ],
+              "choose": "Choose this for a third-party API or a database you cannot attach to, plus a periodic full reconciliation."
+            },
+            {
+              "name": "Dual writes from the app",
+              "gain": [
+                "No extra infrastructure",
+                "Event shape is designed by the app"
+              ],
+              "cost": [
+                "Database and broker writes are not atomic, so they drift",
+                "Every code path must remember to publish"
+              ],
+              "choose": "Choose this almost never; use the transactional outbox from day 17 when the app must publish events itself."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Log-based CDC reads PostgreSQL's write-ahead log (day 10) through **logical decoding**, which turns WAL records into row changes. **Debezium** is the common open-source connector for this, running on **Kafka Connect**, a framework that runs connectors and records their progress. It holds a **replication slot**, a server-side bookmark that makes PostgreSQL keep WAL until the consumer confirms it has read that far."
+        },
+        {
+          "t": "flow",
+          "title": "Debezium from first start to steady state",
+          "steps": [
+            {
+              "actor": "Debezium",
+              "label": "Creates a replication slot",
+              "detail": "The slot pins the WAL position the connector will stream from.",
+              "fail": "Missing replication privileges stop the connector at start."
+            },
+            {
+              "actor": "Debezium",
+              "label": "Takes an initial snapshot",
+              "detail": "Reads existing rows consistently and emits each as a read event, `op: r`.",
+              "fail": "A long snapshot of large tables keeps the slot holding WAL for hours."
+            },
+            {
+              "actor": "Debezium",
+              "label": "Streams from the slot",
+              "detail": "Emits create, update and delete events in commit order.",
+              "fail": "A paused connector stops confirming, and WAL accumulates on the source."
+            },
+            {
+              "actor": "Kafka",
+              "label": "Stores events in a topic per table, keyed by primary key",
+              "detail": "Same key, same partition, so one row's changes stay in order (day 17).",
+              "fail": "A consumer reading several tables sees no global order across them."
+            },
+            {
+              "actor": "Consumers",
+              "label": "Apply changes to warehouse and index",
+              "detail": "Each consumer tracks its own offset and must be idempotent.",
+              "fail": "A consumer that ignores deletes leaves ghosts downstream."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Change events for help article 233 (fields trimmed)",
+          "code": "key {\"id\":233}\nvalue {\"op\":\"c\",\"before\":null,\n       \"after\":{\"id\":233,\"slug\":\"return-shipping\",\"status\":\"published\",\"fee\":\"free\"},\n       \"source\":{\"table\":\"help_articles\",\"lsn\":81604378712,\"ts_ms\":1795168931000}}\n\nkey {\"id\":233}\nvalue {\"op\":\"u\",\"before\":{\"id\":233},\n       \"after\":{\"id\":233,\"slug\":\"return-shipping\",\"status\":\"published\",\"fee\":\"paid\"},\n       \"source\":{\"table\":\"help_articles\",\"lsn\":81622015480,\"ts_ms\":1795507200000}}\n\nkey {\"id\":233}\nvalue {\"op\":\"d\",\"before\":{\"id\":233},\"after\":null,\n       \"source\":{\"table\":\"help_articles\",\"lsn\":81640117904,\"ts_ms\":1795711205000}}\n\nkey {\"id\":233}\nvalue null",
+          "notes": [
+            "`before` holds only the key on update and delete because the table uses the default replica identity. `REPLICA IDENTITY FULL` would include every old column.",
+            "The delete has `after: null`. A consumer that treats a null `after` as malformed and skips it never removes the article.",
+            "The last record is a **tombstone**: same key, null value. It lets Kafka log compaction drop the key entirely.",
+            "Source timestamps are epoch milliseconds; the LSN increases with every change, which gives per-row order."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Two things never arrive in the stream. Logical decoding carries no DDL, so a renamed column shows up as one field disappearing and another appearing. And there is no global order across tables, only per key. A consumer that joins tickets and refunds must tolerate seeing a refund before its ticket."
+        },
+        {
+          "t": "code",
+          "lang": "sql",
+          "title": "The database disk is 91 percent full",
+          "code": "SELECT slot_name, active, wal_status,\n  pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn)) AS retained,\n  pg_size_pretty(pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn)) AS lag\nFROM pg_replication_slots;\n\n   slot_name    | active | wal_status | retained |  lag\n----------------+--------+------------+----------+-------\n debezium_relay | f      | extended   | 182 GB   | 181 GB\n airbyte_trial  | f      | extended   | 64 GB    | 64 GB",
+          "notes": [
+            "`active = f` means nothing is reading the slot. The Debezium connector is down.",
+            "`airbyte_trial` is an abandoned slot from an old experiment, still pinning 64 GB.",
+            "`extended` means WAL is beyond the normal size limit and kept only for these slots."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Replication slot lag grows and the disk fills",
+          "text": "Run the query above and alert on retained bytes per slot. An inactive slot means a stopped consumer: restart it, or drop the slot if the consumer is gone for good. A slot that lags on a quiet database while others on the server are busy needs Debezium's `heartbeat.interval.ms`. Setting `max_slot_wal_keep_size` caps the damage: the slot is marked lost instead of the disk filling."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Dropping the slot is not free",
+          "text": "Dropping or losing a slot frees the disk, but every change since the last confirmed position is gone from the stream. The connector must take a new snapshot, and consumers must handle a full replay without creating duplicates."
+        },
+        {
+          "t": "check",
+          "q": "Relay's help team deletes an article in the admin tool. The index pipeline polls `help_articles` for rows with `updated_at` newer than its last run. What happens to the article in the index?",
+          "options": [
+            "It stays, because a deleted row never appears in the polling query",
+            "It is removed at the next poll, because updated_at changes on delete",
+            "It is removed after the polling interval plus the embedding time"
+          ],
+          "answer": 0,
+          "explain": "A hard-deleted row is simply absent, so a query for recently updated rows cannot return it. Polling needs a separate deletion check, such as comparing all ids, or a soft delete. Log-based CDC sees the delete in the WAL."
+        }
+      ]
+    },
+    {
+      "id": "d39-l2",
+      "title": "Freshness of AI indexes",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Embeddings and search indexes are **derived data**: copies computed from a source, which go wrong silently when the source changes and the copy does not. Relay's pgvector chunks are derived from help articles. Every kind of change must reach them, and each kind takes a different action."
+        },
+        {
+          "t": "compare",
+          "caption": "Changes an AI index must follow",
+          "columns": [
+            "",
+            "What the index must do",
+            "What happens if it does not"
+          ],
+          "rows": [
+            [
+              "New article",
+              "Chunk, embed, insert",
+              "Customers ask and get \"I don't know\""
+            ],
+            [
+              "Edited article",
+              "Re-chunk, re-embed, replace all chunks of that document",
+              "The assistant quotes the old version, or old and new together"
+            ],
+            [
+              "Deleted or archived article",
+              "Remove every chunk of that document",
+              "The assistant cites a policy that no longer exists"
+            ],
+            [
+              "Permission change",
+              "Update access metadata on every chunk",
+              "A user sees text they lost access to"
+            ],
+            [
+              "Embedding model change",
+              "Rebuild the whole index with the new model",
+              "Queries and stored vectors live in different spaces; retrieval collapses"
+            ],
+            [
+              "Chunking rule change",
+              "Rebuild affected documents",
+              "Mixed chunk sizes skew ranking"
+            ]
+          ],
+          "verdict": "Treat deletes and permission changes as the most urgent paths, since their failure is a wrong or unauthorized answer rather than a missing one."
+        },
+        {
+          "t": "tradeoff",
+          "title": "How deletes reach the index",
+          "options": [
+            {
+              "name": "Propagate hard deletes",
+              "gain": [
+                "The source is the truth; nothing lingers",
+                "Log-based CDC sees them directly"
+              ],
+              "cost": [
+                "Polling cannot see them",
+                "Consumers must handle null after and tombstones",
+                "No history kept in the source"
+              ],
+              "choose": "Choose this with log-based CDC, plus a nightly id reconciliation as a backstop."
+            },
+            {
+              "name": "Soft deletes",
+              "gain": [
+                "Visible to any reader, including polling",
+                "Reversible, with history"
+              ],
+              "cost": [
+                "Every consumer and query must filter the flag",
+                "A consumer that only drops on delete events keeps the rows"
+              ],
+              "choose": "Choose this when sources are polled or deletes must be undoable, and test that every consumer honors the flag."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Keeping the index current",
+          "options": [
+            {
+              "name": "Full reindex",
+              "gain": [
+                "Simple and self-correcting",
+                "Removes anything orphaned"
+              ],
+              "cost": [
+                "Embeds everything every time",
+                "Freshness limited to the rebuild interval",
+                "Needs a swap so queries never hit a half-built index"
+              ],
+              "choose": "Choose this for small corpora, after a model or chunking change, and as a periodic safety net."
+            },
+            {
+              "name": "Incremental updates",
+              "gain": [
+                "Only changed documents are embedded",
+                "Freshness in minutes"
+              ],
+              "cost": [
+                "Every change type needs a correct path",
+                "Orphans accumulate from missed deletes"
+              ],
+              "choose": "Choose this for corpora that change continuously, backed by reconciliation."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "An embedding model change cannot be applied incrementally, because vectors from two models are not comparable. Build a second index with the new model beside the old one, backfill it, send new changes to both, run the retrieval eval, then switch an alias. Day 25 showed what happens when half the index is re-embedded and half is not."
+        },
+        {
+          "t": "h",
+          "text": "Freshness targets and the lag that guards them"
+        },
+        {
+          "t": "p",
+          "text": "A **freshness target** says how old a copy may be, per change type: for example, edits searchable within 15 minutes, deletes and permission revocations within 5. Tighter targets need streaming consumers running all the time; looser ones can be an hourly batch. Measure lag at the served answer, from source commit to searchable, because a fast Kafka topic says nothing about a stuck embedding worker."
+        },
+        {
+          "t": "tradeoff",
+          "title": "How tight to set a freshness target",
+          "options": [
+            {
+              "name": "Tight, minutes",
+              "gain": [
+                "Edits and revocations take effect quickly",
+                "Small window for wrong answers"
+              ],
+              "cost": [
+                "Always-on consumers and embedding calls",
+                "More alerts and on-call load"
+              ],
+              "choose": "Choose this for deletes, permissions and prices."
+            },
+            {
+              "name": "Loose, hours or a day",
+              "gain": [
+                "Cheap batch runs",
+                "Easy to retry"
+              ],
+              "cost": [
+                "Wrong answers persist for the whole window",
+                "A missed run doubles the staleness"
+              ],
+              "choose": "Choose this for content where a day-old copy harms no one."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "End-to-end freshness probe on a canary article",
+          "code": "probe action=update committed=09:00:00 kafka=09:00:02 embedded=09:03:41\n      searchable=09:03:44 lag=224s target=900s OK\nprobe action=delete committed=09:30:00 kafka=09:30:01 chunks_removed=never\n      still_searchable_at=10:30:00 lag>=3600s target=300s FAIL",
+          "notes": [
+            "The update path works: 224 seconds from commit to searchable, inside a 900-second target.",
+            "The delete reached Kafka in one second and never left the consumer. Topic lag looked healthy the whole time.",
+            "A canary that is edited and deleted on a schedule tests every path the real data uses."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The assistant cites a policy deleted last week",
+          "text": "Find the cited chunk id in the trace, then look up its document in the source. If the source row is gone or archived, the index missed the delete: check whether the consumer handles `op: d` and the soft-delete flag, then compare all document ids in the index with the source to find other orphans."
+        },
+        {
+          "t": "reveal",
+          "prompt": "A customer lost access to a private B2B article yesterday, yet Relay quoted it to them today. Which two paths do you check?",
+          "answer": "First, whether the permission change reached the chunk metadata the retriever filters on, since a change to an access table is a change event like any other. Second, whether retrieval checks permissions at query time against the source, which day 41 covers. Index metadata alone is only as fresh as its slowest pipeline."
+        }
+      ]
+    },
+    {
+      "id": "d39-l3",
+      "title": "Lineage and provenance",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Lineage** records which inputs and which processing produced a dataset. **Provenance** applies the same idea to one value or one answer: this sentence came from that chunk, of that document version, embedded on that date. Lineage answers two questions you will ask often: what breaks if I change this, and where did this wrong number come from."
+        },
+        {
+          "t": "compare",
+          "caption": "Three levels of tracing",
+          "columns": [
+            "",
+            "Table lineage",
+            "Column lineage",
+            "Answer provenance"
+          ],
+          "rows": [
+            [
+              "Question it answers",
+              "Which tables feed this dashboard?",
+              "Which source column became this field?",
+              "Which source version supports this sentence?"
+            ],
+            [
+              "Where it comes from",
+              "Orchestrator and dbt dependency graph",
+              "Parsed SQL or column lineage facets",
+              "Ids your retrieval code stores with each chunk and answer"
+            ],
+            [
+              "Typical tools",
+              "dbt docs, Unity Catalog, DataHub, OpenMetadata",
+              "Unity Catalog, OpenLineage facets",
+              "Your trace store, such as Langfuse spans"
+            ],
+            [
+              "Gap if missing",
+              "Changes break unknown consumers",
+              "A renamed column's impact is invisible",
+              "You cannot say why the assistant said it"
+            ]
+          ],
+          "verdict": "Get table lineage for free from dbt and the orchestrator, add column lineage where finance numbers depend on it, and build answer provenance yourself, because no catalog sees inside your retrieval code."
+        },
+        {
+          "t": "p",
+          "text": "**OpenLineage** is an open standard for lineage events. Each job run emits events naming the job, the run, its input and output datasets, and optional facets such as schema or column lineage. Integrations exist for Airflow, Spark and dbt, and Marquez is the reference server that stores and displays them. A catalog such as Unity Catalog or DataHub can also collect lineage."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "An OpenLineage run event (trimmed)",
+          "code": "{\n  \"eventType\": \"COMPLETE\",\n  \"eventTime\": \"2026-12-02T02:03:12Z\",\n  \"run\": {\"runId\": \"0193d5a2-7c1e-7f3b-9a44-2f1c8e6b0d55\"},\n  \"job\": {\"namespace\": \"relay-dbt\", \"name\": \"analytics.fct_refunds\"},\n  \"inputs\": [\n    {\"namespace\": \"bigquery\", \"name\": \"relay.raw.refunds\"},\n    {\"namespace\": \"bigquery\", \"name\": \"relay.analytics.dim_orders\"}\n  ],\n  \"outputs\": [{\"namespace\": \"bigquery\", \"name\": \"relay.analytics.fct_refunds\"}]\n}",
+          "notes": [
+            "Every run says what it read and wrote, so the graph builds itself as jobs run.",
+            "A FAIL event for the same job and run id is how a lineage tool marks downstream data as suspect.",
+            "Facets, omitted here, can carry schemas and column-level mappings."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Use lineage in two directions. Before a change, walk downstream: renaming `refund_amount` touches two dbt models, a finance dashboard and the eval cost report, so their owners hear about it first. After a wrong number, walk upstream from the field to the source, checking each step's freshness and row counts until one disagrees."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Provenance of one answer, traced back",
+          "code": "answer  msg_88412  2026-12-02T14:07:19Z  \"Refunds are accepted within 30 days.\"\n └ chunk  hc_412#3  index=help_v7  embedded_at=2026-11-20T10:05:02Z\n    └ document  help_article 412 \"refund-window\"  version 17\n       source_updated_at=2026-11-20T10:02:11Z\n\nsource today: help_article 412  version 18  updated 2026-11-26T09:15:42Z\n              \"Refunds are accepted within 14 days.\"",
+          "notes": [
+            "The answer is faithful to its chunk; the chunk is six days behind the source.",
+            "Without the version number, the trace would say \"from article 412\" and look correct.",
+            "Next step: why version 18 never reached the index, which is a freshness question from lesson two."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "What to store with each chunk",
+          "options": [
+            {
+              "name": "Document id only",
+              "gain": [
+                "Simple",
+                "Small"
+              ],
+              "cost": [
+                "Cannot tell which version was used",
+                "Cannot find chunks from an old embedding model"
+              ],
+              "choose": "Choose this only for a prototype."
+            },
+            {
+              "name": "Full provenance",
+              "gain": [
+                "Document id, version, source timestamp, embedding model, chunker version",
+                "Stale and mixed-model chunks are findable with one query"
+              ],
+              "cost": [
+                "More columns to fill on every path",
+                "Discipline in every writer"
+              ],
+              "choose": "Choose this for anything customers rely on."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Lineage without versions",
+          "text": "A graph that says \"fct_refunds reads raw.refunds\" cannot explain why yesterday's number differs from today's. Record run ids, snapshot ids and document versions so you can say which data, not only which table."
+        },
+        {
+          "t": "check",
+          "q": "Finance reports that last month's refund total in the dashboard changed overnight. Which use of lineage finds the cause fastest?",
+          "options": [
+            "Walk upstream from the field, checking last night's inputs",
+            "Walk downstream from raw.refunds to list its consumers",
+            "Search the codebase for every query on refunds"
+          ],
+          "answer": 0,
+          "explain": "A wrong or changed number is a root-cause question, so you start at the number and move upstream until an input changed. Walking downstream answers the impact question before a change, and a text search finds code, not the run that altered the data."
+        }
+      ]
+    },
+    {
+      "id": "d39-l4",
+      "title": "Data contracts and quality checks",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **data contract** is an agreement between the team that produces data and the teams that consume it: column names, types, meaning, freshness and who to call. The producer for Relay is the application team that owns the Postgres tables; consumers are dbt models, dashboards and the index pipeline. A contract only helps when something checks it automatically."
+        },
+        {
+          "t": "p",
+          "text": "**Schema drift** is the source schema changing under consumers. The dangerous case is quiet. The app team renames `refund_amount` to `amount_usd` in a migration. Debezium now emits `amount_usd`, the raw table gains a new column, and the old column stays but receives nulls. The staging model still selects `refund_amount`, every new row has a null amount, and nothing fails."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "dbt build after the rename, with tests in place",
+          "code": "$ dbt build --select stg_refunds+\n1 of 5 START sql view model staging.stg_refunds ......... [RUN]\n1 of 5 OK created sql view model staging.stg_refunds .... [OK in 1.2s]\n2 of 5 START test not_null_stg_refunds_refund_amount .... [RUN]\n2 of 5 FAIL 1832 not_null_stg_refunds_refund_amount ..... [FAIL 1832 in 2.1s]\n3 of 5 PASS unique_stg_refunds_refund_id ................ [PASS in 1.4s]\n4 of 5 SKIP relation analytics.fct_refunds .............. [SKIP]\n5 of 5 SKIP test assert_refund_total_matches_source ..... [SKIP]\n\nnulls since deploy 2026-12-01 13:00: 1,832 of 1,832 new rows",
+          "notes": [
+            "Every row since the deploy is null, which points at a schema change rather than bad individual rows.",
+            "`dbt build` stops downstream models when a test fails, so the finance mart keeps yesterday's correct data.",
+            "A dbt model contract with enforced columns, or a CI check against the producer's migration, would have caught it before deploy."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Checks that catch most data incidents",
+          "columns": [
+            "",
+            "What it catches",
+            "Example",
+            "Where it runs"
+          ],
+          "rows": [
+            [
+              "Freshness",
+              "A source or feed that stopped",
+              "Newest row older than 2 hours fails",
+              "dbt source freshness, a probe"
+            ],
+            [
+              "Volume",
+              "Partial loads, dropped partitions",
+              "Today's rows below half the 7-day median",
+              "Custom test or a monitor"
+            ],
+            [
+              "Nulls and accepted values",
+              "Renames, broken mappings, new enum values",
+              "`not_null`, `accepted_values`",
+              "dbt data tests, Great Expectations"
+            ],
+            [
+              "Keys and relationships",
+              "Duplicates, orphans",
+              "`unique`, `relationships`",
+              "dbt data tests"
+            ],
+            [
+              "Distribution",
+              "Units changed, a bug skewing values",
+              "Mean refund amount moved 10x overnight",
+              "Great Expectations, monitors"
+            ],
+            [
+              "Reconciliation",
+              "Copies that drift from the source",
+              "Row counts per day, source against warehouse",
+              "Scheduled comparison job"
+            ]
+          ],
+          "verdict": "Start with freshness, volume, not-null and unique on the tables people rely on; add distribution and reconciliation where money or customer answers depend on them."
+        },
+        {
+          "t": "tradeoff",
+          "title": "When a check fails",
+          "options": [
+            {
+              "name": "Fail the pipeline",
+              "gain": [
+                "Bad data never reaches consumers",
+                "Forces someone to look"
+              ],
+              "cost": [
+                "Everything downstream is stale until fixed",
+                "One bad row can block a whole day"
+              ],
+              "choose": "Choose this when the failure is systemic, such as a contract break, or when wrong numbers are worse than late ones."
+            },
+            {
+              "name": "Quarantine bad rows",
+              "gain": [
+                "Good rows keep flowing",
+                "Bad rows kept for inspection"
+              ],
+              "cost": [
+                "Totals are quietly incomplete",
+                "Quarantine tables fill up unread"
+              ],
+              "choose": "Choose this for a small share of malformed records, with an alert on the count and a cap that fails the run above it."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "**Great Expectations** is a Python library where checks are written as expectations, such as a column's values not being null, and run as a validation step with a report. dbt covers most SQL-side checks with data tests, source freshness, and model contracts that fail the build when column names or types do not match. A schema registry with compatibility rules does the same for Kafka topics."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Row counts differ between source and warehouse",
+          "text": "Compare counts per day, not in total. A gap on recent days only is in-flight lag. A gap on old days means deletes not applied or duplicates from a replay; check counts per key. A gap that shifts at midnight is a time zone boundary, as on day 38."
+        },
+        {
+          "t": "check",
+          "q": "A nightly load of 40,000 trace rows contains 12 with malformed metadata JSON. The cost dashboard reads the result. What fits best?",
+          "options": [
+            "Quarantine the 12 rows, load the rest, and fail only if malformed rows exceed a threshold",
+            "Fail the whole pipeline until all 12 rows are fixed by hand",
+            "Load all rows and replace malformed JSON with empty objects"
+          ],
+          "answer": 0,
+          "explain": "12 of 40,000 is a record-level problem, so quarantining keeps the dashboard current while saving the bad rows for inspection. Failing blocks everyone for 0.03 percent of rows, and silently rewriting the field hides the defect."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "The assistant cites a policy that was deleted last week",
+      "causes": [
+        "The index consumer skips delete events or ignores the soft-delete flag",
+        "Polling cannot see hard deletes"
+      ],
+      "look": "The cited chunk id in the trace, then the document's state in the source.",
+      "confirm": "The source row is gone or archived while chunks with that document id remain.",
+      "fix": "Handle `op: d` and the soft-delete flag, delete the orphans, and add a nightly id reconciliation and a delete probe."
+    },
+    {
+      "symptom": "The assistant quotes the old version of an article after an edit",
+      "causes": [
+        "Update events not re-embedding all chunks of the document",
+        "An embedding worker stalled"
+      ],
+      "look": "Document version on the cited chunk against the source version.",
+      "confirm": "Chunk version is behind; freshness probe for updates fails.",
+      "fix": "Replace all chunks of a document on update, and alert on update lag."
+    },
+    {
+      "symptom": "Replication slot lag grows and the database disk fills",
+      "causes": [
+        "The CDC connector is down",
+        "An abandoned slot from an old tool",
+        "A quiet database on a busy server without heartbeats"
+      ],
+      "look": "`pg_replication_slots`: active, wal_status and retained bytes per slot.",
+      "confirm": "Retained WAL grows on a slot that is inactive or not advancing.",
+      "fix": "Restart the connector, drop abandoned slots, enable heartbeats, set `max_slot_wal_keep_size` as a guard, and alert on retained bytes."
+    },
+    {
+      "symptom": "An answer shows a document the user lost access to yesterday",
+      "causes": [
+        "Permission changes do not reach chunk metadata",
+        "Retrieval trusts index metadata with no query-time check"
+      ],
+      "look": "Access metadata on the chunk against the source permission table.",
+      "confirm": "The chunk still lists the user or group the source removed.",
+      "fix": "Stream permission changes to the index with a tight target, and check access at query time (day 41)."
+    },
+    {
+      "symptom": "Row counts differ between source and warehouse",
+      "causes": [
+        "In-flight lag",
+        "Deletes not applied",
+        "Duplicates from a replay",
+        "A time zone boundary"
+      ],
+      "look": "Counts per day on both sides, then counts per key in the gap days.",
+      "confirm": "Gap only on recent days (lag), on old days (deletes or duplicates), or moving at midnight (time zone).",
+      "fix": "Apply deletes, dedupe by key, or align day boundaries; schedule a reconciliation job."
+    },
+    {
+      "symptom": "A renamed column turns a downstream field into nulls with no error",
+      "causes": [
+        "Schema drift with no contract check",
+        "The staging model selects a column that still exists but is no longer filled"
+      ],
+      "look": "Null rate on the field by load date, against the producer's recent migrations.",
+      "confirm": "Nulls start exactly at a deploy and reach 100 percent of new rows.",
+      "fix": "Map the new column, backfill, add not-null tests and an enforced contract, and check migrations in CI."
+    },
+    {
+      "symptom": "Retrieval quality drops after an embedding model upgrade half finished",
+      "causes": [
+        "Old and new vectors mixed in one index"
+      ],
+      "look": "Embedding model recorded per chunk.",
+      "confirm": "Chunks carry two different model names.",
+      "fix": "Build a separate index, backfill fully, eval, then switch an alias."
+    },
+    {
+      "symptom": "Duplicate rows downstream after the CDC connector restarted",
+      "causes": [
+        "A new snapshot replayed rows",
+        "Consumers insert instead of upsert"
+      ],
+      "look": "Duplicates by key and their op values (r versus c).",
+      "confirm": "Duplicates carry snapshot read events from the restart time.",
+      "fix": "Make consumers upsert by primary key and ordered by LSN."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Change data capture",
+      "def": "Turning inserts, updates and deletes in a source database into an ordered stream that other systems consume."
+    },
+    {
+      "term": "Logical decoding",
+      "def": "PostgreSQL's mechanism for turning write-ahead log records into row-level changes that an external consumer can read."
+    },
+    {
+      "term": "Replication slot",
+      "def": "A server-side bookmark that makes PostgreSQL keep WAL until its consumer confirms reading it. An abandoned slot fills the disk."
+    },
+    {
+      "term": "LSN",
+      "def": "Log sequence number: a position in PostgreSQL's write-ahead log. Increases with every change, giving an order."
+    },
+    {
+      "term": "Initial snapshot",
+      "def": "A consistent read of existing rows a CDC connector takes before streaming changes, emitted as read events."
+    },
+    {
+      "term": "Tombstone",
+      "def": "A Kafka record with a key and a null value, sent after a delete so log compaction can drop the key."
+    },
+    {
+      "term": "Soft delete",
+      "def": "Marking a row deleted with a flag or timestamp instead of removing it. Every consumer must filter on it."
+    },
+    {
+      "term": "Derived data",
+      "def": "A copy computed from a source, such as a warehouse table or an embedding index, which goes stale when the source changes."
+    },
+    {
+      "term": "Freshness target",
+      "def": "The maximum allowed age of a copy for a given change type, measured from source commit to served answer."
+    },
+    {
+      "term": "Data lineage",
+      "def": "A record of which inputs and processing steps produced a dataset, at table or column level."
+    },
+    {
+      "term": "Provenance",
+      "def": "For one value or answer, the specific source records and versions it came from."
+    },
+    {
+      "term": "OpenLineage",
+      "def": "An open standard for lineage events: each job run reports its inputs, outputs and metadata facets."
+    },
+    {
+      "term": "Data contract",
+      "def": "An agreement between producers and consumers on a dataset's schema, meaning and freshness, checked automatically."
+    },
+    {
+      "term": "Schema drift",
+      "def": "The source schema changing under its consumers, for example a renamed column, often without any error."
+    }
+  ],
+  "apply": {
+    "title": "Test one derived copy in your own project",
+    "minutes": 15,
+    "steps": [
+      "Pick one derived copy in your project: an embedding index, a cached summary, or an eval set built from source data. Write down its source and how it is refreshed.",
+      "Change one source item, then delete another, and check how long each takes to show up in the copy. Note whether the delete shows up at all.",
+      "For one answer or output, see whether you can name the exact source item and version it came from. If not, list the fields you would need to store.",
+      "Add one check to your refresh script: a freshness assertion on the newest timestamp, or a count comparison between source and copy, and run it."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d39-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "cdc",
+        "deletes"
+      ],
+      "diagnostic": true,
+      "q": "A pipeline copies a table by polling for rows whose `updated_at` is newer than its last run. Which change will it never see?",
+      "options": [
+        "A row inserted after the last run",
+        "A row updated twice between two runs",
+        "A row that was hard-deleted",
+        "A row whose text field was edited"
+      ],
+      "answer": 2,
+      "explain": "A deleted row is absent, so no query for recent updates can return it. Inserts and edits that touch updated_at are seen, and two updates between runs are seen as their final state. Log-based CDC or a periodic id comparison is needed for deletes.",
+      "why": [
+        "New rows carry a recent updated_at and are found.",
+        "Polling sees the latest state; it loses the intermediate one, not the row.",
+        "",
+        "An edit that sets updated_at is found at the next poll."
+      ]
+    },
+    {
+      "id": "d39-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "replication-slot",
+        "cdc"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "pg_replication_slots at 03:10",
+        "code": "   slot_name    | active | wal_status | retained\n----------------+--------+------------+---------\n debezium_relay | t      | reserved   | 1.2 GB\n airbyte_trial  | f      | extended   | 64 GB"
+      },
+      "context": "Relay's Postgres disk alert fires. Debezium shows healthy throughput and the warehouse is current.",
+      "q": "What is the right next step?",
+      "options": [
+        "Restart the Debezium connector to release WAL",
+        "Confirm nobody uses airbyte_trial, then drop it",
+        "Increase max_wal_size so checkpoints keep more WAL",
+        "Take a new Debezium snapshot to reset its position"
+      ],
+      "answer": 1,
+      "explain": "The active Debezium slot retains only 1.2 GB, while an inactive slot from an old trial pins 64 GB. Dropping that abandoned slot frees the space. Restarting or resnapshotting the healthy connector does nothing for the trial slot, and raising max_wal_size keeps more WAL, not less.",
+      "why": [
+        "The Debezium slot is active and current; it is not the one holding WAL.",
+        "",
+        "A larger WAL limit increases disk use.",
+        "Resnapshotting the healthy connector causes a replay and leaves the abandoned slot in place."
+      ]
+    },
+    {
+      "id": "d39-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "debezium",
+        "index-freshness"
+      ],
+      "artifact": {
+        "lang": "text",
+        "code": "key {\"id\":233}  value {\"op\":\"d\",\"before\":{\"id\":233},\"after\":null,\"source\":{\"lsn\":81640117904}}\nkey {\"id\":233}  value null"
+      },
+      "q": "Relay's index consumer receives these two records. What should it do?",
+      "options": [
+        "Delete article 233's chunks; ignore the tombstone",
+        "Skip both, as neither carries content",
+        "Re-embed article 233 from the before field",
+        "Wait for a later insert with the same key"
+      ],
+      "answer": 0,
+      "explain": "The first is a delete event, so every chunk of document 233 must go. The second is a tombstone for Kafka compaction; it carries no new information for the index. Skipping records with a null after is exactly how deleted policies linger.",
+      "why": [
+        "",
+        "A delete legitimately has no content; skipping it leaves the article searchable.",
+        "There is nothing to embed; before holds only the key here.",
+        "No insert is coming; the row is gone."
+      ]
+    },
+    {
+      "id": "d39-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "cdc",
+        "polling"
+      ],
+      "q": "Relay must sync product listings from a vendor SaaS that offers only a REST endpoint with an `updated_since` filter. There is no database access and no delete feed. Which approach fits?",
+      "options": [
+        "Debezium on the vendor's database",
+        "Ask the app to dual-write every listing change to Kafka",
+        "Poll with updated_since and accept that deletions persist",
+        "Poll updated_since and compare all ids periodically"
+      ],
+      "answer": 3,
+      "explain": "Without database access, polling is the only option, and since it cannot see deletes, a periodic full listing of ids finds what vanished. Debezium needs the database log, dual writes are about your own app, and lingering deleted listings would be shown to customers.",
+      "why": [
+        "There is no access to the vendor's database or its log.",
+        "Relay does not write these listings, so it has nothing to dual-write.",
+        "Deleted listings would keep appearing in answers.",
+        ""
+      ]
+    },
+    {
+      "id": "d39-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "soft-delete",
+        "index-freshness"
+      ],
+      "context": "Relay keeps citing an archived returns policy. The help team never deletes rows; archiving sets `status = 'archived'`. The index consumer log shows it processes `u` events by re-embedding the article, and removes chunks only on `d` events. Retrieval does not filter on status.",
+      "q": "What is the cause?",
+      "options": [
+        "Debezium dropped the update event for the archive",
+        "The embedding model cannot represent archived content",
+        "The replication slot is lagging behind the archive",
+        "Archiving is a soft delete the consumer treats as an edit"
+      ],
+      "answer": 3,
+      "explain": "Archiving arrives as an update, so the consumer re-embeds the article and keeps it searchable. The fix is to treat the archived status as a delete in the consumer, filter on it at retrieval, or both. A dropped event would leave the old text, not a fresh re-embedding.",
+      "why": [
+        "The log shows the update was processed, so it was not dropped.",
+        "The model embeds whatever text it gets; status is metadata.",
+        "A lagging slot delays everything, and the log shows the event already processed.",
+        ""
+      ]
+    },
+    {
+      "id": "d39-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "reindex",
+        "embeddings"
+      ],
+      "q": "Relay is switching its help-center embedding model. The corpus is 9,000 articles. How should the change roll out?",
+      "options": [
+        "Build and eval a parallel index, then switch",
+        "Re-embed articles gradually as they are edited",
+        "Re-embed in place overnight in one batch",
+        "Use the new model for queries, keep stored vectors"
+      ],
+      "answer": 0,
+      "explain": "Vectors from different models are not comparable, so any mix breaks similarity. A parallel index that is fully backfilled and evaluated, then swapped, avoids a mixed state. Gradual or in-place conversion creates exactly that state, and mismatched query and document vectors fail outright.",
+      "why": [
+        "",
+        "A gradual conversion leaves the index mixed for months.",
+        "A mixed index ranks unpredictably for hours, in front of customers.",
+        "Query and document vectors must come from the same model."
+      ]
+    },
+    {
+      "id": "d39-q07",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "provenance",
+        "lineage"
+      ],
+      "artifact": {
+        "lang": "text",
+        "code": "answer msg_88412 2026-12-02 \"Refunds are accepted within 30 days.\"\n chunk hc_412#3 embedded_at=2026-11-20T10:05:02Z\n  document help_article 412 version 17\nsource now: help_article 412 version 18 updated 2026-11-26 \"within 14 days\""
+      },
+      "q": "What does this trace show, and what do you check next?",
+      "options": [
+        "The model hallucinated; tighten the grounding prompt",
+        "The source is wrong; ask the help team to restore version 17",
+        "The chunk is faithful but stale; check why version 18 never reached the index",
+        "Retrieval chose the wrong article; tune the reranker"
+      ],
+      "answer": 2,
+      "explain": "The answer matches its chunk, so generation and ranking did their job. The chunk comes from version 17 while the source moved to 18 six days ago, which is an index freshness failure. Prompt or reranker changes would not touch the stale data.",
+      "why": [
+        "The answer repeats its chunk exactly; nothing was invented.",
+        "Version 18 is the intended current policy.",
+        "",
+        "The right article was retrieved; its content was old."
+      ]
+    },
+    {
+      "id": "d39-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "index-freshness",
+        "derived-data"
+      ],
+      "q": "Which of these source changes require a change in Relay's help-center vector index? Select all that apply.",
+      "options": [
+        "An article's body text is edited",
+        "An article is archived",
+        "A private article's allowed customer group changes",
+        "An article's page-view counter increments",
+        "The embedding model is replaced",
+        "A customer reads an article"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        4
+      ],
+      "explain": "Edits change content, archiving removes it, permission changes alter who may retrieve it, and a model change invalidates every vector. A view counter is not indexed text, so its update event needs no re-embedding, and reading changes nothing."
+    },
+    {
+      "id": "d39-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "debezium",
+        "cdc"
+      ],
+      "q": "Put the steps of bringing a new Debezium connector online in order.",
+      "items": [
+        "The connector creates a replication slot on PostgreSQL",
+        "It snapshots existing rows and emits read events",
+        "It streams changes from the slot position in commit order",
+        "Consumers apply events and commit their Kafka offsets",
+        "The connector confirms its position so PostgreSQL can recycle WAL"
+      ],
+      "explain": "The slot is created first so no change during the snapshot is lost, then streaming continues from that point. WAL is released only after the connector confirms, which is why a stopped connector makes the disk grow."
+    },
+    {
+      "id": "d39-q10",
+      "type": "match",
+      "level": 1,
+      "tags": [
+        "data-quality",
+        "tests"
+      ],
+      "q": "Match each check to the problem it catches.",
+      "pairs": [
+        [
+          "Source freshness",
+          "A feed that stopped while jobs stay green"
+        ],
+        [
+          "Volume against a 7-day median",
+          "A partial load or a dropped partition"
+        ],
+        [
+          "not_null on a mapped field",
+          "A renamed column turning values into nulls"
+        ],
+        [
+          "unique on the primary key",
+          "Duplicates from a replay or append"
+        ],
+        [
+          "Per-day count reconciliation",
+          "Deletes not applied to the copy"
+        ]
+      ],
+      "explain": "Each check targets one failure shape. The common gap is having only not-null and unique tests, which pass happily on a table that stopped updating days ago."
+    },
+    {
+      "id": "d39-q11",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "data-quality",
+        "quarantine"
+      ],
+      "q": "A contract check finds that every new row in `stg_refunds` since this afternoon's deploy has a null amount. The finance mart reads it. What should the pipeline do?",
+      "options": [
+        "Quarantine the null rows and keep building the mart",
+        "Fail the build so the mart keeps yesterday's correct data",
+        "Fill nulls with zero so totals still compute",
+        "Warn and continue, since nulls are allowed by the database"
+      ],
+      "answer": 1,
+      "explain": "A null rate of 100 percent since a deploy is systemic, almost certainly a schema change, so failing keeps wrong totals out of finance. Quarantining every row amounts to failing silently, and filling zeros publishes wrong numbers that look valid.",
+      "why": [
+        "Quarantine fits a few bad rows; here every new row is bad, so the mart would silently drop today.",
+        "",
+        "Zero amounts produce a wrong refund total that looks plausible.",
+        "The database allows nulls, but the contract does not."
+      ]
+    },
+    {
+      "id": "d39-q12",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "schema-drift",
+        "contracts"
+      ],
+      "context": "On Tuesday the app team renamed `refunds.refund_amount` to `amount_usd`. By Friday, finance noticed that refunds since Tuesday show as zero in the dashboard. No pipeline failed.",
+      "q": "Explain how this happened without an error and what you would put in place so the next rename fails fast.",
+      "rubric": [
+        "Explains that CDC carries no DDL, so the new field appears and the old one stops being filled",
+        "Notes the staging model still selected the old column, producing nulls that summed to zero",
+        "Proposes not-null or volume tests on key fields that fail the build",
+        "Proposes an enforced contract or a CI check on producer migrations",
+        "Includes a backfill of the affected rows"
+      ],
+      "model": "The change stream carries no DDL, so after the rename events contained amount_usd while the warehouse kept the old refund_amount column, now null. The staging model still read it, and sums treat nulls as nothing. Add a not-null test that fails the build, an enforced contract on the staging model, a CI check that flags migrations touching contracted columns, then remap and backfill since Tuesday."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d39-x1",
+      "title": "Relay cites a deleted policy",
+      "brief": "A customer complains that Relay promised free return shipping. That policy was deleted from the help center six days ago. A teammate thinks the model is hallucinating and wants to add \"only use provided context\" to the system prompt.",
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Add the grounding instruction and rerun the conversation",
+            "The trace: which chunk, if any, was retrieved and cited",
+            "Ask the help team to republish and re-delete the article",
+            "Switch to a larger model for this customer tier"
+          ],
+          "answer": 1,
+          "explain": "The trace tells you in one look whether the text came from retrieval or from the model, which halves the search. Prompt or model changes guess at a cause, and republishing touches production content before you know what failed.",
+          "reveal": "The answer cites chunk `hc_233#1`, retrieved with a high score. Its text matches the deleted policy word for word."
+        },
+        {
+          "q": "The chunk exists in the index. What next?",
+          "options": [
+            "Look up article 233 in Postgres and the CDC stream for it",
+            "Rebuild the entire index tonight",
+            "Lower the similarity threshold so fewer chunks match",
+            "Check the reranker's scores for this query"
+          ],
+          "answer": 0,
+          "explain": "You need to know whether the delete happened and whether it was emitted. A full rebuild might hide the bug until the next delete, and retrieval tuning does not address a chunk that should not exist.",
+          "reveal": "The row is gone from Postgres. Kafka holds a delete event and a tombstone for key 233, both six days old. The consumer's offset is well past them."
+        },
+        {
+          "q": "The consumer read the delete and the chunk survived. What do you look at?",
+          "options": [
+            "Replication slot lag on the database",
+            "The consumer's log and code path for events with a null after",
+            "Kafka topic retention settings",
+            "The embedding service's error rate"
+          ],
+          "answer": 1,
+          "explain": "The event was delivered and the offset moved on, so the slot and Kafka are fine. The question is what the consumer did with it. Embedding errors would affect inserts and edits, not deletes.",
+          "reveal": "The log shows the consumer skipping it.",
+          "artifact": {
+            "lang": "log",
+            "code": "2026-11-26T16:40:06Z WARN skip event key={\"id\":233} reason=\"after is null\"\n2026-11-26T16:40:06Z WARN skip event key={\"id\":233} reason=\"value is null\""
+          }
+        },
+        {
+          "q": "What is the most complete fix?",
+          "options": [
+            "Handle deletes, reconcile ids, add a delete probe",
+            "Handle op d in the consumer and redeploy it",
+            "Run a full reindex every night instead",
+            "Add the grounding instruction to the prompt too"
+          ],
+          "answer": 0,
+          "explain": "The code fix stops new orphans, but deletes already skipped stay in the index until a reconciliation removes them. A scheduled probe proves the delete path keeps working. Nightly full rebuilds hide the bug for up to a day each time.",
+          "reveal": "Reconciliation finds 31 orphaned documents, including two archived pricing pages."
+        }
+      ],
+      "debrief": "Root cause: the index consumer treated delete events as malformed because their after field was null, so every hard delete since its last deploy was skipped. The model was faithful to retrieved text; the prompt change would have done nothing. Catch it earlier with an end-to-end delete probe and a nightly comparison of document ids between the source and the index. The general lesson: before blaming the model, find the chunk, then follow its document back to the source."
+    },
+    {
+      "id": "d39-x2",
+      "title": "Design review: private articles and a model upgrade",
+      "brief": "Relay is adding private help articles visible only to specific business customers, and the team wants to upgrade the embedding model next month. Article and permission tables live in Postgres and already flow through Debezium. The index is pgvector. You lead the review.",
+      "steps": [
+        {
+          "q": "How should freshness targets be set?",
+          "options": [
+            "One target of 24 hours for everything, to keep costs low",
+            "Tighter targets for permission revocations and deletes than for edits and new articles",
+            "Real-time for everything, since streaming already exists",
+            "No targets; rely on customers to report problems"
+          ],
+          "answer": 1,
+          "explain": "A late revocation shows private text to the wrong customer, while a late new article only fails to help. Targets should follow the harm. A single 24-hour target leaves exposure open for a day, and real-time everything costs more without changing the risk ranking.",
+          "reveal": "The team sets 2 minutes for revocations and deletes, 15 minutes for edits and new articles."
+        },
+        {
+          "q": "How should permission changes reach retrieval?",
+          "options": [
+            "Rebuild the index nightly with current permissions",
+            "Describe the permissions in the prompt instructions",
+            "Stream ACL changes to chunks, check again at query time",
+            "Re-embed the article whenever its permissions change"
+          ],
+          "answer": 2,
+          "explain": "Metadata updates from the change stream keep filters fast and current, and a query-time check (day 41) catches anything the stream missed. Nightly rebuilds leave a day of exposure, prompts are not access control, and permissions do not change the text, so re-embedding is wasted work."
+        },
+        {
+          "q": "How do you run the model upgrade alongside this?",
+          "options": [
+            "Re-embed in place over a quiet weekend",
+            "Parallel help_v8 fed live changes, eval, switch alias",
+            "New model for new articles, old model for the rest",
+            "Pause all updates until the new index is built"
+          ],
+          "answer": 1,
+          "explain": "A parallel index avoids mixed vectors, and applying live changes to both keeps the new one current during the backfill, permissions included. Pausing updates breaks the freshness targets you just set.",
+          "reveal": "The backfill takes about six hours. The retrieval eval on help_v8 matches or beats help_v7 on every query category."
+        },
+        {
+          "q": "An article fails to parse during ingestion. What should the pipeline do?",
+          "options": [
+            "Fail the whole index pipeline until it is fixed",
+            "Index the raw HTML of that article as it is",
+            "Drop that article silently and continue",
+            "Quarantine it with an alert, fail above a threshold"
+          ],
+          "answer": 3,
+          "explain": "One bad document should not stop revocations and deletes from flowing, so quarantine it and alert. A threshold turns a systemic failure, such as a new template breaking every parse, back into a hard stop. Indexing raw HTML degrades retrieval, and silent drops hide content gaps."
+        }
+      ],
+      "debrief": "Freshness targets should follow the harm of staleness, so revocations and deletes get the tightest ones. Permission changes are change events like any other and need both a streamed path and a query-time check. Model upgrades need a parallel index that receives the same live changes. The general lesson: list every change type that affects a derived copy, give each a path and a target, and test each path end to end."
+    }
+  ],
+  "uses": [
+    {
+      "when": "A warehouse or index must follow a Postgres table, including deletes.",
+      "reach": "Log-based CDC with Debezium on Kafka Connect, keyed by primary key, with idempotent upserting consumers.",
+      "why": "The WAL records every change in commit order, deletes included, with little load on the source.",
+      "skip": "Sources you cannot attach to, such as SaaS APIs; poll and reconcile ids instead."
+    },
+    {
+      "when": "The database disk grows steadily on a server with logical replication.",
+      "reach": "A check of `pg_replication_slots` retained bytes, an alert per slot, heartbeats and `max_slot_wal_keep_size`.",
+      "why": "A slot keeps WAL until its consumer confirms, so a stopped or abandoned consumer pins disk.",
+      "skip": "Servers with no logical replication slots at all."
+    },
+    {
+      "when": "An assistant answers from an index of documents that are edited, deleted and permissioned.",
+      "reach": "Per-change-type freshness targets, an end-to-end canary probe, and a nightly id reconciliation.",
+      "why": "Each change type travels a different path, and topic lag does not show a stuck consumer.",
+      "skip": "Static corpora rebuilt in full whenever they change."
+    },
+    {
+      "when": "Someone asks why the assistant said something, or why a number changed.",
+      "reach": "Answer provenance with document version and embedding model per chunk, and table lineage from dbt or OpenLineage.",
+      "why": "Versions turn \"from article 412\" into \"from a version six days old\".",
+      "skip": "Throwaway prototypes where nobody will audit answers."
+    },
+    {
+      "when": "An upstream team changes schemas without telling consumers.",
+      "reach": "Enforced dbt contracts, not-null and volume tests that fail the build, and a CI check on migrations.",
+      "why": "Renames otherwise appear as nulls that sum to zero with no error.",
+      "skip": "Exploratory tables no dashboard or model depends on."
+    },
+    {
+      "when": "A small share of incoming rows are malformed each night.",
+      "reach": "Quarantine with an alert and a threshold that fails the run above it.",
+      "why": "Good rows keep flowing while systemic breaks still stop the pipeline.",
+      "skip": "Contract breaks where every row is affected; fail the build instead."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Debezium connector for PostgreSQL",
+      "by": "Debezium documentation",
+      "kind": "docs",
+      "url": "https://debezium.io/documentation/reference/stable/connectors/postgresql.html",
+      "why": "Event format, snapshots, replica identity, tombstones and WAL disk growth. Long; read the event and WAL sections first."
+    },
+    {
+      "title": "pg_replication_slots",
+      "by": "PostgreSQL documentation",
+      "kind": "docs",
+      "url": "https://www.postgresql.org/docs/current/view-pg-replication-slots.html",
+      "why": "One page that explains every column you need to diagnose slot lag, including wal_status and safe_wal_size."
+    },
+    {
+      "title": "About OpenLineage",
+      "by": "OpenLineage project",
+      "kind": "spec",
+      "url": "https://openlineage.io/docs/",
+      "why": "The job, run and dataset model behind most open lineage tooling, with its integrations. Read before choosing a catalog."
+    },
+    {
+      "title": "Add data tests to your DAG",
+      "by": "dbt documentation",
+      "kind": "docs",
+      "url": "https://docs.getdbt.com/docs/build/data-tests",
+      "why": "The built-in tests, severity and storing failures. Enough to put the first checks on any model."
+    },
+    {
+      "title": "Model contracts",
+      "by": "dbt documentation",
+      "kind": "docs",
+      "url": "https://docs.getdbt.com/docs/collaborate/govern/model-contracts",
+      "why": "How an enforced contract fails a build on a column or type mismatch. Ten minutes that prevent the silent-rename incident."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-cdc-freshness",
+      "note": "Your analyst test of changing and removing a fact becomes a scheduled canary probe with a target per change type."
+    },
+    {
+      "id": "lakehouse-pipelines",
+      "note": "Your question about how a deleted record leaves the index gets a concrete answer: the delete event, the tombstone, and the consumer that must act on them."
+    },
+    {
+      "id": "concept-data-lineage",
+      "note": "This day splits it into table lineage, column lineage and answer provenance, and shows where each one comes from."
+    },
+    {
+      "id": "concept-financial-number-lineage",
+      "note": "The renamed-column incident shows why a number needs its source column, version and definition recorded, not only its table."
+    },
+    {
+      "id": "concept-permission-trimmed-retrieval",
+      "note": "Here a permission change is one more change event that must reach the index on a tight target; day 41 adds the query-time check."
+    },
+    {
+      "id": "concept-lakehouse",
+      "note": "Table formats keep versions; this day adds the discipline of recording which version fed each answer."
+    },
+    {
+      "id": "concept-rag",
+      "note": "Day 25 named stale answers as a symptom; this day traces them to the change path that failed."
+    }
+  ]
+}

@@ -1182,11 +1182,11 @@
           "q": "What is the best response for this run and the next?",
           "options": [
             "Lower the GPU power limit on all nodes so they match n4",
-            "Drain n4, continue on three nodes or a replacement, and add a per-node speed check to job start",
             "Keep running on four nodes, since 65 percent scaling is acceptable",
-            "Move the whole job to another provider immediately"
+            "Move the whole job to another provider immediately",
+            "Drain n4, swap or run on three, add a per-node check at start"
           ],
-          "answer": 1,
+          "answer": 3,
           "explain": "Removing the slow node restores full speed on the rest, and a replacement under the provider's terms restores capacity. A short per-node benchmark at job start would have caught it on day one. Throttling everyone to match a fault wastes three healthy nodes.",
           "reveal": "On three nodes the job runs at about 150,000 tokens per second, faster than on four with n4. The provider swaps n4 within a day after receiving the temperature evidence."
         }
@@ -1226,11 +1226,11 @@
           "q": "The GPU-focused cloud is earlier. What do you require before signing?",
           "options": [
             "Their building PUE and a tour of the data hall",
-            "Bus bandwidth evidence, replacement terms, storage speed",
             "The foundry and process node of their accelerators",
+            "Bus bandwidth evidence, replacement terms, storage speed",
             "A discount large enough to offset any delivery risk"
           ],
-          "answer": 1,
+          "answer": 2,
           "explain": "Bus bandwidth decides whether 32 GPUs scale, replacement terms decide whether a failed node costs you the window, and storage throughput decides checkpoint stall. PUE and foundry do not change your job, and a discount does not refund a missed deadline.",
           "reveal": "They share acceptance results showing 85 to 90 GB/s bus bandwidth across four nodes, a four-hour replacement target, and a parallel file system next to the GPUs."
         },

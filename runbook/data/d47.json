@@ -211,7 +211,7 @@
           "t": "list",
           "items": [
             "**Put your own id in the request**, such as a `client_reference` or metadata field, and query by it before retrying.",
-            "**Make the operation naturally idempotent**: \"set status to cancelled\" can repeat; \"cancel one more\" cannot.",
+            "**Make the operation naturally idempotent**: \"set status to canceled\" can repeat; \"cancel one more\" cannot.",
             "**Write a receipt first and check it**, so at least your own system never sends twice, even if it cannot prove the first send failed.",
             "**Accept at-most-once** for low-stakes messages: if the result is unknown, do not resend, and log it for a person to check.",
             "**Use the outbox from day 17** when the write starts from a database change, so the intent and the database row commit together."
@@ -731,7 +731,7 @@
         "system-of-record",
         "tool-results"
       ],
-      "context": "A customer complains that Relay told them their subscription was cancelled, but they were billed again. The trace shows `cancel_subscription` returned `{\"status\": \"scheduled\", \"effective\": \"end_of_period\", \"request\": \"cr_551\"}`, followed by the model saying \"Your subscription is cancelled and you won't be charged again.\" Billing shows the cancellation request `cr_551` was rejected two hours later because of an open dispute.",
+      "context": "A customer complains that Relay told them their subscription was canceled, but they were billed again. The trace shows `cancel_subscription` returned `{\"status\": \"scheduled\", \"effective\": \"end_of_period\", \"request\": \"cr_551\"}`, followed by the model saying \"Your subscription is canceled and you won't be charged again.\" Billing shows the cancellation request `cr_551` was rejected two hours later because of an open dispute.",
       "q": "Where is the defect that matters most?",
       "options": [
         "The model misread a clear result, so the prompt needs a rule about cancellations",

@@ -371,7 +371,7 @@
         },
         {
           "t": "p",
-          "text": "A task that slept for three days wakes into a different world. The order may have shipped, the customer may have cancelled the return, the price may have changed, the delegated token may have expired. The ledger says what you planned. It does not say the plan still holds."
+          "text": "A task that slept for three days wakes into a different world. The order may have shipped, the customer may have canceled the return, the price may have changed, the delegated token may have expired. The ledger says what you planned. It does not say the plan still holds."
         },
         {
           "t": "list",
@@ -392,8 +392,8 @@
         },
         {
           "t": "reveal",
-          "prompt": "Relay's return workflow waited four days for a courier scan. On day two the customer cancelled the return in the web app. On day four the workflow refunded them anyway. Name two fixes, one at resume time and one in the design.",
-          "answer": "At resume time, re-read the return's status before the refund activity and stop if it is cancelled. In the design, have the web app's cancel send a signal to the workflow, which ends the wait right away. The first catches any change; the second stops the run from waiting for something that will never happen."
+          "prompt": "Relay's return workflow waited four days for a courier scan. On day two the customer canceled the return in the web app. On day four the workflow refunded them anyway. Name two fixes, one at resume time and one in the design.",
+          "answer": "At resume time, re-read the return's status before the refund activity and stop if it is canceled. In the design, have the web app's cancel send a signal to the workflow, which ends the wait right away. The first catches any change; the second stops the run from waiting for something that will never happen."
         }
       ]
     },
@@ -625,7 +625,7 @@
         "The run waited instead of receiving a signal when the world changed"
       ],
       "look": "The state saved at planning time against the current record for the same order or return.",
-      "confirm": "The record changed during the wait, such as a cancelled return, and no check ran before the write.",
+      "confirm": "The record changed during the wait, such as a canceled return, and no check ran before the write.",
       "fix": "Re-read preconditions before each write and signal waiting runs when the entity changes."
     },
     {
@@ -969,7 +969,7 @@
           "A looping workflow that never uses Continue-As-New"
         ],
         [
-          "A refund issued for a return cancelled days ago",
+          "A refund issued for a return canceled days ago",
           "Resume did not re-check preconditions before the write"
         ]
       ],
@@ -990,7 +990,7 @@
         "Has the web app send a cancel signal so the wait ends immediately",
         "Re-reads the exchange status, stock and address from the system of record before shipping",
         "Guards the ship call with an idempotency key or receipt so a retry or resume cannot ship twice",
-        "Releases the reservation through a compensating step if cancelled or timed out"
+        "Releases the reservation through a compensating step if canceled or timed out"
       ],
       "model": "Run it as a Temporal workflow. Reserve the item in an activity, then wait on a durable timer and a return-received signal. The web app sends a cancel signal that ends the wait and runs a step to release the reservation. Before shipping, re-read the exchange status, stock and address from Postgres, and stop if anything changed. The ship activity carries a key derived from the exchange id, so a retry or resume cannot ship twice."
     },
