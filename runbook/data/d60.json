@@ -700,7 +700,7 @@
     {
       "symptom": "Time to first token climbs at dinner peak while replicas sit at their maximum",
       "causes": [
-        "A raised context limit cut sequences per replica",
+        "A raised context limit admitted long prompts that fill the KV cache",
         "Long prompts arriving at peak",
         "A pool sized below the peak"
       ],
@@ -898,7 +898,7 @@
         2,
         5
       ],
-      "explain": "A verdict depends on the candidate, the data and the instrument, so all of them need fixed versions (days 45, 53). An alias moves the instrument under you. A response cache is worse: a cached answer means the candidate or judge never ran on this version, so the gate measures last month."
+      "explain": "A verdict depends on the candidate, the data and the instrument, so all of them need fixed versions (days 45, 53). An alias moves the instrument under you. A response cache is not a version to pin: a hit replays an earlier answer instead of running the candidate or judge, so leave it off for gate runs."
     },
     {
       "id": "d60-q05",
@@ -1185,11 +1185,11 @@
     {
       "id": "d60-x1",
       "title": "Refund slice down twelve points after prompt v51",
-      "brief": "Wednesday's nightly eval shows Relay's refund slice at 79 percent, down from 91 percent, and the release gate now blocks every pull request. On Tuesday evening, prompt v51 shipped with reworded refund instructions. The same evening the platform team moved the eval harness onto its own gateway key with a tokens-per-minute ceiling, as day 35 recommends. The prompt author is being asked to revert.",
+      "brief": "Wednesday's nightly eval shows Relay's refund slice at 79 percent, down from 91 percent, and the release gate now blocks every pull request. On Tuesday evening, prompt v51 shipped with reworded refund instructions. The same evening the platform team moved the eval harness onto its own gateway key and route, with a tokens-per-minute limit on the route's primary deployment, so evals cannot starve live traffic (day 35). The prompt author is being asked to revert.",
       "artifact": {
         "lang": "text",
         "title": "Nightly eval, refund slice (relay-golden@v19, 200 cases)",
-        "code": "                     Tue night (v50)      Wed night (v51)\npassed                     182 (91%)            158 (79%)\nfailed                            18                   42\njudge                judge-2026-09-15     judge-2026-09-15\nother slices        within noise band    within noise band"
+        "code": "                     Tue 01:00 (v50)      Wed 01:00 (v51)\npassed                     182 (91%)            158 (79%)\nfailed                            18                   42\njudge                judge-2026-09-15     judge-2026-09-15\nother slices        within noise band    within noise band"
       },
       "steps": [
         {
@@ -1202,11 +1202,11 @@
           ],
           "answer": 0,
           "explain": "Two changes shipped together, and only one is visible in the prompt diff. Splitting failures by what served them and how they failed costs minutes and tells you whether the infrastructure change is involved. A revert tests one change while leaving the other in place, and the judge version did not move.",
-          "reveal": "Of the 42 failures, 31 were served by `reply-secondary` after the primary returned 429 to the `eval-batch` key, and all 31 failed schema validation of the refund decision.",
+          "reveal": "Of the 42 failures, 31 were served by `reply-secondary` after the eval route's primary deployment reached its tokens-per-minute limit, and all 31 failed schema validation of the refund decision.",
           "artifact": {
             "lang": "text",
             "title": "Gateway log, eval-batch key, Wed 01:00 to 02:10, refund slice",
-            "code": "served_by          cases   passed   failed   failure type\nreply-primary        136      125       11   judge: policy wording (11)\nreply-secondary       64       33       31   schema validation (31)\n\nfallbacks triggered by: 429 tpm_limit key=eval-batch (64)"
+            "code": "served_by          cases   passed   failed   failure type\nreply-primary        136      125       11   judge: policy wording (11)\nreply-secondary       64       33       31   schema validation (31)\n\nfallbacks triggered by: tpm limit, eval route reply-primary (64)"
           }
         },
         {
@@ -1244,7 +1244,7 @@
           "explain": "Route eligibility fixes the cause, and separating infrastructure errors keeps the next outage from reading as a quality drop. A shared key reopens the starvation problem, and dropping the slice or widening its band blinds the gate to real refund regressions."
         }
       ],
-      "debrief": "Root cause: the new eval key's rate ceiling triggered fallbacks to a deployment without schema enforcement, and the gate graded those infrastructure failures as model failures. v51 was innocent. The fix filters fallback routes by required capabilities and reports infrastructure errors separately. It could have been caught by a route eligibility test and by splitting failures by served model in every gate report. Lesson: two changes, one visible, and the visible one took the blame."
+      "debrief": "Root cause: the eval route's new rate limit triggered fallbacks to a deployment without schema enforcement, and the gate graded those infrastructure failures as model failures. v51 was innocent. The fix filters fallback routes by required capabilities and reports infrastructure errors separately. It could have been caught by a route eligibility test and by splitting failures by served model in every gate report. Lesson: two changes, one visible, and the visible one took the blame."
     },
     {
       "id": "d60-x2",
@@ -1294,7 +1294,7 @@
             "Move to a model with a larger context window"
           ],
           "answer": 0,
-          "explain": "Evidence is the largest uncached slot, and retrieving less but better is the first cut in day 31's order. The cached prefix is already billed at a fraction, memory is small, and a bigger window adds room without lowering the bill.",
+          "explain": "Evidence is the largest uncached slot, and with the prefix already cached, trimming what each call sends is the next lever in day 31's order. The cached prefix is already billed at a fraction, memory is small, and a bigger window adds room without lowering the bill.",
           "reveal": "On the labeled retrieval set, recall at 4 after the reranker is 0.91 against 0.93 at 8 (day 41). Four chunks trimmed to about 500 tokens each bring evidence to about 2,000 tokens."
         },
         {
@@ -1318,7 +1318,7 @@
       "artifact": {
         "lang": "text",
         "title": "Payment provider, refunds for order 77412",
-        "code": "created          amount   idempotency_key            source\nMon 16:02:31     $84.00   rf-77412-run-8c1f-a1       workflow refund-77412\nTue 09:00:14     $84.00   rf-77412-run-d307-a1       workflow refund-77412"
+        "code": "created          amount   idempotency_key            source\nMon 16:02:29     $84.00   rf-77412-run-8c1f-a1       workflow refund-77412\nTue 09:00:14     $84.00   rf-77412-run-d307-a1       workflow refund-77412"
       },
       "steps": [
         {
@@ -1347,7 +1347,7 @@
             "The 30-second timeout itself caused a second payment"
           ],
           "answer": 0,
-          "explain": "A timeout is an ambiguous write: the provider paid at 16:02:31, inside the window, and the activity never saw the answer (day 47). The retries then hit 401 because the refresh token no longer worked (day 50). The history shows no nondeterminism error and only one Monday payment.",
+          "explain": "A timeout is an ambiguous write: the provider paid at 16:02:29, inside the window, and the activity never saw the answer (day 47). The retries then hit 401 because the refresh token no longer worked (day 50). The history shows no nondeterminism error and only one Monday payment.",
           "reveal": "The vault migration copied refresh tokens without their client binding, so every refresh returned invalid_grant. Of the 37 failed runs, 9 had a payment created by attempt 1 before the timeout; 28 had none."
         },
         {
@@ -1378,7 +1378,7 @@
     {
       "id": "d60-x4",
       "title": "Design review: phone orders straight into the POS",
-      "brief": "A six-location restaurant group wants Relay's phone line to take pickup and delivery orders during dinner, when staff miss calls, and send them straight into the point-of-sale system. Constraints: items and prices must come from the POS menu; guests pay at pickup or with a saved card; allergen questions are out of domain; one person per location can confirm at most 10 orders an hour at peak; the group wants proof the line adds orders.",
+      "brief": "A six-location restaurant group wants Relay's phone line to answer every dinner call, since staff now miss about 12 of 30 an hour, and to send pickup and delivery orders straight into the point-of-sale system. Constraints: items and prices must come from the POS menu; guests pay at pickup or with a saved card; allergen questions are out of domain; one person per location can confirm at most 10 orders an hour at peak; the group wants proof the line adds orders.",
       "artifact": {
         "lang": "text",
         "title": "One location, dinner peak hour (four weeks of call logs)",
@@ -1609,7 +1609,7 @@
   "atlas": [
     {
       "id": "concept-vertical-ai",
-      "note": "You used this entry as the opening test of lesson three: name the workflow, the authoritative sources, the actions and the review standard before believing a domain label."
+      "note": "Lesson three opens with this entry's test: name the workflow, the authoritative sources, the actions and the review standard before believing a domain label."
     },
     {
       "id": "concept-system-of-record",
@@ -1641,7 +1641,7 @@
     },
     {
       "id": "restaurant-industry",
-      "note": "Your four investigation branches map onto the seven rows of lesson three's vertical design table."
+      "note": "Lesson three's design table adds the software rows to your four investigation branches; unit economics becomes its economics row and measurement its proof row."
     },
     {
       "id": "concept-copilot-vs-agent",
