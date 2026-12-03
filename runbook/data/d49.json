@@ -905,7 +905,7 @@
       "options": [
         "The provider bills paused sandboxes at the running rate; switch providers",
         "Cold starts are billed as running time; use a smaller template",
-        "No case killed its sandbox, so each ran its full 72 hours; kill in a `finally` path and shorten lifetimes",
+        "No case killed its sandbox; kill in a `finally` path",
         "The eval ran 2,880 cases instead of 40; fix the case loader"
       ],
       "answer": 2,
@@ -1246,7 +1246,7 @@
     },
     {
       "id": "product-modal-functions",
-      "note": "Modal's sandboxes reuse the image and snapshot ideas from its functions; this day shows where their gVisor runtime and network controls fit."
+      "note": "Modal's sandboxes reuse the image and snapshot ideas from its functions; this day shows where their gVisor or VM runtimes and network controls fit."
     },
     {
       "id": "sandboxes-runtime",

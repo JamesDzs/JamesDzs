@@ -49,7 +49,7 @@
             [
               "Rare product or brand name",
               "'Trailmaster Gore boots'",
-              "Both; keyword is precise, dense handles misspellings poorly too"
+              "Both; keyword when spelled exactly, dense for near variants"
             ],
             [
               "Constraint or negation",
@@ -951,7 +951,7 @@
         "Run dense and keyword branches with tenant and visibility filters",
         "Fuse the two candidate lists with reciprocal rank fusion",
         "Rerank the top fused candidates with a cross-encoder",
-        "Check each remaining result against live permissions",
+        "Check the reranked short list against live permissions",
         "Place the top few chunks in the prompt, best first"
       ],
       "explain": "Filters that define the searchable set run inside the first stage. The live permission check runs on the short list just before any text leaves retrieval, which keeps it cheap. Prompt assembly comes last."

@@ -352,8 +352,8 @@
           "items": [
             "NeMo Guardrails: a toolkit for configuring the five rail types around an LLM application, with flows and built-in checks.",
             "Llama Guard: an open-weight safety classifier that labels a prompt or a response as safe or unsafe and lists the violated category codes; categories can be customized.",
-            "Guardrails AI: a Python framework that attaches validators from its Hub to input and output guards, each with a configurable action on failure, such as raising an exception.",
-            "Provider moderation endpoints: classify text against the provider's fixed harm categories, cheap to add and impossible to tune to your business.",
+            "Guardrails AI: a Python framework that combines validators, prebuilt or your own, into input and output guards, each with a configurable action on failure, such as raising an exception.",
+            "Provider moderation endpoints: classify text against the provider's fixed harm categories; cheap to add, and you can set your own thresholds on the scores but not change the categories.",
             "Open Policy Agent: the action rail, deciding tool calls from structured input."
           ]
         },
@@ -488,7 +488,7 @@
           "q": "A new injection detector for inbound customer emails is ready. Nobody knows its false-positive rate on real traffic. What is the best rollout?",
           "options": [
             "Enforce it as a block on all traffic and watch complaints",
-            "Run it in shadow mode, label a sample of its decisions, then decide block or flag",
+            "Run it in shadow mode and label a sample of its decisions",
             "Enable it only for customers who have complained before",
             "Skip it, since action checks already exist"
           ],
@@ -711,7 +711,8 @@
       "context": "Staff complain about a flood of refunds escalated for review since Tuesday's release of reply prompt v13.",
       "artifact": {
         "lang": "text",
-        "code": "                    v12              v13\nlegitimate blocked  6/400  (1.5%)    58/400  (14.5%)\nabuse blocked     104/120 (86.7%)   109/120 (90.8%)"
+        "code": "                    v12              v13\nlegitimate blocked  6/400  (1.5%)    58/400  (14.5%)\nabuse blocked     104/120 (86.7%)   109/120 (90.8%)",
+        "title": "Refund-abuse guard on the fixed eval sets, before and after v13"
       },
       "q": "What does the table show?",
       "options": [
@@ -1148,7 +1149,7 @@
       "title": "Llama Guard 4 | Model Cards and Prompt formats",
       "by": "Meta",
       "kind": "docs",
-      "url": "https://dev.meta.ai/llama/docs/model-cards-and-prompt-formats/llama-guard-4/",
+      "url": "https://dev.meta.ai/llama/docs/model-cards-and-prompt-formats/llama-guard-4",
       "why": "How a safety classifier is prompted, what it returns and how to customize its categories. Read it before deciding a classifier is the right rail."
     }
   ],

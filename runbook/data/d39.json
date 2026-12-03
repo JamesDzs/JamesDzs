@@ -132,7 +132,7 @@
           "notes": [
             "`active = f` means nothing is reading the slot. The Debezium connector is down.",
             "`airbyte_trial` is an abandoned slot from an old experiment, still pinning 64 GB.",
-            "`extended` means WAL is beyond the normal size limit and kept only for these slots."
+            "`extended` means retained WAL has passed `max_wal_size` and is kept because a slot, or `wal_keep_size`, still needs it."
           ]
         },
         {
@@ -966,10 +966,10 @@
         "The connector creates a replication slot on PostgreSQL",
         "It snapshots existing rows and emits read events",
         "It streams changes from the slot position in commit order",
-        "Consumers apply events and commit their Kafka offsets",
+        "Kafka Connect commits the connector's offsets once the events are written to Kafka",
         "The connector confirms its position so PostgreSQL can recycle WAL"
       ],
-      "explain": "The slot is created first so no change during the snapshot is lost, then streaming continues from that point. WAL is released only after the connector confirms, which is why a stopped connector makes the disk grow."
+      "explain": "The slot is created first so no change during the snapshot is lost, then streaming continues from that point. WAL is released only after the connector confirms a position whose offsets are committed, which is why a stopped connector makes the disk grow. Downstream consumers lagging in Kafka do not hold WAL."
     },
     {
       "id": "d39-q10",

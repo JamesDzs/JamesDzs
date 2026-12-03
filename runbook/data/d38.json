@@ -277,7 +277,7 @@
           "t": "code",
           "lang": "shell",
           "title": "BigQuery dry runs on a table partitioned by call_date (400 days)",
-          "code": "# A: SELECT tenant_id, SUM(cost_usd) ... no date filter\nrunning this query will process 500000000000 bytes of data.\n\n# B: same, WHERE call_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 7 DAY)\nrunning this query will process 8750000000 bytes of data.\n\n# C: SELECT * ... same 7-day filter\nrunning this query will process 66500000000 bytes of data.\n\n# D: query A with LIMIT 10\nrunning this query will process 500000000000 bytes of data.",
+          "code": "# A: SELECT tenant_id, SUM(cost_usd) ... no date filter\nrunning this query will process 500000000000 bytes of data.\n\n# B: same, WHERE call_date > DATE_SUB(CURRENT_DATE(), INTERVAL 7 DAY)\nrunning this query will process 8750000000 bytes of data.\n\n# C: SELECT * ... same 7-day filter\nrunning this query will process 66500000000 bytes of data.\n\n# D: query A with LIMIT 10\nrunning this query will process 500000000000 bytes of data.",
           "notes": [
             "A reads three columns for all 400 days: 1.25 GB per day x 400 = 500 GB.",
             "B prunes to 7 partitions: 1.25 GB x 7 = 8.75 GB, about 57 times less.",
@@ -402,7 +402,7 @@
         },
         {
           "t": "p",
-          "text": "An **idempotent** step gives the same table whether it runs once or five times. For daily batches, that means each run replaces its own partition, or merges on a unique key, instead of appending. dbt's incremental models append when no `unique_key` is set, so a rerun of the same day doubles it. Merging on the key, or overwriting the partition, makes reruns and backfills safe."
+          "text": "An **idempotent** step gives the same table whether it runs once or five times. For daily batches, that means each run replaces its own partition, or merges on a unique key, instead of appending. On most adapters, dbt's incremental models append when no `unique_key` is set, so a rerun of the same day doubles it. Merging on the key, or overwriting the partition, makes reruns and backfills safe."
         },
         {
           "t": "p",
@@ -736,7 +736,7 @@
       "artifact": {
         "lang": "sql",
         "title": "Before and after, with dry-run bytes",
-        "code": "-- before: 8,750,000,000 bytes\nWHERE call_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 7 DAY)\n\n-- after: 500,000,000,000 bytes\nWHERE call_date >= (SELECT MAX(report_start) FROM relay.report_windows)"
+        "code": "-- before: 8,750,000,000 bytes\nWHERE call_date > DATE_SUB(CURRENT_DATE(), INTERVAL 7 DAY)\n\n-- after: 500,000,000,000 bytes\nWHERE call_date >= (SELECT MAX(report_start) FROM relay.report_windows)"
       },
       "q": "What explains the jump?",
       "options": [
@@ -1003,8 +1003,8 @@
   "drills": [
     {
       "id": "d38-x1",
-      "title": "The warehouse bill tripled this week",
-      "brief": "Finance flags that Relay's BigQuery bill for the week is about three times the usual. Data volume grew 3 percent this month. On Monday an engineer refactored the operations dashboard to read its date window from a settings table. A teammate says growth must finally be catching up with them.",
+      "title": "The warehouse bill jumped this week",
+      "brief": "Finance flags that Relay's BigQuery spend since Monday is running at dozens of times the usual daily rate. Data volume grew 3 percent this month. On Monday an engineer refactored the operations dashboard to read its date window from a settings table. A teammate says growth must finally be catching up with them.",
       "steps": [
         {
           "q": "What do you check first?",
@@ -1015,7 +1015,7 @@
             "Revert Monday's dashboard change right away"
           ],
           "answer": 2,
-          "explain": "Ranking jobs by bytes billed shows where the money went in one query. Table sizes already show 3 percent growth, which cannot triple a bill, failed jobs bill little, and reverting before seeing evidence may hit the wrong change.",
+          "explain": "Ranking jobs by bytes billed shows where the money went in one query. Table sizes already show 3 percent growth, which cannot explain a jump that size, failed jobs bill little, and reverting before seeing evidence may hit the wrong change.",
           "reveal": "One query dominates: the operations dashboard, running every five minutes, at 500 GB per run.",
           "artifact": {
             "lang": "text",
@@ -1187,7 +1187,7 @@
       "by": "dbt documentation",
       "kind": "docs",
       "url": "https://docs.getdbt.com/docs/build/incremental-models",
-      "why": "Unique keys, full refresh and lookback patterns: the page behind most duplicate and missing-row bugs in dbt projects."
+      "why": "Unique keys, incremental strategies and full refresh: the page behind most duplicate and missing-row bugs in dbt projects."
     },
     {
       "title": "Designing Data-Intensive Applications",

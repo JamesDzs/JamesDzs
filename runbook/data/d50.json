@@ -463,7 +463,7 @@
           "q": "A staff member leaves the company and her account is disabled at 09:00. At 11:30 a background agent still sends an email from her Gmail connection. What is the most likely gap?",
           "options": [
             "Gmail ignores disabled accounts in other systems",
-            "The agent cached a long-lived token and nothing revoked her stored connection",
+            "Her stored Gmail connection was never revoked",
             "The access token's audience was wrong",
             "The policy engine allowed the send because it lacked her role"
           ],
@@ -1097,7 +1097,7 @@
       "by": "Model Context Protocol specification",
       "kind": "spec",
       "url": "https://modelcontextprotocol.io/specification/latest/basic/authorization",
-      "why": "How MCP servers act as OAuth resource servers: audience validation, scope challenges, step-up and the ban on token passthrough. Read the token handling and error handling sections."
+      "why": "How MCP servers act as OAuth resource servers: audience validation, 401 and 403 scope challenges, and step-up with the union of scopes. Read the token handling and scope challenge sections, then its security considerations page for the ban on token passthrough."
     },
     {
       "title": "Security Best Practices",

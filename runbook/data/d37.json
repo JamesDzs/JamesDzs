@@ -101,7 +101,7 @@
         },
         {
           "t": "p",
-          "text": "**RDMA** (remote direct memory access) lets a NIC write into another machine's memory without the CPU copying the data, and with GPUDirect RDMA the NIC reads GPU memory directly. It comes in two common forms. **InfiniBand** is a separate fabric built for this, with link-level flow control that avoids dropping packets. **RoCE** (RDMA over Converged Ethernet) carries RDMA over Ethernet, which needs congestion control configured correctly on every switch.  Hyperscalers offer their own RDMA networks for GPU instances, such as AWS Elastic Fabric Adapter."
+          "text": "**RDMA** (remote direct memory access) lets a NIC write into another machine's memory without the CPU copying the data, and with GPUDirect RDMA the NIC reads GPU memory directly. It comes in two common forms. **InfiniBand** is a separate fabric built for this, with link-level flow control that avoids dropping packets. **RoCE** (RDMA over Converged Ethernet) carries RDMA over Ethernet, which needs congestion control configured correctly on every switch. Hyperscalers offer their own RDMA networks for GPU instances, such as AWS Elastic Fabric Adapter."
         },
         {
           "t": "tradeoff",
@@ -1243,7 +1243,7 @@
             "Every ten minutes, synchronously, to object storage"
           ],
           "answer": 1,
-          "explain": "Hourly saves cap the loss from a node failure at roughly half an hour of 32 GPUs, asynchronous writes keep stall small, and a durable copy survives losing the node. Local-only saves vanish with the node, end-only saves risk the whole run, and ten-minute synchronous saves stall the job for a large share of every hour."
+          "explain": "Hourly saves limit the expected loss from a node failure to about half an hour of 32 GPUs, asynchronous writes keep stall small, and a durable copy survives losing the node. Local-only saves vanish with the node, end-only saves risk the whole run, and ten-minute synchronous saves stall the job for a large share of every hour."
         }
       ],
       "debrief": "The serving pool and the training run need different capacity. Single-GPU inference needs available GPUs in two zones and fast weights; it does not need a fabric. Synchronous training needs a reserved block, evidence of fabric performance, replacement terms and durable checkpoints. The general lesson: buy capacity for the shape of the workload, and ask for evidence that maps to how your job fails."
