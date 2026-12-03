@@ -175,7 +175,7 @@
             [
               "Google",
               "`Google-Extended` token, read by existing crawlers",
-              "`Googlebot`; AI Overviews and AI Mode use the Search index",
+              "`Googlebot`; AI Overviews and AI Mode have their own Search Console opt-out",
               "Listed fetchers that generally ignore robots rules"
             ],
             [
@@ -492,7 +492,7 @@
               "Covers Google only; it is not a cross-engine sample"
             ]
           ],
-          "verdict": "A vendor can observe answers. It has no special access to an engine's ranking, and Google says so about its own systems."
+          "verdict": "A vendor can observe answers. It has no special access to an engine's ranking, and Google warns that many suggested optimization hacks do not match how its Search works."
         },
         {
           "t": "h",
@@ -564,7 +564,7 @@
             {
               "actor": "Engine",
               "label": "Selects and writes",
-              "detail": "Google says local results weigh relevance, distance and prominence; reviews and complete information feed prominence.",
+              "detail": "Google says local results weigh relevance, distance and prominence; reviews feed prominence, and complete business information helps relevance.",
               "fail": "Conflicting hours across sources lead the engine to hedge or to skip the venue."
             },
             {
@@ -616,10 +616,10 @@
           "t": "code",
           "lang": "json",
           "title": "schema.org markup on a restaurant page, with a holiday closure",
-          "code": "{\n  \"@context\": \"https://schema.org\",\n  \"@type\": \"Restaurant\",\n  \"name\": \"Lotus Kitchen Elm Street\",\n  \"address\": { \"@type\": \"PostalAddress\",\n    \"streetAddress\": \"210 Elm Street\", \"addressLocality\": \"Springfield\" },\n  \"telephone\": \"+1-555-0142\",\n  \"servesCuisine\": \"Thai\",\n  \"acceptsReservations\": true,\n  \"hasMenu\": \"https://lotuskitchen.example/elm/menu\",\n  \"openingHoursSpecification\": [\n    { \"@type\": \"OpeningHoursSpecification\",\n      \"dayOfWeek\": [\"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"],\n      \"opens\": \"11:30\", \"closes\": \"21:30\" }\n  ],\n  \"specialOpeningHoursSpecification\": [\n    { \"@type\": \"OpeningHoursSpecification\",\n      \"validFrom\": \"2026-12-25\", \"validThrough\": \"2026-12-25\",\n      \"opens\": \"00:00\", \"closes\": \"00:00\" }\n  ]\n}",
+          "code": "{\n  \"@context\": \"https://schema.org\",\n  \"@type\": \"Restaurant\",\n  \"name\": \"Lotus Kitchen Elm Street\",\n  \"address\": { \"@type\": \"PostalAddress\",\n    \"streetAddress\": \"210 Elm Street\", \"addressLocality\": \"Springfield\" },\n  \"telephone\": \"+1-555-0142\",\n  \"servesCuisine\": \"Thai\",\n  \"acceptsReservations\": true,\n  \"hasMenu\": \"https://lotuskitchen.example/elm/menu\",\n  \"openingHoursSpecification\": [\n    { \"@type\": \"OpeningHoursSpecification\",\n      \"dayOfWeek\": [\"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"],\n      \"opens\": \"11:30\", \"closes\": \"21:30\" },\n    { \"@type\": \"OpeningHoursSpecification\",\n      \"validFrom\": \"2026-12-25\", \"validThrough\": \"2026-12-25\",\n      \"opens\": \"00:00\", \"closes\": \"00:00\" }\n  ]\n}",
           "notes": [
             "The markup restates what the visible page says. If the page and the markup disagree, the markup is the problem.",
-            "`specialOpeningHoursSpecification` expresses a one-day closure without changing regular hours. Opens and closes both at 00:00 means closed.",
+            "Google's local business documentation marks a closed day with `opens` and `closes` both at 00:00, and a temporary closure with `validFrom` and `validThrough` dates. Regular hours stay as they are.",
             "Relay generates this from the point-of-sale system, the same source that feeds the business profile, so the facts agree by construction."
           ]
         },
@@ -781,7 +781,7 @@
     },
     {
       "term": "Google-Extended",
-      "def": "A robots.txt product token that Google's existing crawlers read. It governs use in Gemini training and non-Search grounding, and does not affect Google Search."
+      "def": "A robots.txt product token that Google's existing crawlers read. It governs use in training Google's generative AI models and in grounding outside Search, and does not affect Google Search. AI Overviews and AI Mode have a separate Search Console control."
     },
     {
       "term": "noindex",
@@ -1060,7 +1060,7 @@
       "pairs": [
         [
           "`Google-Extended` token",
-          "Use in Gemini training and non-Search grounding"
+          "Use in Google model training and grounding outside Search"
         ],
         [
           "`OAI-SearchBot` rule",

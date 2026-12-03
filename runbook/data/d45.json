@@ -461,7 +461,7 @@
         },
         {
           "t": "p",
-          "text": "**Provenance** is the record of where an artifact came from and what was done to it. Record the source repo and commit, the sha256 of each file, the license, and who approved it. On the Hub, signed commits show who pushed a file but not that it is safe. Container images can be signed with tools such as Sigstore's cosign. Docker Model Runner and KServe can pull models packaged as OCI artifacts, so the same digest and signing tooling extends to weights."
+          "text": "**Provenance** is the record of where an artifact came from and what was done to it. Record the source repo and commit, the sha256 of each file, the license, and who approved it. On the Hub, signed commits show who pushed a file but not that it is safe. Container images can be signed with tools such as Sigstore's cosign. Docker Model Runner pulls models packaged as OCI artifacts, and KServe's modelcars serve model files from an OCI image, so the same digest and signing tooling extends to weights."
         },
         {
           "t": "callout",
