@@ -1,13 +1,24 @@
 // Smoke test for the Runbook app. Build with `node tools/build.mjs --dev`, serve runbook/ on :8765, then:
 //   node tools/smoke.cjs [baseUrl] [shotDir]
+// Or, without a server: node tools/smoke.cjs --files [shotDir]   (Playwright answers requests from the runbook folder)
 const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 
-const BASE = process.argv[2] || 'http://localhost:8765/preview.html';
-const SHOTS = process.argv[3] || '/tmp/claude-0/-home-user-JamesDzs/c51b0dba-1670-5612-ba60-1e45b8ee412d/scratchpad/shots';
-const D00 = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'data', 'd00.json'), 'utf8'));
+const ROOT = path.join(__dirname, '..');
+const ARGS = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+const FILES = process.argv.includes('--files');
+const BASE = FILES ? 'http://runbook.test/preview.html' : (ARGS[0] || 'http://localhost:8765/preview.html');
+const SHOTS = (FILES ? ARGS[0] : ARGS[1]) || '/tmp/claude-0/-home-user-JamesDzs/c51b0dba-1670-5612-ba60-1e45b8ee412d/scratchpad/shots';
+const D00 = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', 'd00.json'), 'utf8'));
+const PLAN = JSON.parse(fs.readFileSync(path.join(ROOT, 'plan.json'), 'utf8'));
+const TOTAL = PLAN.days.length;
+const PARTS = PLAN.parts || [{ id: 'part1', from: 1, to: TOTAL }];
+const pad = (n) => String(n).padStart(2, '0');
+/* A day file counts as written only if it parses and has lessons and a quiz; other agents may be mid-write. */
+function readDay(id) { try { const d = JSON.parse(fs.readFileSync(path.join(ROOT, 'data', id + '.json'), 'utf8')); return d && Array.isArray(d.lessons) && Array.isArray(d.quiz) ? d : null; } catch (e) { return null; } }
 fs.mkdirSync(SHOTS, { recursive: true });
+const TYPES = { '.html': 'text/html', '.json': 'application/json', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
 
 const problems = [];
 const notes = [];
@@ -32,6 +43,12 @@ async function shot(page, cfg, label, full) {
 function newPage(browser, cfg) {
   return browser.newContext({ viewport: { width: cfg.w, height: cfg.h }, colorScheme: cfg.scheme }).then(async (ctx) => {
     await ctx.addInitScript(() => { try { localStorage.setItem('rb_dev_tutor', '1'); } catch (e) { /* */ } });
+    if (FILES) await ctx.route('http://runbook.test/**', (route) => {
+      const rel = decodeURIComponent(new URL(route.request().url()).pathname).replace(/^\/+/, '');
+      const p = path.join(ROOT, rel);
+      if (!p.startsWith(ROOT) || !fs.existsSync(p) || !fs.statSync(p).isFile()) return route.fulfill({ status: 404, body: 'not found' });
+      return route.fulfill({ status: 200, contentType: TYPES[path.extname(p)] || 'application/octet-stream', body: fs.readFileSync(p) });
+    });
     const page = await ctx.newPage();
     page.on('console', (m) => { if (m.type() === 'error') { const t = m.text(); if (!/fonts\.(googleapis|gstatic)/.test(t) && !/data\/d\d\d\.json/.test(t) && !/Failed to load resource/.test(t)) fail(`${cfg.name} console error: ${t}`); } });
     page.on('pageerror', (e) => fail(`${cfg.name} page error: ${e.message}`));
@@ -87,6 +104,56 @@ async function answerQuestion(page, q, right) {
   expect(!!good === right, `${q.id} (${q.type}) answered ${right ? 'right' : 'wrong'} and graded ${good ? 'right' : 'wrong'}`);
 }
 
+async function checkDaySections(page, cfg, id, data) {
+  await page.waitForSelector('#day-body .lesson-list', { timeout: 8000 });
+  const want = { uses: (data.uses || []).length, reading: (data.resources || []).length, atlas: (data.atlas || []).length };
+  const got = await page.evaluate(() => ({ uses: document.querySelectorAll('#sec-uses .use').length, reading: document.querySelectorAll('#sec-reading .rs').length, atlas: document.querySelectorAll('#sec-atlas .at').length }));
+  expect(got.uses === want.uses && got.reading === want.reading && got.atlas === want.atlas, `${id}: where it applies ${got.uses}/${want.uses}, go deeper ${got.reading}/${want.reading}, atlas ${got.atlas}/${want.atlas}`);
+  const links = await page.$$eval('#sec-reading a.rs-link, #sec-atlas a.at-link', (els) => els.map((a) => ({ href: a.getAttribute('href'), t: a.target, rel: a.rel })));
+  expect(links.every((l) => /^https:\/\//.test(l.href) && l.t === '_blank' && /noopener/.test(l.rel) && /noreferrer/.test(l.rel)), `${id}: outbound links are https and open a new tab`);
+  if (want.atlas) {
+    const a0 = data.atlas[0];
+    const href = await page.$eval('#sec-atlas a.at-link', (a) => a.getAttribute('href'));
+    expect(href === PLAN.atlas.nodeUrl.split('{id}').join(encodeURIComponent(a0.id)), `${id}: Atlas link href is ${href}`);
+  }
+  const order = await page.$$eval('#day-body h2.sec-title', (e) => e.map((x) => x.textContent));
+  const iu = order.indexOf('Where it applies'), ig = order.indexOf('Go deeper'), ia = order.indexOf('From your Atlas');
+  expect((!want.uses || iu === order.indexOf('Lessons') + 1) && (!want.reading || ig > iu) && (!want.atlas || ia > ig), `${id}: section order ${order.join(' / ')}`);
+}
+
+/* A learner who finished part one before the course grew: Today continues at the next part. */
+async function existingLearner(browser, cfg) {
+  console.log(`\n== existing learner: ${cfg.name}`);
+  const { ctx, page } = await newPage(browser, cfg);
+  await page.goto(BASE, { waitUntil: 'load' });
+  await page.waitForSelector('.today-hero');
+  const p1 = PARTS[0];
+  await page.evaluate((p1) => {
+    const cur = JSON.parse(document.getElementById('curriculum').textContent);
+    const now = Date.now();
+    const s = { v: 1, resetAt: 0, settings: { start: '2026-10-01', note: 'Support agent', setup: true, ts: now }, lessons: {}, apply: {}, quiz: {}, tests: { c1: { best: 0.9, last: 0.9, attempts: 1, ts: now }, final: { best: 0.85, last: 0.85, attempts: 1, ts: now } }, drills: {}, placement: { ts: now, score: 20, total: 30, byDay: { d01: 1 } }, activity: {}, review: {} };
+    cur.days.filter((d) => d.day >= p1.from && d.day <= p1.to).forEach((d) => {
+      d.lessons.forEach((l, i) => { s.lessons[l.id || d.id + '-l' + (i + 1)] = now; });
+      s.quiz[d.id] = { best: 0.9, last: 0.9, attempts: 1, ts: now };
+      (d.drills || []).forEach((x) => { s.drills[x.id] = { best: 1, last: 1, attempts: 1, ts: now }; });
+    });
+    localStorage.setItem('rb_state_v1', JSON.stringify(s));
+  }, p1);
+  await page.reload(); await page.waitForSelector('.today-hero');
+  const n = await page.$eval('.today-hero .daynum', (e) => e.firstChild.textContent.trim());
+  expect(+n === p1.to + 1, `Today continues at day ${n}`);
+  expect(/of \d+/.test(await page.$eval('.today-hero .daynum', (e) => e.getAttribute('aria-label'))) && (await page.textContent('.today-hero .daynum small')) === '/' + TOTAL, `Today reads day N of ${TOTAL}`);
+  await shot(page, cfg, 'L1-today-after-part-one', true); await overflow(page, cfg, 'today after part one');
+  await go(page, '#path', '.part');
+  expect(!!(await page.$(`section.part[data-part-id="${p1.id}"] .chip-ok`)), 'path shows part one complete');
+  expect(PARTS.length < 2 || await page.$eval(`section.part[data-part-id="${PARTS[1].id}"]`, (e) => e.classList.contains('is-open')), 'the part with the current day is open');
+  expect(PARTS.length < 2 || await page.$eval(`section.part[data-part-id="${p1.id}"] .part-body`, (e) => e.hidden), 'the finished part starts collapsed');
+  await shot(page, cfg, 'L2-path-after-part-one', true); await overflow(page, cfg, 'path after part one');
+  await go(page, '#tests', '.test-table');
+  await shot(page, cfg, 'L3-tests-after-part-one', true); await overflow(page, cfg, 'tests after part one');
+  await ctx.close();
+}
+
 async function fullFlow(browser, cfg) {
   console.log(`\n== full flow: ${cfg.name}`);
   const { ctx, page } = await newPage(browser, cfg);
@@ -101,10 +168,23 @@ async function fullFlow(browser, cfg) {
   expect(!(await page.$('#setup-form')), 'setup card closes after saving');
 
   await go(page, '#path', '.trace .tr');
-  expect((await page.$$('.trace a.tr')).length === 30, 'path shows 30 day spans');
+  expect((await page.$$('.trace a.tr')).length === TOTAL, `path shows ${TOTAL} day spans in all`);
+  expect((await page.$$('section.part')).length === PARTS.length, `path shows ${PARTS.length} parts`);
+  for (const p of PARTS) {
+    const n = await page.$$eval(`.trace[data-part="${p.id}"] a.tr`, (e) => e.length);
+    expect(n === p.to - p.from + 1, `${p.id} trace has ${n} day spans (days ${p.from} to ${p.to})`);
+  }
+  const closed = await page.$('section.part:not(.is-open) [data-part-toggle]');
+  if (closed) {
+    const pid = await closed.getAttribute('data-part-toggle');
+    await closed.click();
+    expect(await page.isVisible(`.trace[data-part="${pid}"]`), 'a collapsed part reopens');
+  }
+  expect(await page.$$eval('.axis .cp', (e) => e.some((x) => x.textContent === 'F')), 'final checkpoint markers render');
   await shot(page, cfg, '02-path', true); await overflow(page, cfg, 'path');
 
   await go(page, '#d00', '.lesson-list');
+  await checkDaySections(page, cfg, 'd00', D00);
   await shot(page, cfg, '03-day-d00', true); await overflow(page, cfg, 'day d00');
   await page.click('[data-apply]');
   expect((await page.getAttribute('[data-apply]', 'aria-pressed')) === 'true', 'apply toggle marks done');
@@ -192,12 +272,25 @@ async function fullFlow(browser, cfg) {
 
   await go(page, '#tests', '.test-table');
   await shot(page, cfg, '12-tests', true); await overflow(page, cfg, 'tests');
-  await go(page, '#test-placement', '.qbody');
-  for (let i = 0; i < 40 && !(await page.$('.score-big')); i++) {
+  await go(page, '#test-placement', '.cards3');
+  expect(!!(await page.$('a[href="#test-placement-part1"]')), 'placement offers a part-one scope');
+  expect(PARTS.length < 2 || !!(await page.$('a[href="#test-placement-all"]')), 'placement offers a both-parts scope');
+  await shot(page, cfg, '13a-placement-scope', true); await overflow(page, cfg, 'placement scope');
+  /* An earlier result outside the scope must survive a part-one run. */
+  await page.evaluate(() => { const s = JSON.parse(localStorage.getItem('rb_state_v1')); s.placement = { ts: Date.now() - 1000, score: 1, total: 1, byDay: { d45: 1 } }; localStorage.setItem('rb_state_v1', JSON.stringify(s)); });
+  await page.reload(); await page.waitForSelector('.cards3');
+  await go(page, '#test-placement-part1', '.qbody');
+  const p1 = PARTS[0];
+  for (let i = 0; i < (p1.to - p1.from + 3) && !(await page.$('.score-big')); i++) {
     await page.click('.qbody .opt[data-oi="0"]'); await page.click('[data-act="submit"]'); await page.click('[data-act="submit"]');
   }
-  expect(!!(await page.$('.score-big')), 'placement test finishes with results by phase');
+  expect(!!(await page.$('.score-big')), 'part-one placement test finishes with results by phase');
+  const pl = await page.evaluate(() => JSON.parse(localStorage.getItem('rb_state_v1')).placement);
+  expect(pl && pl.scope === 'part1' && pl.byDay.d45 === 1 && Object.keys(pl.byDay).every((k) => k === 'd45' || +k.slice(1) <= p1.to), 'placement merges into byDay and keeps days outside the scope');
   await shot(page, cfg, '13-placement-results', true); await overflow(page, cfg, 'placement');
+  await go(page, '#test-final2', '.qprog, .empty');
+  expect(!(await page.$('text=There is no page at this address')), 'test-final2 route renders');
+  await shot(page, cfg, '13b-final2', true); await overflow(page, cfg, 'final2');
   await go(page, '#test-c1', '.qprog');
   ok('checkpoint 1 samples questions');
   await shot(page, cfg, '14-checkpoint', true); await overflow(page, cfg, 'checkpoint');
@@ -217,6 +310,22 @@ async function fullFlow(browser, cfg) {
   await page.fill('#guide-q', '');
   await page.click('[data-ph="p5"]');
   await shot(page, cfg, '15-guide', true); await overflow(page, cfg, 'guide');
+  await go(page, '#guide-uses', '#guide-q');
+  await page.waitForFunction((n) => document.querySelectorAll('.uses-all .use').length >= n, D00.uses.length, { timeout: 10000 }).catch(() => {});
+  const nu = await page.$$eval('.uses-all .use', (e) => e.length);
+  expect(nu >= D00.uses.length, `scenarios tab lists ${nu} rows`);
+  expect(await page.$eval('.tabs a[aria-current="page"]', (e) => e.getAttribute('href')) === '#guide-uses', 'scenarios tab is marked current');
+  await page.fill('#guide-q', 'partner');
+  expect((await page.$$('.uses-all .use')).length >= 1, 'scenario search finds the partner row');
+  await page.fill('#guide-q', '');
+  await shot(page, cfg, '15b-guide-uses', true); await overflow(page, cfg, 'guide-uses');
+  await go(page, '#guide-reading', '#guide-q');
+  await page.waitForFunction(() => document.querySelectorAll('.read-group .rs').length > 0, null, { timeout: 10000 }).catch(() => {});
+  expect((await page.$$('.read-group .rs')).length >= D00.resources.length, 'reading tab lists the resources');
+  await page.click('[data-kind="guide"]');
+  expect(await page.$$eval('.read-group .rs-kind', (e) => e.length > 0 && e.every((x) => x.textContent === 'guide')), 'reading kind filter works');
+  await page.click('[data-kind=""]');
+  await shot(page, cfg, '15c-guide-reading', true); await overflow(page, cfg, 'guide-reading');
   await go(page, '#glossary', '#gloss-q');
   await page.fill('#gloss-q', 'jitter');
   expect((await page.$$('#gloss-list dt')).length >= 1, 'glossary search finds jitter');
@@ -241,7 +350,8 @@ async function fullFlow(browser, cfg) {
 const VIEWS = [
   ['today', '.today-hero'], ['path', '.trace .tr'], ['d00', '.lesson-list'], ['d00-l1', '.article .blk'], ['d00-l2', '.article .code'],
   ['d00-quiz', '.qbody'], ['d00-x1', '.drill'], ['tests', '.test-table'], ['review', '.view-title'], ['guide', '#guide-q'],
-  ['glossary', '#gloss-q'], ['prefs', '#reset-1'], ['practice', '#pf'], ['test-placement', '.qbody'], ['nowhere', '.empty']
+  ['guide-uses', '#guide-q'], ['guide-reading', '#guide-q'], ['glossary', '#gloss-q'], ['prefs', '#reset-1'], ['practice', '#pf'], ['test-placement', '.cards3'],
+  ['test-placement-part1', '.qbody'], ['test-final', '.qprog'], ['test-final2', '.qprog, .empty'], ['nowhere', '.empty']
 ];
 async function tour(browser, cfg, realDays) {
   console.log(`\n== tour: ${cfg.name}`);
@@ -252,24 +362,40 @@ async function tour(browser, cfg, realDays) {
   for (const [h, sel] of views) {
     try { await go(page, '#' + h, sel); } catch (e) { fail(`${cfg.name} #${h}: ${sel} not found`); continue; }
     if (h === 'guide') await page.waitForFunction(() => document.querySelectorAll('#guide-list details').length > 0, null, { timeout: 10000 }).catch(() => {});
+    if (h === 'guide-uses') await page.waitForFunction(() => document.querySelectorAll('.uses-all .use').length > 0, null, { timeout: 10000 }).catch(() => {});
+    if (h === 'guide-reading') await page.waitForFunction(() => document.querySelectorAll('.read-group .rs').length > 0, null, { timeout: 10000 }).catch(() => {});
+    const dm = /^(d\d\d)$/.exec(h);
+    if (dm && dm[1] !== 'd00' && sel === '.lesson-list') { const data = readDay(dm[1]); if (data && (data.uses || data.resources || data.atlas)) await checkDaySections(page, cfg, dm[1], data); }
     if (h === 'd00-quiz') { const q = D00.quiz[0]; await answerQuestion(page, q, false); }
     await overflow(page, cfg, '#' + h);
-    await shot(page, cfg, 'v-' + h, /^(d\d\d-l\d|d\d\d|path|today)$/.test(h));
+    await shot(page, cfg, 'v-' + h, /^(d\d\d-l\d|d\d\d|path|today|guide-uses|guide-reading)$/.test(h));
   }
   await ctx.close();
 }
 
 (async () => {
   const browser = await chromium.launch();
-  const list = fs.readdirSync(path.join(__dirname, '..', 'data')).filter((f) => /^d(0[1-9]|[12]\d|30)\.json$/.test(f)).map((f) => f.slice(0, 3)).sort();
-  const missing = []; for (let i = 1; i <= 30; i++) { const id = 'd' + String(i).padStart(2, '0'); if (!list.includes(id)) missing.push(id); }
+  /* Days are read once, here, and the build is assumed to match; a file that appears mid-run is simply not visited. */
+  const html = fs.readFileSync(path.join(ROOT, 'preview.html'), 'utf8');
+  const built = new Set(JSON.parse(html.match(/<script type="application\/json" id="curriculum">([\s\S]*?)<\/script>/)[1].replace(/\\u003c/g, '<')).days.filter((d) => d.available).map((d) => d.id));
+  const list = PLAN.days.map((d) => d.id).filter((id) => built.has(id) && readDay(id));
+  const missing = PLAN.days.map((d) => d.id).filter((id) => !built.has(id));
   const realDays = [];
-  list.slice(0, 2).concat(list.slice(-1)).forEach((id) => { realDays.push([id, '.lesson-list'], [id + '-l1', '.article .blk'], [id + '-l2', '.article .blk'], [id + '-x1', '.drill']); });
+  const p2 = PARTS[1] ? list.filter((id) => +id.slice(1) >= PARTS[1].from) : [];
+  Array.from(new Set(list.slice(0, 2).concat(list.filter((id) => !p2.includes(id)).slice(-1), p2.slice(0, 2)))).forEach((id) => {
+    const d = readDay(id); if (!d) return;
+    realDays.push([id, '.lesson-list'], [id + '-l1', '.article .blk'], [id + '-l2', '.article .blk']);
+    if ((d.drills || []).length) realDays.push([id + '-x1', '.drill']);
+  });
+  if (!p2.length) notes.push('no part two day is written in this build, so only d00 exercises the new sections');
   if (missing.length) realDays.push([missing[0], '.missing-day']);
+  if (missing.length > 1) realDays.push([missing[missing.length - 1], '.missing-day']);
   await fullFlow(browser, { name: 'desk-light', w: 1280, h: 800, scheme: 'light' });
   await fullFlow(browser, { name: 'phone-dark', w: 400, h: 850, scheme: 'dark' });
   await tour(browser, { name: 'desk-dark', w: 1280, h: 800, scheme: 'dark' }, realDays);
   await tour(browser, { name: 'phone-light', w: 400, h: 850, scheme: 'light' }, realDays);
+  await existingLearner(browser, { name: 'desk-light', w: 1280, h: 800, scheme: 'light' });
+  await existingLearner(browser, { name: 'phone-dark', w: 400, h: 850, scheme: 'dark' });
   await browser.close();
   if (notes.length) console.log('\nnotes:\n  ' + Array.from(new Set(notes)).slice(0, 5).join('\n  '));
   console.log(`\n${problems.length ? 'FAILED: ' + problems.length + ' problem(s)' : 'PASSED: no problems'}`);

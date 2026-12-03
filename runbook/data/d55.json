@@ -1,0 +1,1283 @@
+{
+  "id": "d55",
+  "day": 55,
+  "phase": "p10",
+  "title": "Grounding and provenance",
+  "tagline": "An answer you can check: claims tied to evidence, numbers tied to sources, and definitions that hold.",
+  "minutes": 55,
+  "why": "Most wrong answers that reach a customer or an executive look well sourced. The citation exists, the number has decimals, the chart renders. Testing these systems means checking support claim by claim, tracing each figure to its origin, and pinning definitions down before the model ever writes a query.",
+  "objectives": [
+    "Check whether a cited passage entails the claim attached to it, and say which of three citation failures you are looking at",
+    "Write a lineage record for a figure that names its source, version, period, unit, definition and transformations",
+    "Explain why a model writing SQL against raw tables disagrees with finance, and what a semantic layer or verified query changes",
+    "Read an investigation ledger and separate observations, assumptions and inferences, flagging conclusions with nothing behind them",
+    "Decide when a system should abstain, show sources by default, or compute with a tool instead of the model"
+  ],
+  "lessons": [
+    {
+      "id": "d55-l1",
+      "title": "Claim-level support",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A grounded answer connects each important claim to evidence that actually supports it. **Support** is a relation between a passage and a claim: a careful reader of the passage alone would accept the claim. A **citation** is only a pointer to a passage. Day 25 measured groundedness for a whole answer; today the unit is the single claim."
+        },
+        {
+          "t": "p",
+          "text": "Relay now answers guests for restaurant groups as well as shoppers. A guest asks whether Harbor serves brunch on public holidays. Relay answers yes and cites the hours page. The citation is real, the page exists, and the answer is still unsupported, because the page says nothing about holidays."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "A cited answer, as a provider citation feature returns it (abridged)",
+          "code": "{\n  \"content\": [\n    { \"type\": \"text\", \"text\": \"Yes, Harbor serves brunch on Saturdays, Sundays\",\n      \"citations\": [{\n        \"type\": \"char_location\",\n        \"document_title\": \"harbor-hours v7\",\n        \"cited_text\": \"Brunch is served Saturday and Sunday, 10am to 3pm.\",\n        \"start_char_index\": 412, \"end_char_index\": 463 }] },\n    { \"type\": \"text\", \"text\": \" and public holidays.\" }\n  ]\n}",
+          "notes": [
+            "The pointer is valid: `cited_text` is copied from the document you supplied, at the stated character range.",
+            "The holiday clause sits in a text block with no citation. An unsupported tail is the most common pattern.",
+            "Nothing in the response says whether the cited sentence entails the claim. That check is yours."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Three different citation failures"
+        },
+        {
+          "t": "compare",
+          "caption": "What a bad citation can mean",
+          "columns": [
+            "",
+            "Fabricated or misattached",
+            "Topical but not supporting",
+            "Right document, wrong version"
+          ],
+          "rows": [
+            [
+              "What you see",
+              "The link opens a page that does not contain the claim",
+              "The passage is on topic and weaker than the claim",
+              "The quote exists, in a superseded copy"
+            ],
+            [
+              "Usual cause",
+              "Links attached after generation from nearby search results",
+              "The model generalized or added a detail",
+              "The index kept old chunks with no effective date"
+            ],
+            [
+              "Cheap test",
+              "String-match the quoted text in the fetched source",
+              "Entailment check of claim against the cited span",
+              "Compare the cited version id with the current one"
+            ],
+            [
+              "Fix lives in",
+              "The citation mechanism",
+              "Generation and a support checker",
+              "Ingestion and retrieval filters"
+            ]
+          ],
+          "verdict": "Run the string match first because it is free. Only text that passes it is worth an entailment check."
+        },
+        {
+          "t": "p",
+          "text": "Provider citation features close the first gap. Anthropic's citations return `cited_text` extracted from documents you pass, with character, page or content-block locations, so the pointer is always valid. OpenAI's web search returns `url_citation` annotations with start and end indices into the answer. Gemini's grounding with Google Search returns metadata linking answer segments to web sources. None of them certifies that the passage entails the claim."
+        },
+        {
+          "t": "tradeoff",
+          "title": "How the answer is produced",
+          "options": [
+            {
+              "name": "Free-form answer, sources listed after",
+              "gain": [
+                "Fluent, short replies",
+                "Works with any model and output format"
+              ],
+              "cost": [
+                "Claims and sources are only loosely linked",
+                "Unsupported tails are invisible"
+              ],
+              "choose": "Choose this when answers are low stakes and a person reads the sources anyway."
+            },
+            {
+              "name": "Quote first, then answer from the quotes",
+              "gain": [
+                "Every claim has a span to check",
+                "Support can be scored automatically"
+              ],
+              "cost": [
+                "Longer, stiffer replies",
+                "Some features exclude strict structured output"
+              ],
+              "choose": "Choose this when a wrong claim costs money, safety or trust, such as policy, allergens or prices."
+            }
+          ]
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Split the answer into atomic claims, one checkable statement each.",
+            "For each claim, find its cited span, or mark it uncited.",
+            "Ask an entailment model or a calibrated judge whether the span supports the claim: supported, partial, or not.",
+            "Drop or rewrite unsupported claims; if the core claim fails, abstain and route.",
+            "Log the claim, span, document version and verdict so evals can count them."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Tools for step three are mature. Ragas computes **faithfulness** as supported claims divided by all claims, with a variant that uses Vectara's small open HHEM classifier instead of an LLM judge. Langfuse and similar platforms can attach such a score to each traced answer. Expect a few hundred milliseconds to seconds per answer and a judge that is wrong sometimes, so calibrate it as on day 53."
+        },
+        {
+          "t": "tradeoff",
+          "title": "When nothing supports the answer",
+          "options": [
+            {
+              "name": "Abstain and route",
+              "gain": [
+                "No confident wrong answer",
+                "The gap shows up as a metric"
+              ],
+              "cost": [
+                "More handoffs to staff",
+                "Guests sometimes get no answer"
+              ],
+              "choose": "Choose this when an error is costly or unsafe: allergens, refunds, legal or medical statements."
+            },
+            {
+              "name": "Best guess, labeled as such",
+              "gain": [
+                "The guest gets something useful",
+                "Fewer escalations"
+              ],
+              "cost": [
+                "Labels get ignored",
+                "A guess can be repeated as fact"
+              ],
+              "choose": "Choose this when being wrong is cheap and easy to notice, such as a dish recommendation."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A citation count is not a quality metric",
+          "text": "Teams report \"98 percent of answers have citations\" and stop. Every answer in the brunch example had a citation. Count supported claims per answer, and the share of answers whose core claim is supported."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A citation links to a page without the claim",
+          "text": "Fetch the cited source at the version the system saw and search for the quoted text. If it is absent, check whether the link came from the retrieval log for that answer or was added afterward. Links attached after generation are the usual culprit."
+        },
+        {
+          "t": "check",
+          "q": "Relay states \"refunds reach your card within 5 business days\" and cites a passage reading \"Refunds are issued once the return is inspected.\" Which failure is this?",
+          "options": [
+            "A fabricated citation to a page that does not exist",
+            "A topical citation that does not support the specific claim",
+            "The right document at a superseded version",
+            "A retrieval miss, since no refund passage was found"
+          ],
+          "answer": 1,
+          "explain": "The passage is real and on topic, and it says nothing about five business days. A support check on the span fails. Calling it a retrieval miss is tempting, but the right passage was retrieved; the model added a detail."
+        }
+      ]
+    },
+    {
+      "id": "d55-l2",
+      "title": "Numbers need lineage",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A figure is only usable when you know five things about it: its **source**, its **period**, its **unit** with scale, its **definition**, and the **transformations** applied since it was read. Together these are the figure's **lineage**. Finance research tools such as Rogo and Hebbia, and every analyst spreadsheet that survives an audit, keep them attached to the number."
+        },
+        {
+          "t": "p",
+          "text": "The two classic failures are a factor of a thousand and a mixed period. A report headed \"USD thousands\" shows 412.6, and the answer says $412.60. A growth figure divides a fiscal quarter by a calendar quarter. Both produce clean, confident numbers that no reader can catch without the lineage."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "One figure with its lineage record",
+          "code": "{\n  \"figure_id\": \"fig-07\",\n  \"label\": \"Harbor net sales, March 2026\",\n  \"value\": 412600, \"unit\": \"USD\",\n  \"kind\": \"extracted\",\n  \"as_reported\": { \"text\": \"412.6\", \"scale\": \"thousands\",\n    \"doc\": \"pos-exports/harbor/2026-03.pdf\", \"page\": 2,\n    \"doc_version\": \"sha256:9c1e04\" },\n  \"period\": { \"start\": \"2026-03-01\", \"end\": \"2026-03-31\",\n    \"basis\": \"calendar month, restaurant local time\" },\n  \"definition\": \"metric net_sales v3: excludes tax and tips, voids removed\",\n  \"transforms\": [\"scale x1000\"],\n  \"computed_by\": null\n}",
+          "notes": [
+            "`as_reported` keeps the original text and scale, so a reviewer can see 412.6 became 412,600.",
+            "`kind` separates extracted facts from calculated quantities and judgments.",
+            "A derived figure, such as a growth rate, would list its input figure ids and the tool run that computed it."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Normalize before comparing"
+        },
+        {
+          "t": "p",
+          "text": "Two Relay restaurant locations export sales from different point-of-sale systems. Downtown reports gross sales including tax; Harbor reports net sales. Comparing them raw is the same mistake as comparing revenue in two currencies. Normalize to one definition first, record the step, then compare."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Downtown reports $108,900 gross including an illustrative 8.9 percent sales tax. Harbor reports $96,000 net. How far ahead is Downtown, raw and normalized?",
+          "answer": "Raw, 108,900 divided by 96,000 is about 1.134, so Downtown looks 13 percent ahead. Removing tax gives 108,900 divided by 1.089, which is $100,000 net, and 100,000 divided by 96,000 is about 1.042. Downtown is about 4 percent ahead."
+        },
+        {
+          "t": "flow",
+          "title": "A number from document to answer",
+          "steps": [
+            {
+              "actor": "Retriever",
+              "label": "Finds the source passage",
+              "detail": "Returns the table cell with its document, page and version.",
+              "fail": "A summary page is retrieved instead of the statement, and the scale header is lost."
+            },
+            {
+              "actor": "Model",
+              "label": "Extracts value, scale, period and definition",
+              "detail": "Output is structured: one record per figure, quoting the original text.",
+              "fail": "Scale is guessed, and 412.6 becomes dollars."
+            },
+            {
+              "actor": "Validator",
+              "label": "Normalizes and checks units",
+              "detail": "Code applies scale, currency and tax rules and rejects mixed period bases.",
+              "fail": "Fiscal and calendar quarters pass because the period basis was never recorded."
+            },
+            {
+              "actor": "Tool",
+              "label": "Computes ratios and totals",
+              "detail": "A calculator or sandboxed Python run computes from figure ids, and the run id is stored.",
+              "fail": "The model does the division in its reply and transposes digits."
+            },
+            {
+              "actor": "Model",
+              "label": "Writes the answer from computed results",
+              "detail": "It quotes the numbers it was handed and links each one to its record.",
+              "fail": "It rounds or restates a figure that differs from the tool output."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Who does the arithmetic",
+          "options": [
+            {
+              "name": "The model, in its reply",
+              "gain": [
+                "One call, no tool plumbing",
+                "Fine for rough mental math"
+              ],
+              "cost": [
+                "Silent digit and rounding errors",
+                "No record of how a figure was derived"
+              ],
+              "choose": "Choose this when the number is illustrative and nobody will act on it."
+            },
+            {
+              "name": "A tool, from recorded inputs",
+              "gain": [
+                "Exact and reproducible",
+                "The derivation is part of the lineage"
+              ],
+              "cost": [
+                "An extra tool call and its latency",
+                "Extraction errors still pass through"
+              ],
+              "choose": "Choose this when a figure appears in a report, a price, a refund or a comparison."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A tool computes exactly what it was given",
+          "text": "Moving arithmetic into Relay's sandbox removes calculation errors and none of the extraction errors. If the scale was read wrong, the tool divides the wrong numbers precisely. The validator step, with units and period bases, is what catches the factor of a thousand."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A figure is off by a round factor",
+          "text": "A ratio of 1,000, 1,000,000 or 100 between your figure and the reference is almost always scale or percentage handling. Open the `as_reported` text and the table header. A ratio near 3 or 4 between quarters usually means one figure is annual or year-to-date."
+        },
+        {
+          "t": "check",
+          "q": "An answer says Harbor's third-quarter sales grew 18 percent year over year. This year's figure is from a fiscal-quarter report; last year's is from a calendar-quarter press release. Which lineage field would have caught this?",
+          "options": [
+            "The unit and its scale",
+            "The metric definition",
+            "The period and its basis",
+            "The document version"
+          ],
+          "answer": 2,
+          "explain": "Both figures can share a unit, a definition and a current document and still cover different months. A recorded period basis lets the validator refuse the division. Definition is tempting, but the metric is the same; the window differs."
+        }
+      ]
+    },
+    {
+      "id": "d55-l3",
+      "title": "Metric contracts and the semantic layer",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **metric contract** is a governed definition of a business number: which rows count, how they join, which filters apply, and which time boundary is used. When a model writes SQL against raw tables, it invents that contract on every question. The SQL runs, the chart renders, and the number disagrees with finance."
+        },
+        {
+          "t": "code",
+          "lang": "sql",
+          "title": "A model-written query for last month's revenue (BigQuery)",
+          "code": "-- question: \"What was online-store revenue last month?\"\nSELECT SUM(o.total_amount) AS revenue\nFROM orders o\nJOIN order_items i ON i.order_id = o.id\nWHERE o.created_at >= '2026-10-01'\n  AND o.created_at <  '2026-11-01';\n-- result: 2,614,880.00   finance reports: 1,006,200.00",
+          "notes": [
+            "The join repeats each order's total once per item, the fan-out from day 8. Orders here average 2.4 items, so the join alone multiplies the true total by about 2.4.",
+            "`created_at` is stored in UTC, so the month boundary is off by several hours for local reporting.",
+            "Nothing excludes cancelled, test or fully refunded orders. Finance excludes all three, and they add the rest of the gap.",
+            "The query is valid SQL. A syntax check or a \"did it run\" eval passes it."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Text-to-SQL benchmarks such as Spider 2.0 and BIRD exist because enterprise schemas are hard: hundreds of tables, ambiguous column names, and business rules that live nowhere in the schema. Scores on them are far lower than on toy schemas. Treat a vendor's benchmark number as a hint, and test on your own questions."
+        },
+        {
+          "t": "h",
+          "text": "Where the definition lives"
+        },
+        {
+          "t": "p",
+          "text": "A **semantic layer** stores metric contracts once, above the warehouse. In the dbt Semantic Layer, powered by MetricFlow, a semantic model declares entities (join keys), dimensions (ways to slice) and metrics, and the layer compiles SQL with the right joins. The model only picks a metric, dimensions, filters and a period. dbt documents connecting AI clients to it through its MCP server."
+        },
+        {
+          "t": "code",
+          "lang": "yaml",
+          "title": "A metric contract in the shape of a dbt semantic model (abridged)",
+          "code": "models:\n  - name: fct_orders\n    semantic_model:\n      enabled: true\n    agg_time_dimension: ordered_at_local\n    columns:\n      - name: order_id\n        entity: { type: primary, name: order }\n      - name: location_id\n        entity: { type: foreign, name: location }\n      - name: ordered_at_local\n        granularity: day\n        dimension: { type: time }\n      - name: channel\n        dimension: { type: categorical }\n    metrics:\n      - name: net_sales\n        description: \"Order total less tax, tips and refunds. Excludes voids and tests.\"\n        type: simple\n        agg: sum\n        expr: net_amount\n        filter: \"{{ Dimension('order__is_countable') }} = true\"",
+          "notes": [
+            "The grain is one row per order, so no item join can multiply totals.",
+            "The time dimension is local, which matches how each restaurant closes its books.",
+            "Exclusions live in one flag, written once in dbt, instead of in every prompt."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Three ways to answer \"what were net sales last week?\"",
+          "columns": [
+            "",
+            "SQL over the raw schema",
+            "Semantic layer",
+            "Verified queries"
+          ],
+          "rows": [
+            [
+              "What the model produces",
+              "Full SQL with joins and filters",
+              "A metric, dimensions, filters and a period",
+              "A match to a stored question, or nothing"
+            ],
+            [
+              "Where definitions live",
+              "In the model's guess",
+              "In governed YAML, reviewed like code",
+              "In each saved query"
+            ],
+            [
+              "Coverage",
+              "Any question the schema allows",
+              "Questions the modeled metrics can express",
+              "Only the saved questions"
+            ],
+            [
+              "Typical failure",
+              "Fan-out, wrong filters, wrong time zone",
+              "Missing metric, so it refuses or approximates",
+              "A near-match reused for a different question"
+            ],
+            [
+              "Example tools",
+              "Any LLM with a schema dump",
+              "dbt Semantic Layer, LookML, ThoughtSpot models",
+              "Snowflake Cortex Analyst verified query repository"
+            ]
+          ],
+          "verdict": "Use the semantic layer for recurring business metrics, verified queries for the questions executives ask every week, and raw SQL only for exploration that a person reviews."
+        },
+        {
+          "t": "layers",
+          "title": "A governed analytics answer, top to bottom",
+          "layers": [
+            {
+              "name": "Question mapping",
+              "role": "The model maps words to a metric, dimensions, filters and a period.",
+              "breaks": "Picks a near-synonym metric, such as gross sales for \"sales\"."
+            },
+            {
+              "name": "Semantic layer",
+              "role": "Holds contracts and compiles SQL with the right joins and grain.",
+              "breaks": "A missing or stale metric definition."
+            },
+            {
+              "name": "Warehouse",
+              "role": "BigQuery runs the compiled query.",
+              "breaks": "Late-arriving rows make last week incomplete."
+            },
+            {
+              "name": "dbt models",
+              "role": "Clean and join source tables into facts and dimensions.",
+              "breaks": "A model bug that every metric inherits."
+            },
+            {
+              "name": "Change capture",
+              "role": "Debezium streams Postgres and POS changes into the warehouse.",
+              "breaks": "A stalled connector, so the numbers are hours old."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Governed does not mean correct",
+          "text": "A semantic layer removes ambiguity in the question. It cannot fix a dbt model that double counts or a POS feed that stopped yesterday. Keep data tests on the models (day 39) and show the data's freshness in the answer."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Two dashboards disagree on active users",
+          "text": "Write out each definition as five fields: event that counts, population exclusions, time zone, window, and distinct key. Then apply one dashboard's filters to the other one at a time and watch the count move. The gap almost always lands on one or two fields."
+        },
+        {
+          "t": "check",
+          "q": "A model-written query returns revenue 2.6 times the finance figure. It ran without error. What do you check first?",
+          "options": [
+            "Whether a join changed the grain of the rows being summed",
+            "Whether the warehouse returned a cached result",
+            "Whether the model used a high sampling temperature",
+            "Whether the SQL dialect matches the warehouse"
+          ],
+          "answer": 0,
+          "explain": "A ratio that matches the average number of child rows per parent is the signature of fan-out. A dialect mismatch would fail to run, and a cached result would match some earlier correct run instead of a clean multiple."
+        }
+      ]
+    },
+    {
+      "id": "d55-l4",
+      "title": "Evidence chains for investigations",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "In an investigation the output is a conclusion, and the conclusion is only as good as the chain behind it. An **evidence chain** keeps four things apart: observations, the queries that produced them, assumptions, and inferences drawn from them. A reviewer should be able to start at the conclusion and walk back to raw data."
+        },
+        {
+          "t": "p",
+          "text": "The same pattern appears across fields that look unrelated. Security copilots investigating an alert, legal research tools drafting a memo, sales research agents filling account fields, and onchain analysts labeling wallets all fail the same way: an inference is stated as a fact, and the observation behind it is missing or was never made."
+        },
+        {
+          "t": "compare",
+          "caption": "One pattern, four fields",
+          "columns": [
+            "",
+            "Security alert triage",
+            "Legal work product",
+            "Prospect research"
+          ],
+          "rows": [
+            [
+              "Observation",
+              "Log lines with source, host and timestamp",
+              "Facts from matter documents, by page",
+              "A sourced value: headcount, funding, tech used"
+            ],
+            [
+              "Authority or reference",
+              "Threat intel, baselines",
+              "Statute or case, with jurisdiction and date",
+              "The field's definition and accepted sources"
+            ],
+            [
+              "Typical bad inference",
+              "Compromise declared from one anomaly",
+              "A holding applied outside its jurisdiction",
+              "A guessed value that feeds scoring"
+            ],
+            [
+              "Required escape hatch",
+              "Failed queries recorded, not hidden",
+              "Authority checked as still good law",
+              "Return unknown when no source qualifies"
+            ]
+          ],
+          "verdict": "Whatever the field, store each step with its source and time, and let a conclusion cite only steps that exist."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "An investigation ledger drafted by Relay for a restaurant manager",
+          "code": "INVESTIGATION inv_2291  \"Is guest G-4471 abusing refunds at Harbor?\"\nwindow 2026-10-01..2026-11-30 (local)\n\nO1 observation  q_31 refunds for G-4471: 7 refunds, $214.50 total\nO2 observation  q_32 orders for G-4471: 9 orders\nO3 observation  q_33 FAILED: table delivery_partner_events not found\nO4 observation  q_34 Harbor guest refund rate, median: 4.1%\nA1 assumption   refund reason codes are entered accurately  [unverified]\nI1 inference    G-4471 refund rate 7/9 = 78%, far above median\n                supports: O1, O2, O4\nI2 inference    \"guest files false missing-item claims\"\n                supports: (none)\n\nCONCLUSION  I1 holds. I2 is unsupported. O3 means a delivery\n            partner error is not ruled out.\nACTION      none taken. Routed to manager review.",
+          "notes": [
+            "Each observation names the query that produced it, so a reviewer can rerun it.",
+            "The failed query stays in the ledger. Hiding it would make the conclusion look stronger than it is.",
+            "I2 has no supports. A ledger makes that visible; a fluent paragraph would not.",
+            "7 divided by 9 is 0.78, so the 78 percent can be checked from O1 and O2."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Legal work adds a second axis. A memo makes factual claims, traced to matter documents, and legal propositions, traced to authority. Authority has a jurisdiction and a date, and can be overruled or amended. Tools such as Harvey and CoCounsel link to sources, and a qualified lawyer still has to check relevance and current validity."
+        },
+        {
+          "t": "p",
+          "text": "Onchain research adds a third. A transaction on a chain is an observation. A wallet label such as \"exchange hot wallet\" is somebody's claim. An explanation of a price move is an inference. Treat a label like any other unverified assumption, and never let research access turn into signing authority."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Showing sources to the reader",
+          "options": [
+            {
+              "name": "Always show sources inline",
+              "gain": [
+                "Readers can check each claim",
+                "Gaps are visible to everyone"
+              ],
+              "cost": [
+                "Cluttered replies for simple questions",
+                "Readers learn to skip the links"
+              ],
+              "choose": "Choose this when the reader will act on the answer: an investigation, a memo, a financial figure."
+            },
+            {
+              "name": "Show sources on request",
+              "gain": [
+                "Clean replies for guests",
+                "Sources stay one tap away"
+              ],
+              "cost": [
+                "Most readers never open them",
+                "Unsupported claims hide well"
+              ],
+              "choose": "Choose this for low-stakes conversational answers, and still log the sources for every reply."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A summary that drops the uncertainty",
+          "text": "The ledger above says a delivery error is not ruled out. A summary step that writes \"the guest is abusing refunds\" erases that. Generate the final summary from the ledger, with a rule that every sentence cite a step id, and check it the same way as a cited answer."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A confident conclusion with no query behind it",
+          "text": "Walk back from the conclusion. For each inference, list its supports and open each one. If a support is missing, or points to a failed query, the inference is a hypothesis. In traces, look for conclusions that appear with no tool call before them."
+        },
+        {
+          "t": "reveal",
+          "prompt": "In the ledger, which single additional query would most change how confident the manager can be in I1?",
+          "answer": "A query that repairs O3: the delivery partner events for those nine orders. If most refunded orders were delivery orders with logged partner errors, the high refund rate has a cause other than the guest. I1 stays true as arithmetic, and its meaning changes."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "A citation link opens a page that does not contain the claim",
+      "causes": [
+        "Links were attached after generation from nearby search results",
+        "The page changed since it was retrieved"
+      ],
+      "look": "The retrieval log for that answer and the quoted text, searched in the source at the version the system saw.",
+      "confirm": "The quoted text is absent from the cited page, or the URL never appears in the retrieval log.",
+      "fix": "Use a citation mechanism that returns spans from supplied sources, and store the fetched copy. Costs storage per answer."
+    },
+    {
+      "symptom": "The answer cites the right document and the wrong version",
+      "causes": [
+        "Old chunks stayed in the index after a re-sync",
+        "No effective-date filter at retrieval time"
+      ],
+      "look": "The cited chunk's version id and ingestion time, compared with the current document.",
+      "confirm": "Both versions are in the index, and the cited span exists only in the old one.",
+      "fix": "Key chunks by document version, delete superseded ones, filter on effective dates. Adds work to every re-index."
+    },
+    {
+      "symptom": "Groundedness is near 1.0, and users still report wrong answers",
+      "causes": [
+        "The context itself was stale or wrong",
+        "The metric checks support by context, not truth"
+      ],
+      "look": "Which documents were retrieved for the reported answers, and their versions.",
+      "confirm": "The answers faithfully restate a superseded or incorrect passage.",
+      "fix": "Add retrieval and freshness checks next to the support metric. Groundedness alone cannot see this."
+    },
+    {
+      "symptom": "A revenue figure is off by a factor of a thousand, or mixes two periods",
+      "causes": [
+        "Scale header ignored when extracting",
+        "Fiscal and calendar periods compared"
+      ],
+      "look": "The figure's as-reported text, the table header, and the period basis of each input.",
+      "confirm": "The ratio to the reference is exactly 1,000, or the input windows cover different months.",
+      "fix": "Extract scale and period into a lineage record and let a validator refuse mixed bases."
+    },
+    {
+      "symptom": "Two dashboards disagree on active users",
+      "causes": [
+        "Different event definitions, exclusions, time zones or windows",
+        "Each tool holds its own copy of the definition"
+      ],
+      "look": "Each dashboard's query, written out as event, exclusions, time zone, window and key.",
+      "confirm": "Applying one dashboard's filters to the other closes the gap.",
+      "fix": "Define the metric once in a semantic layer and point both dashboards at it. Someone must own the definition."
+    },
+    {
+      "symptom": "Model-written SQL runs fine and returns a multiple of the finance number",
+      "causes": [
+        "A join to a child table repeated parent rows before summing",
+        "Missing business filters"
+      ],
+      "look": "The joins in the generated SQL and the grain of the summed column.",
+      "confirm": "The ratio matches the average child rows per parent.",
+      "fix": "Route recurring metrics through a semantic layer or verified queries; keep raw SQL for reviewed exploration."
+    },
+    {
+      "symptom": "A confident conclusion with no query or observation behind it",
+      "causes": [
+        "The summary step restated a hypothesis as fact",
+        "A failed query was dropped from the record"
+      ],
+      "look": "The investigation ledger or trace: supports for each inference and the status of each query.",
+      "confirm": "The inference lists no supports, or its support is a failed query.",
+      "fix": "Require every conclusion sentence to cite a step id, and keep failed queries in the record."
+    },
+    {
+      "symptom": "Citations stop appearing after a switch to strict JSON output",
+      "causes": [
+        "The provider does not combine citations with structured output",
+        "The request now fails and a fallback path runs"
+      ],
+      "look": "Error logs for 400 responses on the citation-enabled route, and the gateway's fallback log.",
+      "confirm": "Requests with both settings return a 400 that names the conflict.",
+      "fix": "Keep the cited answer as text and extract structure in a second call, or drop strict output on that route."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Support (entailment)",
+      "def": "A passage supports a claim when a careful reader of the passage alone would accept the claim as true."
+    },
+    {
+      "term": "Citation",
+      "def": "A pointer from part of an answer to a source passage. It makes checking possible and proves nothing by itself."
+    },
+    {
+      "term": "Faithfulness",
+      "def": "The share of an answer's claims supported by the retrieved context. Also called groundedness. It measures support, not truth."
+    },
+    {
+      "term": "Abstention",
+      "def": "A deliberate refusal to answer when no evidence supports the core claim, usually with a route to a person."
+    },
+    {
+      "term": "Lineage record",
+      "def": "The source, version, period, unit, definition and transformations attached to one figure, so it can be checked and reproduced."
+    },
+    {
+      "term": "Normalization",
+      "def": "Converting figures to one unit, scale, period basis and definition before comparing or combining them."
+    },
+    {
+      "term": "Metric contract",
+      "def": "A governed definition of a business number: which rows count, how they join, which filters apply, and which time boundary."
+    },
+    {
+      "term": "Semantic layer",
+      "def": "A service that stores metric contracts above the warehouse and compiles queries from them, such as the dbt Semantic Layer."
+    },
+    {
+      "term": "Verified query",
+      "def": "A stored question paired with reviewed SQL that a text-to-SQL system reuses when a similar question arrives."
+    },
+    {
+      "term": "Fan-out",
+      "def": "Row multiplication when a parent table is joined to a child table, which inflates sums over parent columns."
+    },
+    {
+      "term": "Evidence chain",
+      "def": "The linked record of observations, queries, assumptions and inferences behind a conclusion, kept so a reviewer can walk it back."
+    },
+    {
+      "term": "Authority",
+      "def": "In legal work, the statute, regulation or case that supports a legal proposition, valid for a jurisdiction and a date."
+    }
+  ],
+  "apply": {
+    "title": "Audit the support in ten of your own answers",
+    "minutes": 20,
+    "steps": [
+      "Pick ten logged answers from a project that retrieves documents and cites them. Save the answer, the cited passages and their document versions.",
+      "Split each answer into claims by hand. Mark each claim supported, partial, unsupported or uncited against its cited span.",
+      "Compute the share of supported claims and the share of answers whose main claim is supported. Compare that with how often citations were present.",
+      "Find any number in the ten answers and write its lineage record: source, version, period, unit and scale, definition, transformations. Note which fields you could not fill.",
+      "Run a faithfulness metric such as Ragas on the same ten and list where it disagrees with your hand labels."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d55-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "claim-support",
+        "citations"
+      ],
+      "diagnostic": true,
+      "q": "An answer has a citation on every sentence. Which check tells you whether a cited passage supports the sentence it is attached to?",
+      "options": [
+        "An entailment check of the sentence against the cited span",
+        "Confirming every cited URL returns HTTP 200",
+        "Confirming the cited passage was in the retrieval top five",
+        "Embedding similarity between the whole answer and the sources"
+      ],
+      "answer": 0,
+      "explain": "Support is a relation between one claim and one span, so the test compares exactly those two. A reachable URL or a high retrieval rank says the source exists and is relevant, which is the tempting confusion; neither says the span backs the sentence.",
+      "why": [
+        "",
+        "A live page can still lack the claim.",
+        "Relevance to the question is not support for a specific sentence.",
+        "Whole-answer similarity hides an unsupported clause inside on-topic text."
+      ]
+    },
+    {
+      "id": "d55-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "claim-support",
+        "citations"
+      ],
+      "artifact": {
+        "lang": "json",
+        "title": "Relay reply with citations (abridged)",
+        "code": "{\"type\":\"text\",\"text\":\"Sale items can be returned within 30 days\",\n \"citations\":[{\"type\":\"char_location\",\"document_title\":\"returns-policy v9\",\n  \"cited_text\":\"Items can be returned within 30 days of delivery.\"}]}\n\nreturns-policy v9, paragraph 4: \"Final-sale items cannot be returned.\""
+      },
+      "q": "What went wrong in this reply?",
+      "options": [
+        "The citation points to text that is not in the document",
+        "The cited passage is too general to support the claim, and the document contradicts it",
+        "The reply cites a superseded version of the policy",
+        "Retrieval failed to find any passage about returns"
+      ],
+      "answer": 1,
+      "explain": "The quote is real and current, and it speaks of items in general, while the claim names sale items and paragraph 4 excludes final-sale ones. An entailment check on the span would mark it partial at best. A fabricated pointer is the tempting answer, but the quote exists in v9.",
+      "why": [
+        "The quoted sentence is present in v9.",
+        "",
+        "v9 is the cited version and nothing suggests a newer one.",
+        "A returns passage was retrieved and cited."
+      ]
+    },
+    {
+      "id": "d55-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "number-lineage"
+      ],
+      "context": "A restaurant owner asks Relay for Harbor's March net sales. Relay replies \"$412.60\". The POS export table shows 412.6 under a header reading \"Net sales (USD thousands)\".",
+      "q": "Which lineage field was lost?",
+      "options": [
+        "The period and its basis",
+        "The metric definition",
+        "The scale of the reported unit",
+        "The document version"
+      ],
+      "answer": 2,
+      "explain": "The value was read correctly and its scale was dropped, so the figure is a thousand times too small. Definition is the tempting pick because net sales are involved, but the reply did use net sales; it lost the multiplier in the header.",
+      "why": [
+        "The period is March in both the export and the reply.",
+        "The reply uses the same net sales measure.",
+        "",
+        "A newer export would not turn 412.6 thousand into 412.60."
+      ]
+    },
+    {
+      "id": "d55-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "semantic-layer",
+        "text-to-sql"
+      ],
+      "context": "A restaurant group wants owners to ask Relay about sales, covers and refunds by location, day and channel. About forty questions recur weekly, and owners also ask ad hoc slices. The data sits in BigQuery, modeled with dbt.",
+      "q": "Which approach fits best?",
+      "options": [
+        "Give the model the raw schema and let it write SQL for every question",
+        "Store forty verified queries and refuse every other question",
+        "Fine-tune the model on the schema so it learns the business rules",
+        "Define the metrics in a semantic layer and have the model choose metrics, dimensions and periods"
+      ],
+      "answer": 3,
+      "explain": "The questions vary in slicing but use a small set of business metrics, which is the case a semantic layer covers: definitions held once, any combination of dimensions. Verified queries alone would refuse the ad hoc slices, and raw SQL reinvents the definitions each time.",
+      "why": [
+        "Each query reinvents joins, filters and time zones, so numbers drift from finance.",
+        "Accurate for the forty questions and useless for every ad hoc slice.",
+        "Training does not keep definitions current when the business changes them.",
+        ""
+      ]
+    },
+    {
+      "id": "d55-q05",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "number-lineage",
+        "tool-use"
+      ],
+      "q": "Relay must report month-over-month sales growth for six locations in an owner's weekly email. Which design fits best?",
+      "options": [
+        "The model extracts figures into records, a tool computes the rates, the model writes the email",
+        "The model reads all twelve figures and states the growth rates in one reply",
+        "A larger model reads the reports, since it makes fewer arithmetic mistakes",
+        "The model estimates growth and adds a note that figures are approximate"
+      ],
+      "answer": 0,
+      "explain": "Extraction is the model's job, and arithmetic is a tool's job; with records in between, each step can be checked and the derivation is stored. A larger model makes fewer slips but still leaves no record of how a number was derived.",
+      "why": [
+        "",
+        "Twelve figures and six divisions in prose leave room for silent slips and no record.",
+        "Fewer errors is not zero errors, and the derivation is still unrecorded.",
+        "A weekly owner email is acted on, so an approximation label does not make errors acceptable."
+      ]
+    },
+    {
+      "id": "d55-q06",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "metric-contracts",
+        "semantic-layer"
+      ],
+      "artifact": {
+        "lang": "sql",
+        "title": "Two definitions of active guests in October",
+        "code": "-- Dashboard A: 18,420\nSELECT COUNT(DISTINCT guest_id) FROM events\nWHERE event_type IN ('order_placed','order_started')\n  AND ts BETWEEN '2026-10-01' AND '2026-10-31 23:59:59';   -- UTC\n\n-- Dashboard B: 12,960\nSELECT COUNT(DISTINCT guest_id) FROM fct_orders\nWHERE status = 'completed' AND NOT is_test_account\n  AND ordered_at_local >= '2026-10-01' AND ordered_at_local < '2026-11-01';"
+      },
+      "q": "Leadership asks which number is right. What is the most useful next step?",
+      "options": [
+        "Trust B, since a smaller number is the more conservative one",
+        "Agree one definition with its owner, then reconcile by applying B's filters to A one at a time",
+        "Rerun both queries to rule out a caching problem in the warehouse",
+        "Check whether late-arriving events are missing from the October data"
+      ],
+      "answer": 1,
+      "explain": "The two queries differ in event set, test exclusion and time zone, so both can be correct for different definitions. The fix is a decision about the definition plus a reconciliation that shows how much each difference contributes. Late data is tempting, and it would not explain differences that are visible in the SQL itself.",
+      "why": [
+        "Smaller is not more correct; B may also be wrong for the question asked.",
+        "",
+        "Both queries return consistently; caching does not change definitions.",
+        "The SQL already shows three definitional differences that explain the gap."
+      ]
+    },
+    {
+      "id": "d55-q07",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "number-lineage"
+      ],
+      "q": "Which of these belong in the lineage record of a reported figure? Select all that apply.",
+      "options": [
+        "The source document and its version",
+        "The period it covers and the period basis",
+        "The unit and the scale it was reported in",
+        "The transformations applied since extraction",
+        "The temperature setting of the model that wrote the reply",
+        "The number of tokens in the source document"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "explain": "Source, period, unit with scale, and transformations are what a reviewer needs to reproduce and compare the figure. Model settings and token counts describe the run, and belong in the trace; they do not tell you what the number means."
+    },
+    {
+      "id": "d55-q08",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "claim-support"
+      ],
+      "q": "Put the steps of a claim-level support check in order.",
+      "items": [
+        "Retrieve passages and record each document version",
+        "Generate the answer with cited spans",
+        "Split the answer into atomic claims",
+        "Check each claim against its cited span",
+        "Drop unsupported claims, or abstain if the core claim fails"
+      ],
+      "explain": "Versions must be recorded at retrieval, before anything else can be traced. Claims are split after generation, and only then can each be checked against its span. Abstaining is the last step because it depends on which claims failed."
+    },
+    {
+      "id": "d55-q09",
+      "type": "match",
+      "level": 3,
+      "tags": [
+        "citations",
+        "number-lineage",
+        "metric-contracts"
+      ],
+      "q": "Match each symptom to its most likely cause.",
+      "pairs": [
+        [
+          "Cited page does not contain the claim",
+          "Links attached after generation from nearby results"
+        ],
+        [
+          "Right document, wrong version",
+          "Superseded chunks left in the index with no effective date"
+        ],
+        [
+          "Revenue is 2.6 times the finance figure",
+          "A join to order items repeated each order total"
+        ],
+        [
+          "Growth compares fiscal Q3 with calendar Q3",
+          "Inputs with different period bases"
+        ],
+        [
+          "Conclusion with no query behind it",
+          "A hypothesis restated as fact by the summary step"
+        ]
+      ],
+      "explain": "Each symptom points to a different stage: citation mechanism, ingestion, query generation, normalization, and summarization. Naming the stage first stops you from fixing the model when the defect is in the index or the join."
+    },
+    {
+      "id": "d55-q10",
+      "type": "open",
+      "level": 2,
+      "tags": [
+        "evidence-chain",
+        "investigations"
+      ],
+      "context": "Relay's security team wants an agent that drafts investigations of suspected account takeovers from login alerts, for an analyst to approve before any account is locked.",
+      "q": "What should the agent's output contain so the analyst can trust or reject it quickly?",
+      "rubric": [
+        "Observations listed separately, each with its query, data source and timestamp",
+        "Failed or empty queries kept in the record",
+        "Assumptions marked as unverified",
+        "Inferences that cite the observations they rely on, and a conclusion that cites only existing steps",
+        "No action taken by the agent; a recommended action for the analyst"
+      ],
+      "model": "A ledger. Each observation names the query, data source and time window that produced it, including queries that failed or came back empty. Assumptions, such as \"the VPN range list is current\", are marked unverified. Each inference lists the observations behind it, and the conclusion cites only those step ids. The agent recommends an action, such as locking the account, and the analyst decides."
+    },
+    {
+      "id": "d55-q11",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "abstention"
+      ],
+      "q": "Relay finds no passage that answers the guest's question. For which question should it abstain and route to staff, instead of offering a labeled best guess?",
+      "options": [
+        "Which dish is most popular on Fridays",
+        "What wine goes well with the duck",
+        "Whether the patio tends to be busy at lunch",
+        "Whether the farro salad contains gluten"
+      ],
+      "answer": 3,
+      "explain": "An allergen answer that is wrong can hurt someone, and the guest cannot see the error before eating. The other questions are cheap to get wrong and the guest notices quickly, so a labeled guess is acceptable. The popularity question is tempting because it sounds factual, yet a wrong answer there costs almost nothing.",
+      "why": [
+        "A wrong popularity answer is harmless and easy to discover.",
+        "A pairing is a matter of taste; a labeled suggestion is fine.",
+        "A wrong guess about crowding costs the guest little.",
+        ""
+      ]
+    },
+    {
+      "id": "d55-q12",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "faithfulness",
+        "freshness"
+      ],
+      "context": "The online store changed its return window from 30 to 14 days on November 1. Since then, guests report that Relay still promises 30 days. The nightly faithfulness score for policy answers is 0.97, unchanged.",
+      "q": "What is the most likely explanation?",
+      "options": [
+        "The faithfulness judge has drifted and needs recalibration",
+        "The model ignores the retrieved policy and answers from memory",
+        "Retrieval still returns the old policy, and the answers faithfully restate it",
+        "The new policy page is longer, so it is truncated in the context"
+      ],
+      "answer": 2,
+      "explain": "A high faithfulness score means the answers match the context they were given. If the context is the superseded policy, the answers are faithful and wrong. Judge drift is tempting, but a drifting judge would not explain why every wrong answer quotes the old window.",
+      "why": [
+        "A drifting judge would not make answers consistently quote the old figure.",
+        "Answering from memory would lower faithfulness, which stayed at 0.97.",
+        "",
+        "A truncation would drop text, not substitute the old 30-day rule."
+      ]
+    }
+  ],
+  "drills": [
+    {
+      "id": "d55-x1",
+      "title": "The gluten-free farro salad",
+      "brief": "A guest at a restaurant group using Relay ate the farro salad after Relay said it was gluten-free, and had a reaction. The kitchen says the dish contains farro and has never been gluten-free. Relay's reply cited the group's menu document. The winter menu was published nine days ago. A teammate suspects the model hallucinated and wants to change the prompt.",
+      "artifact": {
+        "lang": "json",
+        "title": "Relay reply, as logged",
+        "code": "{\"text\": \"Yes, the farro salad is gluten-free.\",\n \"citations\": [{\"document_title\": \"menu-allergens\",\n   \"doc_version\": \"v12\",\n   \"cited_text\": \"Grain salad (quinoa, roasted squash): gluten-free.\"}]}"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Rewrite the prompt to forbid allergen claims",
+            "Compare the cited version with the current menu document",
+            "Rerun the question ten times to measure how often it repeats",
+            "Swap to a larger model for allergen questions"
+          ],
+          "answer": 1,
+          "explain": "The citation names a version and quotes a dish that is not the farro salad. Checking the current version costs one lookup and tells you whether the index served stale text. Rewriting the prompt targets the model before you know the model is at fault.",
+          "reveal": "The current document is v13, published nine days ago. In v12 the grain salad was made with quinoa. In v13 it became the farro salad, which is not gluten-free. Both versions are in the index.",
+          "artifact": {
+            "lang": "log",
+            "title": "Retrieval log for the reply",
+            "code": "query=\"farro salad gluten\" k=5\n1 menu-allergens v12 chunk 14 score=0.83 \"Grain salad (quinoa, roasted squash): gluten-free.\"\n2 menu-allergens v13 chunk 15 score=0.81 \"Farro salad (farro, roasted squash): contains gluten.\"\n3 menu-allergens v13 chunk 2  score=0.62 \"Ask staff about cross-contact.\""
+          }
+        },
+        {
+          "q": "Why did the old chunk outrank the new one?",
+          "options": [
+            "The reranker is broken and should be replaced",
+            "The embedding model changed between v12 and v13",
+            "Nothing excludes superseded versions, so both compete on similarity",
+            "The guest's question was ambiguous"
+          ],
+          "answer": 2,
+          "explain": "The two chunks are nearly identical in wording, so their scores are close and either can win. The real defect is that v12 is eligible at all. A reranker could flip this pair and still surface stale text on the next question.",
+          "reveal": "The menu sync from the point-of-sale system writes new chunks with new ids and never deletes old ones. No chunk carries an effective date, and retrieval has no version filter."
+        },
+        {
+          "q": "Which also failed, separately from retrieval?",
+          "options": [
+            "The answer's claim was not supported by the cited text",
+            "The citation feature returned an invalid pointer",
+            "The model hallucinated a document that does not exist",
+            "The guest received the answer too slowly"
+          ],
+          "answer": 0,
+          "explain": "The quote is about a \"grain salad\" with quinoa, and the claim is about a farro salad. A claim-level support check would have marked it unsupported even with only v12 in hand. The pointer was valid, which is why the citation looked trustworthy.",
+          "reveal": "Allergen answers had no support check and no abstention rule. The reply was generated even though no retrieved passage mentioned farro as gluten-free."
+        },
+        {
+          "q": "Which set of fixes addresses the causes?",
+          "options": [
+            "Add an allergen warning to the system prompt and lower the temperature",
+            "Remove allergen details from the index so staff answer every allergen question",
+            "Raise retrieval k from 5 to 20 so the newest menu chunk is always included",
+            "Version-key and prune chunks, check each claim, route failing allergen answers"
+          ],
+          "answer": 3,
+          "explain": "Stale text, an unchecked claim and no abstention rule are three separate defects, and each needs its own control. Removing allergen data stops the error and also stops helpful answers about ingredients. A larger k still leaves v12 eligible to be quoted."
+        }
+      ],
+      "debrief": "Root cause: the menu sync left superseded chunks in the index, retrieval had no version filter, and allergen answers had no claim-level support check or abstention rule. The model reasoned from a stale passage and added an unsupported identification. The fix is version-keyed ingestion with deletion, a support check on every allergen claim, and routing to staff when none passes. An eval case built from each menu change, asking about dishes whose allergens changed, would have caught it the day v13 shipped."
+    },
+    {
+      "id": "d55-x2",
+      "title": "Design review: \"ask your sales\" for restaurant owners",
+      "brief": "A restaurant group with six locations wants Relay to answer owners' questions about sales, covers and refunds. Two locations use an older point-of-sale system. Data reaches BigQuery through the existing pipeline and dbt. Finance must agree with every number an owner sees, and owners forward answers to their accountants.",
+      "artifact": {
+        "lang": "text",
+        "title": "How the two POS exports differ",
+        "code": "field            newer POS (4 sites)       older POS (2 sites)\nsales            net of tax and tips       gross, tax and tips included\ncomps            subtracted                listed separately\ntimestamps       local time                UTC\nbusiness day     closes 04:00 local        calendar midnight"
+      },
+      "steps": [
+        {
+          "q": "Where should the definition of net sales live?",
+          "options": [
+            "In the system prompt, as a paragraph explaining the business rules",
+            "In a dbt model that normalizes both exports, with the metric defined once in the semantic layer",
+            "In each owner's dashboard, so owners can adjust it",
+            "In a fine-tuned model trained on finance's spreadsheets"
+          ],
+          "answer": 1,
+          "explain": "The differences are mechanical (tax, tips, comps, time zone, business day), so code should normalize them once, and the metric should be defined in one governed place. A prompt paragraph asks the model to redo that normalization on every query and will drift.",
+          "reveal": "The data team adds a dbt model that converts the older exports to local time, removes tax and tips, applies comps, and assigns each order to a business day that closes at 04:00. `net_sales` is defined once on top of it."
+        },
+        {
+          "q": "An owner asks, \"How did Harbor do last weekend compared with the weekend before?\" What does the model produce?",
+          "options": [
+            "SQL written by the model against the raw POS tables",
+            "A prose estimate based on last week's owner email",
+            "A request for the full orders table to compute both totals itself",
+            "A metric request: net_sales for Harbor over two weekend periods"
+          ],
+          "answer": 3,
+          "explain": "The model's job narrows to choosing a metric, dimensions, filters and periods; the semantic layer compiles the SQL. Raw SQL would reintroduce the export differences the dbt model just removed.",
+          "reveal": "The layer returns $38,400 for the earlier weekend and $41,472 for the last one, with the metric version and data freshness attached."
+        },
+        {
+          "q": "How should the reply state the change?",
+          "options": [
+            "Compute the change with a tool from the two returned figures and show both inputs with their periods",
+            "Let the model compute the percentage while writing the reply",
+            "Round both figures to the nearest thousand and let the owner compute it",
+            "State only the direction, up or down, to avoid any numeric error"
+          ],
+          "answer": 0,
+          "explain": "41,472 divided by 38,400 is 1.08, an 8 percent increase. A tool computes it exactly and the reply shows both inputs, so the accountant can check it. Stating only the direction throws away what the owner asked for."
+        },
+        {
+          "q": "How do you test this before launch?",
+          "options": [
+            "Count how many generated queries run without an error",
+            "Ask the model to rate its confidence on each answer",
+            "Compare returned values with finance-approved answers to owner questions",
+            "Score the system on a public text-to-SQL benchmark"
+          ],
+          "answer": 2,
+          "explain": "What finance cares about is the number, so the test compares result values against approved answers. Queries that run can still be wrong, as the fan-out example showed, and a public benchmark does not contain this group's definitions."
+        }
+      ],
+      "debrief": "The design pushes each risk to the layer that can hold it: export differences into one dbt model, the definition into the semantic layer, arithmetic into a tool, and the check into a golden set of owner questions with finance-approved values. The model is left with the part it does well, mapping a question to a metric and writing the reply. The general lesson: a number an owner forwards to an accountant needs the same lineage as a figure in a filing."
+    }
+  ],
+  "uses": [
+    {
+      "when": "Support answers quote policy, and customers complain that promised terms do not match the policy page.",
+      "reach": "Quote-then-answer with a provider citation feature, plus a per-claim support check before sending.",
+      "why": "Each claim is tied to a span, and unsupported tails are caught before a customer sees them.",
+      "skip": "Chit-chat and navigation replies with nothing to verify; a support check there only adds latency."
+    },
+    {
+      "when": "An analyst agent pulls figures from filings or reports into comparisons for an investment memo.",
+      "reach": "A lineage record per figure, a normalization step in code, and arithmetic in a tool with stored run ids.",
+      "why": "Scale, period and definition errors are caught where they enter, and every derived figure can be reproduced.",
+      "skip": "Exploratory reading where no number leaves the notebook."
+    },
+    {
+      "when": "Executives ask a chat assistant for business metrics, and its numbers disagree with finance's reports.",
+      "reach": "Define metrics once in a semantic layer such as the dbt Semantic Layer, and let the model choose metrics and dimensions.",
+      "why": "Joins, filters and time boundaries come from reviewed definitions instead of a fresh guess per question.",
+      "skip": "A few fixed reports that rarely change; scheduled queries are simpler."
+    },
+    {
+      "when": "The same twenty analytics questions are asked every week by leadership.",
+      "reach": "A verified query repository that pairs each question with reviewed SQL.",
+      "why": "A recognized question reuses SQL a person has checked, and the response says which one was used.",
+      "skip": "Highly varied ad hoc questions, which a semantic layer covers better."
+    },
+    {
+      "when": "A security or fraud agent drafts investigations that a person must approve before any action.",
+      "reach": "An evidence ledger: observations with queries and times, failed queries kept, assumptions marked, inferences citing step ids.",
+      "why": "The reviewer can walk from conclusion to data and see exactly what is unproven.",
+      "skip": "Routine alerts closed by deterministic rules, where no inference is drawn."
+    },
+    {
+      "when": "A legal or compliance assistant drafts memos that cite rules.",
+      "reach": "Separate fact claims, traced to matter documents, from legal propositions, traced to authority with jurisdiction and date.",
+      "why": "Each kind of claim has a different check, and mixing them hides which one failed.",
+      "skip": "Internal summaries of a single contract, where all claims trace to that document."
+    },
+    {
+      "when": "A sales team wants an agent to fill account research fields used in lead scoring.",
+      "reach": "A defined field schema with accepted sources, an evidence link per value, and an explicit unknown.",
+      "why": "A guessed value without a source spreads into scoring and messaging; unknown stops it.",
+      "skip": "One-off research for a single meeting, where a person reads the sources anyway."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Citations",
+      "by": "Claude API documentation",
+      "kind": "docs",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/citations",
+      "why": "How cited spans come back for text, PDF and custom documents, and the constraint against structured outputs. Read the response format section."
+    },
+    {
+      "title": "dbt Semantic Layer",
+      "by": "dbt Developer Hub",
+      "kind": "docs",
+      "url": "https://docs.getdbt.com/docs/use-dbt-semantic-layer/dbt-sl",
+      "why": "The overview of governed metrics and how tools, including AI clients, consume them. Follow it to the semantic models page."
+    },
+    {
+      "title": "Semantic models",
+      "by": "dbt Developer Hub",
+      "kind": "docs",
+      "url": "https://docs.getdbt.com/docs/build/semantic-models",
+      "why": "Entities, dimensions and metrics in one page. Enough to read or review a metric contract."
+    },
+    {
+      "title": "Faithfulness",
+      "by": "Ragas documentation",
+      "kind": "docs",
+      "url": "https://docs.ragas.io/en/stable/concepts/metrics/available_metrics/faithfulness/",
+      "why": "The claim-splitting faithfulness metric and its HHEM variant. Ten minutes, then run it on your own logs."
+    },
+    {
+      "title": "Cortex Analyst Verified Query Repository",
+      "by": "Snowflake documentation",
+      "kind": "docs",
+      "url": "https://docs.snowflake.com/en/user-guide/snowflake-cortex/cortex-analyst/verified-query-repository",
+      "why": "A concrete design for verified queries, including how a response reports which one was used."
+    },
+    {
+      "title": "Web search",
+      "by": "OpenAI API documentation",
+      "kind": "docs",
+      "url": "https://developers.openai.com/api/docs/guides/tools-web-search",
+      "why": "The url_citation annotations and the display requirement for cited web results. Read the output section."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-answer-provenance",
+      "note": "You saved the idea that a citation is a handle for checking; this day turns it into a per-claim support check you can score."
+    },
+    {
+      "id": "concept-ai-citations",
+      "note": "Your entry warns that a link does not prove which claim it supports; here you learn the three ways it fails and the cheap test for each."
+    },
+    {
+      "id": "concept-financial-number-lineage",
+      "note": "This day gives your five fields a concrete record shape and a validator that refuses mixed scales and periods."
+    },
+    {
+      "id": "concept-business-metric-contracts",
+      "note": "You see the contract written as a semantic model and the fan-out query it prevents."
+    },
+    {
+      "id": "concept-alert-evidence-chain",
+      "note": "The investigation ledger here is your evidence chain in a form a reviewer can walk back step by step."
+    },
+    {
+      "id": "concept-legal-authority-grounding",
+      "note": "Apply the same split between facts and authority to any assistant that cites rules, with jurisdiction and date as checked fields."
+    },
+    {
+      "id": "concept-structured-prospect-research",
+      "note": "Your defined field with an explicit unknown is the same pattern as abstention in a support answer."
+    },
+    {
+      "id": "concept-onchain-evidence-and-labels",
+      "note": "Treat wallet labels the way this day treats assumptions: recorded, marked unverified, never a support on their own."
+    },
+    {
+      "id": "concept-data-lineage",
+      "note": "Day 39 traces lineage through pipelines; this day carries it through to a single number and claim in an answer."
+    },
+    {
+      "id": "concept-rag",
+      "note": "Groundedness from your RAG entry measures support by context; this day adds version checks so faithful answers are also current."
+    },
+    {
+      "id": "product-thoughtspot-spotter",
+      "note": "An example of conversational analytics grounded in a semantic model, the third column of the comparison in lesson three."
+    }
+  ]
+}

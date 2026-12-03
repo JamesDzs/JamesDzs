@@ -1,0 +1,1430 @@
+{
+  "id": "d37",
+  "day": 37,
+  "phase": "p7",
+  "title": "From chip to data center: why capacity is scarce",
+  "tagline": "Clusters, fabrics, storage, power and supply: what sits behind a GPU quota, and how to act when capacity is missing.",
+  "minutes": 55,
+  "why": "When a quota request is denied, a multi-node job refuses to scale, or a replica takes eight minutes to start, the cause sits in a physical layer below the API you call. Knowing which layer lets you choose the right move: wait, change region, reserve, fix the fabric, or move the weights. This day builds on day 36 (one GPU, its memory and bandwidth) and stops at the questions you need to ask before you rent.",
+  "objectives": [
+    "Tell a quota refusal from a capacity shortage by the error text, and choose the next move for each",
+    "Read a scaling log and an all-reduce test and say whether a multi-node job is limited by the fabric, one slow node, or neither",
+    "Estimate weight-load and checkpoint times from size and storage throughput, and choose where weights and checkpoints live",
+    "Split a data center announcement into announced, contracted, energized and usable capacity",
+    "Write the questions to ask a GPU cloud before signing a reservation, with the evidence each answer should come with"
+  ],
+  "lessons": [
+    {
+      "id": "d37-l1",
+      "title": "From one GPU to a cluster",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **cluster** is a set of servers (nodes), each holding several GPUs, joined by networks so one job can use all of them. Day 36 looked inside one accelerator. Here the question is what happens when work crosses the edge of a GPU, then the edge of a server, then the edge of a building, because each crossing is slower than the last and each one fails in its own way."
+        },
+        {
+          "t": "layers",
+          "title": "Communication boundaries in a GPU cluster, fastest at the top",
+          "layers": [
+            {
+              "name": "Inside one GPU package",
+              "role": "Compute reads HBM stacked beside it (day 36).",
+              "breaks": "Out of memory."
+            },
+            {
+              "name": "Scale-up domain",
+              "role": "GPUs in one server, or one rack-scale system, linked by a dedicated GPU-to-GPU interconnect such as NVIDIA NVLink or AMD Infinity Fabric. Tensor parallelism lives here.",
+              "breaks": "A model split across GPUs runs slowly because one link is degraded or the split crosses the domain edge."
+            },
+            {
+              "name": "Scale-out fabric",
+              "role": "NICs and switches joining nodes, usually InfiniBand or Ethernet with RoCE, often one NIC per GPU. Gradient all-reduce for data-parallel training crosses it every step.",
+              "breaks": "Adding nodes stops adding throughput; one bad link drags every rank down."
+            },
+            {
+              "name": "Storage and front-end networks",
+              "role": "Separate paths for data, checkpoints, weights and users.",
+              "breaks": "Checkpoint writes or weight loads stall GPUs."
+            },
+            {
+              "name": "Scale-across",
+              "role": "Links between data centers. Useful for separate stages or failover, far too slow for step-by-step synchronization.",
+              "breaks": "A job placed across two sites runs at the speed of the long link."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Training and inference stress these layers very differently. Data-parallel training gives every GPU a copy of the model and, after each step, averages gradients across all of them with an **all-reduce**, a collective operation in which every GPU ends with the sum of everyone's data. That traffic crosses the scale-out fabric on every step, so the fabric decides whether eight nodes are eight times faster."
+        },
+        {
+          "t": "p",
+          "text": "Relay's 8B triage model is the other extreme: each vLLM replica fits on one 48 GB GPU and talks to no other GPU, so the fabric is irrelevant there. What matters is whether the region has that GPU type and how fast a replica loads its weights."
+        },
+        {
+          "t": "compare",
+          "caption": "Three ways to add GPUs to a job",
+          "columns": [
+            "",
+            "Scale-up",
+            "Scale-out",
+            "Scale-across"
+          ],
+          "rows": [
+            [
+              "What joins the GPUs",
+              "NVLink-class links inside a server or rack system",
+              "NICs and switches between nodes",
+              "Long-haul links between buildings"
+            ],
+            [
+              "Relative bandwidth",
+              "Highest, roughly an order above scale-out per GPU",
+              "High if RDMA works end to end",
+              "Lowest, with much higher latency"
+            ],
+            [
+              "Work that belongs here",
+              "Tensor parallelism, large-model inference split over GPUs",
+              "Data-parallel and pipeline-parallel training",
+              "Independent jobs, replicas, failover"
+            ],
+            [
+              "How it fails",
+              "One degraded link slows the whole split model",
+              "Throughput stops scaling as nodes are added",
+              "Synchronous work runs at the slowest link"
+            ]
+          ],
+          "verdict": "Keep the most chatty communication inside the scale-up domain, put data-parallel traffic on the scale-out fabric, and never put step-by-step synchronization across sites."
+        },
+        {
+          "t": "p",
+          "text": "**RDMA** (remote direct memory access) lets a NIC write into another machine's memory without the CPU copying the data, and with GPUDirect RDMA the NIC reads GPU memory directly. It comes in two common forms. **InfiniBand** is a separate fabric built for this, with link-level flow control that avoids dropping packets. **RoCE** (RDMA over Converged Ethernet) carries RDMA over Ethernet, which needs congestion control configured correctly on every switch.  Hyperscalers offer their own RDMA networks for GPU instances, such as AWS Elastic Fabric Adapter."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Scale-out fabric: InfiniBand or Ethernet with RoCE",
+          "options": [
+            {
+              "name": "InfiniBand",
+              "gain": [
+                "Built for lossless RDMA from the start",
+                "Mature tooling for collective jobs",
+                "Predictable behavior under all-reduce load"
+              ],
+              "cost": [
+                "A separate network and skill set",
+                "A narrower supplier base",
+                "Does not reuse the data center's Ethernet operations"
+              ],
+              "choose": "Choose this when large synchronous training is the main workload and you want the fewest fabric surprises."
+            },
+            {
+              "name": "Ethernet with RoCE",
+              "gain": [
+                "Reuses Ethernet switches, tools and staff",
+                "Many suppliers",
+                "One network family across the building"
+              ],
+              "cost": [
+                "Congestion control must be tuned on every hop",
+                "Misconfiguration shows up as slow collectives, not errors",
+                "Behavior varies more between vendors"
+              ],
+              "choose": "Choose this when the operator already runs large Ethernet fabrics and can prove collective performance with tests."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "A fine-tune scaled from one to eight nodes on a healthy fabric",
+          "code": "nodes  gpus  tokens/step  step_time  tokens/s   scaling_eff\n  1      8     21,600      0.40 s     54,000     100%\n  2     16     43,200      0.42 s    102,857      95%\n  4     32     86,400      0.45 s    192,000      89%\n  8     64    172,800      0.52 s    332,308      77%\n\n# scaling_eff = tokens/s / (nodes x 54,000)",
+          "notes": [
+            "Each GPU does the same 2,700 tokens per step, so tokens per step grows with the node count.",
+            "Step time creeps from 0.40 s to 0.52 s. That extra time is mostly all-reduce waiting on the fabric.",
+            "Falling efficiency with more nodes is normal. A sudden cliff, or a bigger cluster running slower than a smaller one, is a fault."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Acceptance: proving the cluster you were handed"
+        },
+        {
+          "t": "p",
+          "text": "**Cluster acceptance** is the set of tests a buyer runs before agreeing that delivered hardware is usable. A server that boots proves very little. AMD's published acceptance guide is a good template, and the list below follows its shape."
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Per-GPU diagnostics, such as `dcgmi diag` on NVIDIA systems.",
+            "Single-node `nccl-tests` (RCCL tests on AMD) for the scale-up domain.",
+            "`ib_write_bw` across NIC pairs to find a bad cable or port.",
+            "Multi-node `all_reduce_perf` against the committed bus bandwidth.",
+            "A real job for hours, with checkpoint save and restore."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Multi-node training stops scaling",
+          "text": "Run `all_reduce_perf` across the same nodes before touching the model code. Then check the NCCL startup log for the transport it chose (`NET/IB` or a socket fallback), and compare per-rank step times to find one slow node. An all-reduce finishes only when the slowest rank arrives, so one weak node or link sets the pace for all of them."
+        },
+        {
+          "t": "check",
+          "q": "Relay rents two 8-GPU nodes for a fine-tune. Doubling to four nodes raises tokens per second by only 10 percent. Which observation would point at the scale-out fabric rather than the model code?",
+          "options": [
+            "Multi-node all-reduce bus bandwidth is far below the provider's committed figure",
+            "GPU memory use per device is the same on two and four nodes",
+            "The training loss curve looks the same as on two nodes"
+          ],
+          "answer": 0,
+          "explain": "A collective benchmark isolates the fabric from your code, so a low bus bandwidth points at links, NICs or switch settings. Identical memory use and loss curves are expected in both cases and do not separate the fabric from anything else."
+        }
+      ]
+    },
+    {
+      "id": "d37-l2",
+      "title": "Storage and data paths",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Three kinds of data move between storage and GPUs, and each has its own access pattern. Datasets are read again and again during training. Checkpoints are written in large bursts and read rarely, usually after a failure. Model weights are read once per replica start, all at once, and that read sits directly in your cold start."
+        },
+        {
+          "t": "compare",
+          "caption": "Where AI data usually lives",
+          "columns": [
+            "",
+            "Object storage",
+            "Parallel file system",
+            "Local NVMe on the node"
+          ],
+          "rows": [
+            [
+              "Examples",
+              "Amazon S3, Google Cloud Storage, Azure Blob Storage",
+              "Lustre and managed Lustre services, WEKA, IBM Storage Scale",
+              "Instance-attached SSD"
+            ],
+            [
+              "Throughput shape",
+              "High in aggregate with many parallel requests; slow for one serial stream",
+              "High for many clients reading and writing files at once",
+              "Very high for one node, nothing for others"
+            ],
+            [
+              "Survives losing the node",
+              "Yes",
+              "Yes",
+              "No, gone with the node or instance"
+            ],
+            [
+              "Good for",
+              "Durable checkpoints, weights, datasets of record",
+              "Training data and checkpoints at cluster scale",
+              "Weight caches and fast first-stage checkpoints"
+            ],
+            [
+              "Typical surprise",
+              "A single-threaded download crawls",
+              "Metadata limits with millions of small files",
+              "A resumed job cannot find checkpoints written there"
+            ]
+          ],
+          "verdict": "Keep durable copies in object storage, put shared training I/O on a parallel file system when a cluster needs it, and use local NVMe as a cache that you can lose."
+        },
+        {
+          "t": "p",
+          "text": "Cold start is arithmetic. Relay's 8B triage model in 16-bit weights is about 16 GB. Read at 2 GB/s, which parallel object storage downloads or local NVMe can manage, it loads in about 8 seconds. Read from a network file share that delivers 33 MB/s to this client, it takes about 485 seconds, a little over eight minutes. Day 33 adds image pull and engine start on top."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "A new triage replica starting after scale-up",
+          "code": "10:00:00 pod scheduled on gpu-node-7\n10:01:12 image pulled (9.8 GB, 72 s)\n10:01:20 engine start, model=triage-8b dtype=bfloat16\n10:01:20 loading weights from /mnt/models (nfs)\n10:09:21 weights loaded: 16.0 GB in 481.2 s\n10:09:44 KV cache allocated, warmup done\n10:09:45 ready, serving requests",
+          "notes": [
+            "16.0 GB in 481.2 s is about 33 MB/s. A GPU node can read far faster than that, so the share or its per-client limit is the bottleneck.",
+            "The weight load is 481 of the 585 seconds from scheduling to ready. Fixing image pull alone would save about one minute.",
+            "Measure each stage with timestamps like these before choosing a fix."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Where a serving replica gets its weights",
+          "options": [
+            {
+              "name": "Network file share",
+              "gain": [
+                "One copy for all replicas",
+                "Simple to update"
+              ],
+              "cost": [
+                "Per-client throughput is often low",
+                "Every replica start competes for the same share"
+              ],
+              "choose": "Choose this when replicas rarely start and a slow start is acceptable."
+            },
+            {
+              "name": "Object storage, parallel download",
+              "gain": [
+                "Durable and cheap per byte",
+                "Fast with many concurrent range requests"
+              ],
+              "cost": [
+                "Needs a downloader that parallelizes",
+                "Cross-region reads are slow and billed"
+              ],
+              "choose": "Choose this as the default source, in the same region as the GPUs."
+            },
+            {
+              "name": "Local NVMe cache on the node",
+              "gain": [
+                "Fastest repeat starts",
+                "No network on the hot path"
+              ],
+              "cost": [
+                "First start on a new node is still slow",
+                "Cache must be invalidated when the revision changes"
+              ],
+              "choose": "Choose this when replicas restart often on the same nodes."
+            },
+            {
+              "name": "Weights baked into the image",
+              "gain": [
+                "One artifact to deploy",
+                "No separate weight fetch"
+              ],
+              "cost": [
+                "Huge images and slow pulls",
+                "Every weight change is a new image"
+              ],
+              "choose": "Choose this for small models or when the registry sits close to the nodes."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Checkpoints are a storage decision"
+        },
+        {
+          "t": "p",
+          "text": "A full training checkpoint holds weights, optimizer state and data position. With a common optimizer setup that is roughly 12 to 16 bytes per parameter, so about 100 to 130 GB for an 8B model (rough). If the save is synchronous, every GPU waits while it writes. The interval decides two costs at once: stall time per day, and work lost when a job is preempted."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Choosing an interval for a 32-GPU job (2-minute synchronous save)",
+          "code": "interval  saves/day  stall/day  stall GPU-h/day  expected loss per preemption\n  4 h         6        12 min        6.4            2.0 h x 32 = 64 GPU-h\n  1 h        24        48 min       25.6            0.5 h x 32 = 16 GPU-h\n 30 min      48        96 min       51.2           0.25 h x 32 =  8 GPU-h\n\n# expected loss = half the interval on average, times the GPUs that wait",
+          "notes": [
+            "Short intervals trade steady stall time for smaller losses. On preemptible capacity, the losses dominate.",
+            "Asynchronous saving, offered by PyTorch Distributed Checkpoint among others, writes in the background and removes most of the stall.",
+            "A save that lands only on local NVMe does not count until it reaches durable storage."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "The job resumed from yesterday",
+          "text": "A preempted job that resumes from an old checkpoint usually wrote recent saves to local disk that vanished with the node, or its `latest` pointer was updated before the upload finished. Treat a checkpoint as saved only when the durable copy is complete and verified, and test a restore before a long run."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Weights take minutes to load",
+          "text": "Divide the weight size by the load time from the engine log. If the rate is tens of MB/s, the source or its per-client limit is the bottleneck. Copy the same file with a parallel downloader to local disk and compare; a large difference confirms where the time goes."
+        },
+        {
+          "t": "reveal",
+          "prompt": "A replica's log shows 16 GB of weights loaded in 40 seconds, yet the replica takes six minutes to become ready. Where do you look next?",
+          "answer": "At the other stages in the same timeline. 16 GB in 40 seconds is about 400 MB/s, so weights are not the main cost. Check image pull time, node provisioning and scheduling (the pod may wait for a GPU node to be created), and engine warmup. Day 33 covers the serving side of each."
+        }
+      ]
+    },
+    {
+      "id": "d37-l3",
+      "title": "Power, cooling and the building",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Data center capacity is counted in megawatts. Floor space is rarely the constraint for AI; the electricity a site can draw, and the heat it can remove, decide how many GPUs it can hold. When a provider says a region has no capacity for a new GPU type, the root cause is often a building that does not yet have the power or cooling for dense racks."
+        },
+        {
+          "t": "p",
+          "text": "Keep two units apart. **Power** is a rate, measured in watts, kilowatts or megawatts. **Energy** is power over time, measured in kilowatt-hours or megawatt-hours. A capacity announcement quotes power; an electricity bill or a sustainability report quotes energy. A megawatt figure also needs a boundary: the whole facility, or only the IT equipment inside it."
+        },
+        {
+          "t": "p",
+          "text": "**PUE** (power usage effectiveness) is total facility energy divided by IT equipment energy over the same period. A PUE of 1.3 means 30 percent extra goes to cooling, power conversion and lighting. It says nothing about whether the GPUs do useful work. A cluster idling at 20 percent utilization in a building with excellent PUE is still wasting most of its energy."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "A unit check on one building (illustrative numbers)",
+          "code": "IT load (servers, network, storage)        10.0 MW\nPUE                                         1.30\nFacility load = 10.0 x 1.30                 13.0 MW\nEnergy in a year = 13.0 MW x 8,760 h       113,880 MWh\n\nAll-in power per GPU (its server share)    ~1.2 kW\nGPUs the IT load supports = 10,000 / 1.2   ~8,300\n\nRacks needed for 10,000 kW of IT load:\n  at  15 kW per rack (air cooled)         ~667 racks\n  at 120 kW per rack (liquid cooled)       ~83 racks",
+          "notes": [
+            "The same power budget fits in far fewer racks when they are dense, but only if the building can cool them.",
+            "Per-GPU power here includes CPUs, NICs and fans in the server. Check the provider's own figure before reusing it.",
+            "A 10 MW IT load at PUE 1.3 draws 13 MW from the grid connection, which is the number the utility cares about."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Cooling dense GPU racks",
+          "options": [
+            {
+              "name": "Air cooling",
+              "gain": [
+                "Fits most existing data centers",
+                "Familiar maintenance",
+                "No liquid near the electronics"
+              ],
+              "cost": [
+                "Practical rack density stays at tens of kilowatts",
+                "More fan power per GPU",
+                "The newest dense systems may not fit"
+              ],
+              "choose": "Choose this when racks stay at moderate density or the building cannot take facility water to the rows."
+            },
+            {
+              "name": "Direct-to-chip liquid cooling",
+              "gain": [
+                "Removes far more heat per rack",
+                "Allows rack-scale systems over 100 kW",
+                "Less fan power"
+              ],
+              "cost": [
+                "Needs facility water loops and CDUs",
+                "Leak detection and new maintenance skills",
+                "Retrofitting an old building is slow"
+              ],
+              "choose": "Choose this for the densest current accelerator systems, which are designed around it."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "In direct-to-chip cooling, cold plates sit on the hot components and liquid carries heat away. A **CDU** (coolant distribution unit) pumps and controls that equipment loop and hands the heat to the building's water circuit, which rejects it outside. **Backup power** has two parts: a UPS (uninterruptible power supply) bridges seconds to minutes, and generators carry longer outages. Both must cover cooling as well, since GPUs overheat in minutes without it."
+        },
+        {
+          "t": "p",
+          "text": "**Time to power** is how long a site waits for the utility to deliver the connection it needs: studies, substations and new lines. In busy markets that can take years. It is why new GPU capacity often appears first in regions you would not pick for latency, and why a provider can have hardware on order and nowhere energized to put it."
+        },
+        {
+          "t": "compare",
+          "caption": "Who owns what: build, colocate, or rent",
+          "columns": [
+            "",
+            "Own the building",
+            "Colocate",
+            "Rent from a cloud"
+          ],
+          "rows": [
+            [
+              "Power, cooling, building",
+              "You",
+              "Colocation operator, within contracted kW per rack",
+              "Provider"
+            ],
+            [
+              "Servers, network, cabling",
+              "You",
+              "You, or contracted remote hands",
+              "Provider"
+            ],
+            [
+              "Replacing a failed GPU",
+              "You",
+              "You, with spares you hold",
+              "Provider, under its terms"
+            ],
+            [
+              "Lead time to more capacity",
+              "Years: land, power, build",
+              "Months: hardware delivery and install",
+              "Minutes to months, depending on reservation"
+            ],
+            [
+              "Commitment",
+              "Decades of capital",
+              "Multi-year lease plus hardware",
+              "Hourly up to multi-year reservations"
+            ]
+          ],
+          "verdict": "Rent unless you run large steady workloads for years and have a team that operates hardware. Colocation fits when you own hardware and want someone else to run the building."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A colocation lease is not managed compute",
+          "text": "The operator keeps the building powered and cooled up to a contracted density. Racking servers, replacing failed GPUs, firmware and the fabric are yours unless the contract says otherwise. Teams discover this when a node dies and nobody is on site to swap it."
+        },
+        {
+          "t": "check",
+          "q": "A GPU cloud tells you its newest rack-scale system is available only in two new regions. Which explanation is most consistent with this lesson?",
+          "options": [
+            "Those systems need liquid cooling and power per rack that older buildings cannot supply",
+            "Older regions have better PUE, so the provider keeps them for CPU workloads",
+            "The newest GPUs need a scale-across link that only new regions have"
+          ],
+          "answer": 0,
+          "explain": "Dense rack-scale systems are built for liquid cooling at very high power per rack, so they go where the building was designed for them. PUE does not decide what hardware fits, and scale-across links are not required to run a cluster within one site."
+        }
+      ]
+    },
+    {
+      "id": "d37-l4",
+      "title": "The supply chain, and how to read an announcement",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A rentable GPU-hour is the end of a long chain, and a few links in it have little spare capacity. You cannot fix any of them, but knowing them explains why quotas tighten, why reservations are sold months ahead, and why a press release about a gigawatt campus does not change what you can launch this week."
+        },
+        {
+          "t": "flow",
+          "title": "From wafer to a GPU-hour you can use",
+          "steps": [
+            {
+              "actor": "Foundry",
+              "label": "Fabricates the logic die",
+              "detail": "Leading-edge accelerators are made by very few foundries on their newest processes.",
+              "fail": "Allocation is booked far ahead; new accelerator volume ramps over quarters."
+            },
+            {
+              "actor": "Packaging",
+              "label": "Joins logic and memory in one package",
+              "detail": "Advanced packaging places the compute die beside HBM stacks on a dense interposer or bridge.",
+              "fail": "Packaging lines are a separate, slower-to-expand constraint from the dies."
+            },
+            {
+              "actor": "Memory maker",
+              "label": "Supplies HBM stacks",
+              "detail": "Each accelerator needs several stacks of high-bandwidth memory from a small set of suppliers.",
+              "fail": "Short HBM supply caps accelerators even when dies are ready."
+            },
+            {
+              "actor": "Server maker",
+              "label": "Integrates servers and racks",
+              "detail": "Accelerators, CPUs, NICs, power and cooling plates become a tested system.",
+              "fail": "Delays in optics, switches or power gear hold up whole racks."
+            },
+            {
+              "actor": "Data center",
+              "label": "Energizes and cools the hall",
+              "detail": "The building needs its grid connection, cooling loops and backup power commissioned.",
+              "fail": "Hardware sits in a warehouse waiting for energized space."
+            },
+            {
+              "actor": "Operator",
+              "label": "Accepts and brings up the cluster",
+              "detail": "Burn-in, fabric tests and health checks before capacity is sold.",
+              "fail": "Failed acceptance delays delivery or leaves bad nodes in the pool."
+            },
+            {
+              "actor": "You",
+              "label": "Receive quota or a reservation",
+              "detail": "Capacity reaches a region pool, then your account.",
+              "fail": "Quota denied, or a launch fails because the zone is out of that GPU."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "An announcement can quote any of four very different numbers. **Announced** capacity is the stated ambition for a campus. **Contracted** capacity has signed power and customer agreements. **Energized** capacity has electricity flowing to commissioned halls. **Usable** capacity is accepted hardware running workloads. Only the last one is something anyone can rent."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Reading one campus announcement (illustrative)",
+          "code": "Headline: \"1 GW AI campus\"                    1,000 MW  announced\nUtility agreement signed                        600 MW  contracted\nPhase 1 halls commissioned this year            150 MW  energized (facility)\nIT load at PUE 1.25 = 150 / 1.25               120 MW\nRacks installed and passed acceptance            80 MW  usable IT load\nGPUs at ~1.4 kW all-in = 80,000 kW / 1.4    ~57,000 GPUs today\n\nShare of the headline usable today: 80 / 1,000 = 8%",
+          "notes": [
+            "Check whether each megawatt figure is facility load or IT load. Mixing them overstates GPUs by the PUE factor.",
+            "Ask which phase, which year, and which customer the capacity is already committed to.",
+            "A large usable figure can still be fully reserved by one anchor tenant and never reach a public quota."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Four capacity numbers",
+          "columns": [
+            "",
+            "What it means",
+            "Evidence that it is real",
+            "What you can do with it"
+          ],
+          "rows": [
+            [
+              "Announced",
+              "An intention for a site or campus",
+              "A press release, sometimes a site plan",
+              "Nothing yet"
+            ],
+            [
+              "Contracted",
+              "Signed power or customer agreements",
+              "Utility filings, named anchor customers",
+              "Plan for it a year or more out"
+            ],
+            [
+              "Energized",
+              "Power flowing to commissioned halls",
+              "Operator statements by phase and date",
+              "Expect hardware to arrive soon"
+            ],
+            [
+              "Usable",
+              "Accepted hardware running work",
+              "Instances you can launch or reserve",
+              "Rent it"
+            ]
+          ],
+          "verdict": "Plan around usable capacity in a region you can reach, and treat the other three as forecasts with widening error bars."
+        },
+        {
+          "t": "tradeoff",
+          "title": "How you buy GPU time",
+          "options": [
+            {
+              "name": "On-demand",
+              "gain": [
+                "No commitment",
+                "Pay only while running"
+              ],
+              "cost": [
+                "Launches can fail when the zone is out",
+                "No guarantee you get it back after stopping"
+              ],
+              "choose": "Choose this for small, interruptible or exploratory work in a region with spare capacity."
+            },
+            {
+              "name": "Reservation or capacity block",
+              "gain": [
+                "Capacity held for you for a set window",
+                "Plannable start date"
+              ],
+              "cost": [
+                "You pay for the window whether used or not",
+                "Often cannot be cancelled"
+              ],
+              "choose": "Choose this for a fine-tune with a deadline or a serving baseline that must not be refused."
+            },
+            {
+              "name": "Spot or preemptible",
+              "gain": [
+                "Much cheaper when available",
+                "Good for elastic batch work"
+              ],
+              "cost": [
+                "Reclaimed with short notice",
+                "Lost work unless checkpoints are frequent and durable"
+              ],
+              "choose": "Choose this for work that checkpoints often and can wait."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Quota refused or capacity missing",
+          "text": "Read the error text before filing a ticket. A quota error names a limit, for example `Quota 'NVIDIA_L4_GPUS' exceeded` on Google Cloud or `VcpuLimitExceeded` on AWS, and an increase request can fix it. A capacity error such as `ZONE_RESOURCE_POOL_EXHAUSTED` or `InsufficientInstanceCapacity` means the zone has no hardware for you right now; Google's documentation notes that quota does not guarantee availability. Try another zone, region or GPU type, or reserve ahead."
+        },
+        {
+          "t": "h",
+          "text": "What to ask a GPU cloud before you sign"
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Which region and zone, and is the capacity energized and accepted today or due on a date?",
+            "What fabric joins the nodes, how many NICs per node, and what all-reduce bus bandwidth do you commit to? Show the acceptance results.",
+            "How are failed GPUs and nodes detected and replaced, and how fast? Do I get credit for downtime?",
+            "What storage sits next to the GPUs, at what throughput per node, and what does egress cost me?",
+            "Can the reservation be extended, moved or cancelled, and what happens at its end time?",
+            "Is any of this capacity preemptible, shared, or committed to another tenant first?"
+          ]
+        },
+        {
+          "t": "reveal",
+          "prompt": "Relay needs 16 GPUs for a three-day fine-tune that must finish before a launch in five weeks. On-demand launches failed twice this week. What do you do?",
+          "answer": "Reserve a fixed window now rather than retrying on-demand. AWS Capacity Blocks for ML, for example, sell GPU capacity for a set start date and duration, and Google Cloud offers future reservations. Book a window with slack before the deadline, checkpoint durably in case of node failure, and run a short fabric test on the first morning."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "ZONE_RESOURCE_POOL_EXHAUSTED or InsufficientInstanceCapacity when launching GPU instances",
+      "causes": [
+        "The zone has no free hardware of that type right now",
+        "A placement constraint narrows the search to one crowded zone"
+      ],
+      "look": "The exact error code, the zone, and whether your quota for that GPU is already sufficient.",
+      "confirm": "The same request succeeds in another zone or with another GPU type, or fails again with quota to spare.",
+      "fix": "Retry in other zones or regions, accept a different GPU type, or buy a reservation. A quota increase will not help, because quota is permission, not hardware."
+    },
+    {
+      "symptom": "Quota increase for GPUs denied, or quota error with Limit: 0 in a region",
+      "causes": [
+        "New account or project with no usage history",
+        "The provider is rationing that GPU type in the region"
+      ],
+      "look": "The quota name and region in the error, and the provider's response to the request.",
+      "confirm": "The error names a quota and a limit, not a resource pool.",
+      "fix": "Request a smaller step, ask in another region, talk to the account team, or reserve. Plan weeks ahead for large GPU requests."
+    },
+    {
+      "symptom": "Multi-node training throughput stops scaling when nodes are added",
+      "causes": [
+        "Collectives fall back to TCP sockets instead of RDMA",
+        "One slow node or link sets the pace",
+        "Nodes placed far apart in the fabric"
+      ],
+      "look": "NCCL startup log for the transport, `all_reduce_perf` bus bandwidth, per-rank step times.",
+      "confirm": "Bus bandwidth well below the committed figure, or one node's ranks consistently slower.",
+      "fix": "Fix the transport or placement, drain the slow node, and add a preflight collective test to every job."
+    },
+    {
+      "symptom": "A delivered cluster fails acceptance on the network test",
+      "causes": [
+        "A bad cable, optic or NIC port",
+        "Switch congestion settings wrong for RoCE",
+        "Firmware or driver mismatch across nodes"
+      ],
+      "look": "Pairwise `ib_write_bw` and NCCL results by node pair, link speed and error counters.",
+      "confirm": "Low results cluster on pairs that share one node or one switch.",
+      "fix": "Have the provider replace the part and rerun the full test. Do not accept delivery until bus bandwidth meets the agreed figure."
+    },
+    {
+      "symptom": "A training job is preempted and resumes from an old checkpoint",
+      "causes": [
+        "Recent saves went to local disk that left with the node",
+        "The latest pointer moved before the upload finished",
+        "Interval too long for preemptible capacity"
+      ],
+      "look": "Checkpoint timestamps in durable storage against the preemption time and the save log.",
+      "confirm": "Newer saves exist in the log but not in object storage.",
+      "fix": "Write to durable storage, verify before moving the pointer, shorten the interval or save asynchronously."
+    },
+    {
+      "symptom": "Weights take eight minutes to load from network storage",
+      "causes": [
+        "A shared file system with low per-client throughput",
+        "A single-threaded download",
+        "Weights in another region"
+      ],
+      "look": "Weight size divided by load time in the engine log.",
+      "confirm": "A parallel copy of the same file to local disk is many times faster.",
+      "fix": "Serve weights from same-region object storage with parallel reads, cache on local NVMe, or keep warm replicas."
+    },
+    {
+      "symptom": "GPU utilization drops to near zero for minutes at a regular interval during training",
+      "causes": [
+        "Synchronous checkpoint saves",
+        "Periodic evaluation on one rank while others wait"
+      ],
+      "look": "Align the dips with checkpoint and eval log lines.",
+      "confirm": "Dip length matches save time; it shrinks with a faster target.",
+      "fix": "Save asynchronously or to local NVMe first, and lengthen the interval if preemption risk allows."
+    },
+    {
+      "symptom": "One node's GPUs run hot and slow, and the whole job slows with them",
+      "causes": [
+        "A cooling fault in that rack or row",
+        "A failing fan or blocked airflow"
+      ],
+      "look": "GPU temperatures and clock throttle reasons on each node.",
+      "confirm": "Thermal slowdown is active on one node only.",
+      "fix": "Drain the node and raise a ticket with the evidence. Facility cooling is the provider's responsibility."
+    },
+    {
+      "symptom": "Many GPU instances in one zone fail or restart at the same minute",
+      "causes": [
+        "A facility power or cooling event",
+        "A zone-level maintenance or network fault"
+      ],
+      "look": "The provider status page and failure times by zone.",
+      "confirm": "Failures correlate with zone, not with workload.",
+      "fix": "Spread serving replicas across zones and keep training checkpoints outside the failed zone."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Cluster",
+      "def": "Servers with accelerators joined by networks and scheduling software so that one job can use many GPUs at once."
+    },
+    {
+      "term": "Scale-up domain",
+      "def": "The set of GPUs joined by a dedicated high-bandwidth interconnect, such as NVLink, inside one server or rack-scale system."
+    },
+    {
+      "term": "Scale-out fabric",
+      "def": "The network of NICs and switches, usually InfiniBand or Ethernet with RoCE, that joins nodes into a larger cluster."
+    },
+    {
+      "term": "Scale-across",
+      "def": "Connecting compute in different data centers. Far slower than scale-out, so unsuitable for step-by-step synchronization."
+    },
+    {
+      "term": "RDMA",
+      "def": "Remote direct memory access: a NIC moves data straight into another machine's memory without CPU copies. GPUDirect RDMA reaches GPU memory directly."
+    },
+    {
+      "term": "RoCE",
+      "def": "RDMA over Converged Ethernet. Carries RDMA traffic on Ethernet, which needs careful congestion control on every switch."
+    },
+    {
+      "term": "All-reduce",
+      "def": "A collective operation in which every GPU contributes data and every GPU ends with the combined result. Data-parallel training uses it to average gradients each step."
+    },
+    {
+      "term": "Bus bandwidth",
+      "def": "The `busbw` figure from `nccl-tests`, corrected so it can be compared with the hardware link speed regardless of how many GPUs took part."
+    },
+    {
+      "term": "Cluster acceptance",
+      "def": "Tests a buyer runs on delivered hardware, from GPU health to multi-node collectives and real workloads, before agreeing it is usable."
+    },
+    {
+      "term": "Parallel file system",
+      "def": "Shared storage that spreads files across many servers so many clients can read and write at high throughput. Lustre is a common example."
+    },
+    {
+      "term": "PUE",
+      "def": "Power usage effectiveness: total facility energy divided by IT equipment energy over the same period. Measures building overhead, not useful work."
+    },
+    {
+      "term": "CDU",
+      "def": "Coolant distribution unit: pumps and controls the liquid loop serving IT equipment and passes the heat to the facility water circuit."
+    },
+    {
+      "term": "Time to power",
+      "def": "How long a site waits for a usable grid connection, including utility studies, substations and lines. Often the slowest step in new capacity."
+    },
+    {
+      "term": "Energized capacity",
+      "def": "Data center capacity with electricity flowing to commissioned halls. Different from announced, contracted, and accepted usable capacity."
+    }
+  ],
+  "apply": {
+    "title": "Turn capacity into numbers for your own project",
+    "minutes": 15,
+    "steps": [
+      "Pick an open-weight model you use or might self-host. Multiply its parameter count by 2 bytes for 16-bit weights, then time a download of one weight file to your machine and work out the MB/s. Estimate a cold-start weight load at that rate.",
+      "Open the quota page of a cloud account you have for one GPU type in two regions. Write down the quota you hold and note that it is permission, not a promise of hardware.",
+      "Find one recent data center or GPU capacity announcement. Classify each number in it as announced, contracted, energized or usable, and note whether megawatts are facility or IT load.",
+      "Write the six questions from lesson four as a checklist you would send a GPU provider, and add the evidence you would accept for each answer."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d37-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "capacity",
+        "quota"
+      ],
+      "diagnostic": true,
+      "q": "Your project has quota for 8 GPUs of a type in a cloud zone, yet launching 8 fails with a \"resource pool exhausted\" error. What does this tell you?",
+      "options": [
+        "The zone has no free hardware of that type right now, whatever your quota says",
+        "Your quota request was silently revoked and must be filed again",
+        "The instance image is too large for the zone's storage pool",
+        "Your account has exceeded its monthly spending limit"
+      ],
+      "answer": 0,
+      "explain": "Quota is permission to use resources; it does not reserve hardware. A pool-exhausted error means the zone has none to give. The tempting fix, asking for more quota, changes nothing; another zone, another GPU type or a reservation does.",
+      "why": [
+        "",
+        "A quota problem produces a quota error that names the limit, not a pool-exhausted error.",
+        "Image size does not produce capacity errors; the message is about compute resources.",
+        "Spending limits produce billing errors, not a resource pool message."
+      ]
+    },
+    {
+      "id": "d37-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "fabric",
+        "scaling"
+      ],
+      "context": "A fine-tune that ran well on one 8-GPU node was moved to two nodes from a new provider. It got slower.",
+      "artifact": {
+        "lang": "log",
+        "title": "Job start and throughput",
+        "code": "NCCL INFO NET/IB : No device found.\nNCCL INFO NET/Socket : Using [0]eth0:10.4.1.12<0>\nNCCL INFO Using network Socket\nnodes=1 step_time=0.40s tokens/s=54,000\nnodes=2 step_time=1.10s tokens/s=39,273"
+      },
+      "q": "What is the most likely cause?",
+      "options": [
+        "The data loader cannot keep sixteen GPUs fed",
+        "Gradients are exchanged over TCP sockets instead of RDMA",
+        "The learning rate needs to be scaled for the larger batch",
+        "The second node has a slower GPU model than the first"
+      ],
+      "answer": 1,
+      "explain": "NCCL found no InfiniBand or RDMA device and fell back to sockets on the ordinary Ethernet interface, so every all-reduce crawls and step time nearly triples. A data loader problem would not show in the transport log, and learning rate changes accuracy, not step time.",
+      "why": [
+        "A starved data loader would show on one node too, and would not change the transport NCCL chose.",
+        "",
+        "Learning rate affects convergence, not how long each step takes.",
+        "A slower GPU would slow compute somewhat, not almost triple step time while the log shows a socket transport."
+      ]
+    },
+    {
+      "id": "d37-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "acceptance",
+        "fabric"
+      ],
+      "context": "A provider delivers four nodes for Relay's training work. The acceptance plan requires at least 80 GB/s bus bandwidth between every node pair.",
+      "artifact": {
+        "lang": "text",
+        "title": "Pairwise all_reduce_perf, 1 GiB message, busbw in GB/s",
+        "code": "pair        busbw\nn1 - n2      88.4\nn1 - n3      21.7\nn1 - n4      89.1\nn2 - n3      22.0\nn2 - n4      88.0\nn3 - n4      21.3"
+      },
+      "q": "What should you conclude and do?",
+      "options": [
+        "The fabric is undersized overall; ask for a faster switch tier",
+        "Results vary too much to judge; rerun the full four-node test",
+        "Node n3 or its links are faulty; reject it until replaced and retested",
+        "Bus bandwidth is a synthetic number; accept and judge by training speed"
+      ],
+      "answer": 2,
+      "explain": "Every pair that includes n3 is about a quarter of the others, and every pair without it passes. That isolates one node, its NIC, optics or cable. An undersized fabric would hurt all pairs, and accepting on faith gives up your leverage before the fault is fixed.",
+      "why": [
+        "An undersized fabric would lower every pair, yet pairs without n3 exceed the target.",
+        "The pattern is clean and repeatable by pair; a full-cluster rerun would only blur it.",
+        "",
+        "Bus bandwidth is the agreed acceptance metric, and one slow node would slow every training step later."
+      ]
+    },
+    {
+      "id": "d37-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "fabric",
+        "inference",
+        "capacity"
+      ],
+      "q": "Relay wants to add triage replicas in a European region. Each replica serves the 8B model on one 48 GB GPU. Which requirement matters most when choosing the provider and region?",
+      "options": [
+        "An InfiniBand fabric between the GPU nodes",
+        "A scale-up domain of at least eight GPUs per server",
+        "A scale-across link to the US training cluster",
+        "Available single-GPU capacity and fast weight storage nearby"
+      ],
+      "answer": 3,
+      "explain": "Each replica runs on one GPU and exchanges nothing with other GPUs, so fabric and scale-up domains add cost without benefit. What decides success is whether that GPU type can be launched there and how fast a replica loads its weights. Buying an InfiniBand cluster for single-GPU inference is the common overspend.",
+      "why": [
+        "Single-GPU replicas never use the inter-node fabric.",
+        "A large scale-up domain helps models split across GPUs, which this one is not.",
+        "Serving does not synchronize with training; weights can be copied once.",
+        ""
+      ]
+    },
+    {
+      "id": "d37-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "storage",
+        "cold-start"
+      ],
+      "context": "After an autoscale event, new triage replicas take nearly ten minutes to serve. The engine log reports `weights loaded: 16.0 GB in 481.2 s` from an NFS mount. Image pull took 72 seconds.",
+      "q": "Which change most directly shortens the start?",
+      "options": [
+        "Shrink the container image by removing build tools",
+        "Load weights from same-region object storage in parallel and cache them on local NVMe",
+        "Raise the autoscaler's CPU threshold so it scales earlier",
+        "Switch the fabric between GPU nodes to RDMA"
+      ],
+      "answer": 1,
+      "explain": "The weight load is about 33 MB/s and takes eight of the ten minutes, so the source is the bottleneck. A parallel read or a local cache cuts it to seconds. Trimming the image saves part of one minute, and scaling earlier hides the delay without removing it.",
+      "why": [
+        "Image pull is 72 seconds of almost ten minutes; the weight load dominates.",
+        "",
+        "Scaling earlier helps a little but each start still takes ten minutes, and day 33 explains why CPU is the wrong signal for GPU serving.",
+        "Single-GPU replicas do not use the GPU fabric, and the slow path is storage."
+      ]
+    },
+    {
+      "id": "d37-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "checkpoints",
+        "preemption"
+      ],
+      "q": "A 32-GPU fine-tune moves from reserved to spot capacity to save money. Checkpoints are written synchronously every four hours, taking two minutes each. What should change first?",
+      "options": [
+        "Nothing, since four-hour saves keep stall time low",
+        "Save more often, asynchronously, to durable storage",
+        "Save less often so preemptions cost less stall time",
+        "Keep checkpoints only on local NVMe for speed"
+      ],
+      "answer": 1,
+      "explain": "On spot capacity a preemption loses on average half the interval, about 64 GPU-hours at four hours. Shorter, asynchronous saves to durable storage cut that loss without much stall. Local-only saves vanish with a reclaimed node, which is how jobs end up resuming from yesterday.",
+      "why": [
+        "Low stall time was the right goal on reserved capacity; on spot, lost work dominates.",
+        "",
+        "Saving less often increases the work lost at each preemption.",
+        "Local NVMe disappears with a reclaimed node."
+      ]
+    },
+    {
+      "id": "d37-q07",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "reservations",
+        "capacity"
+      ],
+      "q": "Which of these should you ask a GPU cloud before signing a reservation? Select all that apply.",
+      "options": [
+        "The all-reduce bus bandwidth they commit to, with acceptance results",
+        "How failed nodes are replaced, how fast, and with what credit",
+        "Whether the capacity is energized and accepted now or due later",
+        "Which foundry process their accelerators were made on",
+        "Storage throughput per node and the cost of moving data out",
+        "The PUE of the building, as a measure of training speed"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        4
+      ],
+      "explain": "Fabric performance, failure handling, real availability and storage all change whether your job runs and what it costs. The foundry process does not change anything you can act on, and PUE measures building overhead, not how fast your job trains."
+    },
+    {
+      "id": "d37-q08",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "supply-chain"
+      ],
+      "q": "Put these steps in the order a new accelerator travels before you can rent it.",
+      "items": [
+        "A foundry fabricates the logic die",
+        "Advanced packaging joins the die with HBM stacks",
+        "A server maker integrates accelerators into tested racks",
+        "Racks are installed in an energized, cooled hall",
+        "The operator runs acceptance tests and adds the nodes to a region pool",
+        "Your quota or reservation lets you launch it"
+      ],
+      "explain": "Each step depends on the one before. Packaging needs both dies and memory, racks need packages, and a hall must be energized before racks can be tested. Capacity reaches your account only after acceptance puts it in a pool."
+    },
+    {
+      "id": "d37-q09",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "announcements",
+        "capacity"
+      ],
+      "q": "Match each statement in a capacity announcement to the kind of number it gives.",
+      "pairs": [
+        [
+          "\"A planned 1 GW campus\"",
+          "Announced: an intention"
+        ],
+        [
+          "\"Signed a 600 MW utility agreement\"",
+          "Contracted: power agreed, not yet delivered"
+        ],
+        [
+          "\"Phase 1, 150 MW, now powered on\"",
+          "Energized: electricity reaches commissioned halls"
+        ],
+        [
+          "\"Instances generally available in this region\"",
+          "Usable: accepted hardware you can launch"
+        ]
+      ],
+      "explain": "Each step narrows toward what you can rent. Treating an announced or contracted figure as usable capacity is the usual mistake when planning around news."
+    },
+    {
+      "id": "d37-q10",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "power",
+        "pue"
+      ],
+      "q": "A facility draws 12 MW in total while its IT equipment draws 10 MW. What can you correctly conclude?",
+      "options": [
+        "Its PUE is 1.2, so the GPUs inside are used efficiently",
+        "Its PUE is 0.83, meaning 17 percent of power is wasted",
+        "Its PUE is 1.2, so it uses 12 MWh of energy each day",
+        "Its PUE is 1.2, which says nothing about how busy the GPUs are"
+      ],
+      "answer": 3,
+      "explain": "PUE is total facility power or energy over IT power or energy, 12 / 10 = 1.2. It measures building overhead only. Reading it as GPU efficiency is the common mistake, and megawatts are a rate, so a day at 12 MW is 288 MWh.",
+      "why": [
+        "PUE does not look at utilization; idle GPUs in an efficient building still waste energy.",
+        "PUE divides total by IT, so it is never below 1.",
+        "12 MW for 24 hours is 288 MWh, and MW is a rate, not a daily amount.",
+        ""
+      ]
+    },
+    {
+      "id": "d37-q11",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "ownership",
+        "capacity"
+      ],
+      "q": "A ten-person startup trains a mid-size model a few times a quarter and serves it on a handful of GPUs. A board member suggests buying servers and colocating them to save money. What fits best?",
+      "options": [
+        "Colocate, since owned hardware is cheaper per hour at any scale",
+        "Build a small data center to control power and cooling directly",
+        "Rent: reserve for training windows and serving baseline, on-demand for the rest",
+        "Rent spot capacity for everything, including serving"
+      ],
+      "answer": 2,
+      "explain": "Bursty training and a small serving pool leave owned hardware idle most of the time, and colocation still makes the team replace failed GPUs and run the fabric. Renting with reservations for the predictable parts fits. Spot for serving risks replicas vanishing under live traffic.",
+      "why": [
+        "Owned hardware wins only when it stays busy, and here it would idle between training runs.",
+        "Building takes years of time to power and capital far beyond this need.",
+        "",
+        "Spot reclaims capacity with short notice, which drops live serving traffic."
+      ]
+    },
+    {
+      "id": "d37-q12",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "capacity",
+        "reservations",
+        "checkpoints"
+      ],
+      "context": "Relay must fine-tune its triage model on 16 GPUs before a launch in four weeks. On-demand launches in the usual region return InsufficientInstanceCapacity. A quota increase was approved yesterday and changed nothing.",
+      "q": "Explain why the quota increase did not help and lay out your plan to get the run done on time.",
+      "rubric": [
+        "Explains that quota is permission and the error reports missing hardware",
+        "Proposes a reservation or capacity block with slack before the deadline, or other zones, regions or GPU types",
+        "Checks fabric suitability for multi-node training with a short collective test at the start",
+        "Plans durable, frequent checkpoints so a node failure does not cost the window",
+        "Considers whether the job can fit on fewer GPUs or a single node to widen options"
+      ],
+      "model": "The error says the zone has no hardware, and quota only grants permission, so raising it changed nothing. I would book a capacity block or reservation for a window two weeks out, or search other zones and GPU types. On day one I would run an all-reduce test across the nodes, save checkpoints to object storage hourly, and check whether a single 8-GPU node with a longer run would also meet the deadline."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d37-x1",
+      "title": "Four nodes, barely faster than two",
+      "brief": "Relay's team rented four 8-GPU nodes from a GPU cloud for a three-day fine-tune. On two nodes last week the job ran at about 100,500 tokens per second. On four nodes it runs at about 130,900, where they expected close to 200,000. A teammate is sure the network is the problem because \"it always is with multi-node\".",
+      "artifact": {
+        "lang": "log",
+        "title": "Throughput by cluster size",
+        "code": "nodes=2 gpus=16 tokens/step=43,200 step_time=0.43s tokens/s=100,465\nnodes=4 gpus=32 tokens/step=86,400 step_time=0.66s tokens/s=130,909\nscaling vs 2 nodes: 130,909 / (2 x 100,465) = 65%"
+      },
+      "steps": [
+        {
+          "q": "What do you do first?",
+          "options": [
+            "Open a ticket asking the provider to inspect the fabric",
+            "Run a multi-node all-reduce test across the same four nodes",
+            "Double the per-GPU batch so communication is a smaller share",
+            "Restart the job in case it started in a bad state"
+          ],
+          "answer": 1,
+          "explain": "A collective benchmark takes minutes and splits the problem in half: fabric or not. A ticket without evidence waits in a queue, a bigger batch changes the training recipe, and a restart only repeats the same placement.",
+          "reveal": "All-reduce bus bandwidth across the four nodes is 89 GB/s, and every node pair tested separately is between 87 and 90 GB/s. The fabric meets the agreed figure."
+        },
+        {
+          "q": "The fabric looks healthy. What evidence do you gather next?",
+          "options": [
+            "Compute time per rank, before each step's all-reduce",
+            "The loss curve compared with the two-node run",
+            "CPU utilization on the login node",
+            "The provider's status page for the region"
+          ],
+          "answer": 0,
+          "explain": "An all-reduce waits for the slowest rank, so a per-rank breakdown of compute time shows whether one node holds the others back. The loss curve says nothing about speed, and the status page reports large outages, not one slow node.",
+          "reveal": "Ranks 0 to 23 finish compute in about 410 ms. Ranks 24 to 31, all on node n4, take about 590 ms, and the others wait for them every step.",
+          "artifact": {
+            "lang": "text",
+            "code": "rank   node  compute_ms  wait_in_allreduce_ms\n0-7    n1       410           245\n8-15   n2       412           243\n16-23  n3       409           246\n24-31  n4       591            64"
+          }
+        },
+        {
+          "q": "Node n4 computes slower with the same code and data. What do you check on it?",
+          "options": [
+            "The data loader worker count on n4",
+            "GPU temperatures, clocks and throttle reasons on n4",
+            "The NCCL version installed on n4",
+            "Whether n4 has a different CUDA driver than the others"
+          ],
+          "answer": 1,
+          "explain": "Slower compute on identical work is the signature of GPUs running at lower clocks, and heat is the usual reason. The fabric test already cleared networking libraries, and a driver mismatch usually fails or warns at start rather than costing 40 percent quietly.",
+          "reveal": "All eight GPUs on n4 report about 90 degrees C with hardware thermal slowdown active and clocks well below the other nodes. The provider confirms a cooling fault on that rack.",
+          "artifact": {
+            "lang": "text",
+            "code": "node  gpu_temp_C  sm_clock_MHz  clocks_event_reasons\nn1      66          1980          none\nn2      67          1980          none\nn3      65          1980          none\nn4      91          1305          HW Thermal Slowdown"
+          }
+        },
+        {
+          "q": "What is the best response for this run and the next?",
+          "options": [
+            "Lower the GPU power limit on all nodes so they match n4",
+            "Drain n4, continue on three nodes or a replacement, and add a per-node speed check to job start",
+            "Keep running on four nodes, since 65 percent scaling is acceptable",
+            "Move the whole job to another provider immediately"
+          ],
+          "answer": 1,
+          "explain": "Removing the slow node restores full speed on the rest, and a replacement under the provider's terms restores capacity. A short per-node benchmark at job start would have caught it on day one. Throttling everyone to match a fault wastes three healthy nodes.",
+          "reveal": "On three nodes the job runs at about 150,000 tokens per second, faster than on four with n4. The provider swaps n4 within a day after receiving the temperature evidence."
+        }
+      ],
+      "debrief": "Root cause: a rack cooling fault made one node thermally throttle, and because every all-reduce waits for the slowest rank, the whole job ran at that node's pace. The network, the obvious suspect, was healthy, and a fabric test cleared it in minutes. Catch this earlier with a per-node compute benchmark and a collective test at job start, plus GPU clock and temperature monitoring. The general lesson: in synchronous jobs, look for the slowest participant before tuning the whole system."
+    },
+    {
+      "id": "d37-x2",
+      "title": "Design review: capacity for Relay's next quarter",
+      "brief": "Relay needs two things next quarter. The triage pool must expand to a European region with two to four single-GPU replicas, serving 24 hours a day. A larger fine-tune needs 32 GPUs for about four days, with a hard deadline at the end of the quarter. The team has an account with one hyperscaler and an offer from a GPU-focused cloud. You lead the review.",
+      "steps": [
+        {
+          "q": "For the European triage pool, which capacity plan fits best?",
+          "options": [
+            "Reserve baseline replicas in two zones, burst on demand",
+            "Run every replica on spot, since triage is cheap",
+            "Reserve one InfiniBand-connected 8-GPU node for all",
+            "Use on-demand only and raise quota when launches fail"
+          ],
+          "answer": 0,
+          "explain": "A 24-hour serving baseline should not depend on whether a zone has spare GPUs, so reserve it, and burst on demand. Two zones protect against a facility event. Spot drops live traffic when reclaimed, a fabric is wasted on single-GPU replicas, and quota does not create hardware.",
+          "reveal": "The hyperscaler can reserve two GPUs in each of two zones. On-demand launches of the same type succeed most days in one of them."
+        },
+        {
+          "q": "For the four-day, 32-GPU fine-tune, how do you secure capacity?",
+          "options": [
+            "Wait until the week before the deadline and try on-demand",
+            "Book a fixed capacity window a few weeks before the deadline, with slack for a rerun",
+            "Run on spot capacity across whatever zones have it",
+            "Split the job across the two providers to use both offers"
+          ],
+          "answer": 1,
+          "explain": "A fixed window turns a deadline into a calendar entry, and slack covers a failed run. Waiting for on-demand bets the deadline on spare hardware, spot preempts multi-node jobs often, and splitting one synchronous job across providers puts all-reduce on a scale-across link.",
+          "reveal": "The GPU-focused cloud offers a 32-GPU window starting in three weeks. The hyperscaler offers a capacity block in five weeks."
+        },
+        {
+          "q": "The GPU-focused cloud is earlier. What do you require before signing?",
+          "options": [
+            "Their building PUE and a tour of the data hall",
+            "Bus bandwidth evidence, replacement terms, storage speed",
+            "The foundry and process node of their accelerators",
+            "A discount large enough to offset any delivery risk"
+          ],
+          "answer": 1,
+          "explain": "Bus bandwidth decides whether 32 GPUs scale, replacement terms decide whether a failed node costs you the window, and storage throughput decides checkpoint stall. PUE and foundry do not change your job, and a discount does not refund a missed deadline.",
+          "reveal": "They share acceptance results showing 85 to 90 GB/s bus bandwidth across four nodes, a four-hour replacement target, and a parallel file system next to the GPUs."
+        },
+        {
+          "q": "How do you plan checkpoints for the run?",
+          "options": [
+            "Every four hours, synchronously, to local NVMe only",
+            "Hourly and asynchronously, verified in object storage",
+            "Only once, at the end of the run, to save time",
+            "Every ten minutes, synchronously, to object storage"
+          ],
+          "answer": 1,
+          "explain": "Hourly saves cap the loss from a node failure at roughly half an hour of 32 GPUs, asynchronous writes keep stall small, and a durable copy survives losing the node. Local-only saves vanish with the node, end-only saves risk the whole run, and ten-minute synchronous saves stall the job for a large share of every hour."
+        }
+      ],
+      "debrief": "The serving pool and the training run need different capacity. Single-GPU inference needs available GPUs in two zones and fast weights; it does not need a fabric. Synchronous training needs a reserved block, evidence of fabric performance, replacement terms and durable checkpoints. The general lesson: buy capacity for the shape of the workload, and ask for evidence that maps to how your job fails."
+    }
+  ],
+  "uses": [
+    {
+      "when": "A GPU launch fails in your usual zone and a teammate files a quota increase.",
+      "reach": "Read the error code first. Treat resource-pool or insufficient-capacity errors as missing hardware and try other zones, GPU types or a reservation.",
+      "why": "Quota is a permission ceiling; capacity errors mean the zone has nothing to allocate regardless of quota.",
+      "skip": "When the error names a quota and a limit; then the increase request is the right move."
+    },
+    {
+      "when": "A fine-tune with a fixed deadline needs 16 to 64 GPUs for a few days.",
+      "reach": "A fixed-window reservation such as a capacity block, booked with slack, plus a collective test on day one.",
+      "why": "It converts uncertain on-demand availability into a dated commitment and catches a bad node before it costs the window.",
+      "skip": "Small single-GPU experiments that can wait or run anywhere."
+    },
+    {
+      "when": "New serving replicas take minutes to become ready after a scale-up.",
+      "reach": "Time each stage, then move weights to same-region object storage with parallel reads or a local NVMe cache, and keep a warm baseline.",
+      "why": "Weight load time is size divided by throughput, and shared file systems often give one client tens of MB/s.",
+      "skip": "Pools that never scale and restart rarely."
+    },
+    {
+      "when": "Adding nodes to a training job adds little throughput.",
+      "reach": "An `all_reduce_perf` run, the NCCL transport line, and per-rank compute times.",
+      "why": "Synchronous training waits for the slowest rank and the slowest link, so one fault caps the whole job.",
+      "skip": "Single-GPU inference or independent jobs, which do not communicate."
+    },
+    {
+      "when": "Training moves from reserved to spot or preemptible capacity.",
+      "reach": "Shorter checkpoint intervals with asynchronous saves to durable storage, and automatic resume from the newest verified save.",
+      "why": "Each preemption loses about half an interval of work on every GPU.",
+      "skip": "Short jobs that can simply rerun from the start."
+    },
+    {
+      "when": "Leadership asks whether a big capacity announcement means cheaper or easier GPUs soon.",
+      "reach": "Split the figure into announced, contracted, energized and usable, and check facility versus IT megawatts.",
+      "why": "Only accepted, energized capacity reaches a rentable pool, often years after the headline.",
+      "skip": "Decisions inside the next quarter, which depend on what you can reserve today."
+    },
+    {
+      "when": "You are evaluating a GPU cloud contract or a colocation offer.",
+      "reach": "The six-question checklist: availability date, fabric evidence, failure replacement, storage, reservation terms, sharing.",
+      "why": "Each answer maps to a way your job fails or your money is lost.",
+      "skip": "Per-token hosted APIs, where the provider owns all of this and you buy an outcome."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Troubleshoot resource availability errors",
+      "by": "Google Cloud documentation",
+      "kind": "docs",
+      "url": "https://docs.cloud.google.com/compute/docs/resource-error",
+      "why": "Explains pool-exhausted errors, why quota does not guarantee availability, and the moves that help. Read once, keep for the next failed launch."
+    },
+    {
+      "title": "Capacity Blocks for ML",
+      "by": "Amazon EC2 documentation",
+      "kind": "docs",
+      "url": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-capacity-blocks.html",
+      "why": "A concrete example of buying GPU capacity for a future window, with the fine print on cancellation and end times. Fifteen minutes."
+    },
+    {
+      "title": "Performance reported by NCCL tests",
+      "by": "NVIDIA nccl-tests repository",
+      "kind": "repo",
+      "url": "https://github.com/NVIDIA/nccl-tests/blob/master/doc/PERFORMANCE.md",
+      "why": "Defines algorithm and bus bandwidth so you can read an all-reduce result and compare it with a committed figure. Short and precise."
+    },
+    {
+      "title": "AMD Instinct Customer Acceptance Guide",
+      "by": "AMD documentation",
+      "kind": "guide",
+      "url": "https://instinct.docs.amd.com/projects/system-acceptance/en/latest/",
+      "why": "A full acceptance plan from GPU health to multi-node collectives and day-long workloads. Use it as a template for what to demand from any provider."
+    },
+    {
+      "title": "Cold start performance",
+      "by": "Modal documentation",
+      "kind": "docs",
+      "url": "https://modal.com/docs/guide/cold-start",
+      "why": "Separates queueing from initialization and lists the levers, from warm containers to loading weights ahead of time. Ten minutes."
+    },
+    {
+      "title": "Energy and AI",
+      "by": "International Energy Agency",
+      "kind": "guide",
+      "url": "https://www.iea.org/reports/energy-and-ai",
+      "why": "The reference report on data center electricity demand and grid constraints. Read the executive summary to calibrate capacity news."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-compute-cluster",
+      "note": "Your entry says results depend on more than processor count; this day shows how to measure that with scaling logs and per-rank times."
+    },
+    {
+      "id": "concept-scale-up",
+      "note": "You saved that the domain size varies by system; here you use it to decide which work must stay inside it."
+    },
+    {
+      "id": "concept-scale-out",
+      "note": "This day turns your note on non-proportional speedups into a scaling-efficiency table and a test that tells fabric from node faults."
+    },
+    {
+      "id": "concept-scale-across",
+      "note": "You now have a rule for it: independent replicas and failover across sites, never step-by-step synchronization."
+    },
+    {
+      "id": "concept-rdma",
+      "note": "Your warning that an RDMA NIC proves nothing becomes concrete: the NCCL log line that shows a silent socket fallback."
+    },
+    {
+      "id": "concept-interconnect",
+      "note": "The layers block places each interconnect at its boundary so you can compare like with like."
+    },
+    {
+      "id": "concept-compute-networking",
+      "note": "You apply this with all-reduce bus bandwidth, the number to ask a provider for and to check on delivery."
+    },
+    {
+      "id": "concept-cluster-acceptance",
+      "note": "This day gives you an acceptance checklist and a pairwise result to read, so you can refuse a bad node before paying for it."
+    },
+    {
+      "id": "concept-persistent-storage",
+      "note": "Your entry notes storage stalls GPUs; here you compute weight-load and checkpoint times and pick where each lives."
+    },
+    {
+      "id": "concept-watts-energy",
+      "note": "The unit check turns your power-versus-energy note into a habit for reading megawatt claims."
+    },
+    {
+      "id": "concept-pue",
+      "note": "You use it as a building-overhead ratio and stop reading it as a measure of how well GPUs are used."
+    },
+    {
+      "id": "concept-liquid-cooling",
+      "note": "This day links cooling to why the densest GPU systems appear only in some regions."
+    },
+    {
+      "id": "concept-cdu",
+      "note": "You now know where it sits between the rack loop and the facility water, and why it matters when a provider says a hall is ready."
+    },
+    {
+      "id": "concept-ups-backup-power",
+      "note": "You add the practical consequence: zone-level failures still happen, so spread replicas across zones."
+    },
+    {
+      "id": "concept-grid-interconnection",
+      "note": "Time to power explains why new capacity lands in regions you did not choose and why announcements run years ahead."
+    },
+    {
+      "id": "concept-colocation-boundary",
+      "note": "The own, colocate, rent table makes your responsibility question into a decision with lead times and failure ownership."
+    },
+    {
+      "id": "concept-data-center",
+      "note": "You trace one GPU-hour back to the building and know which failures belong to it."
+    },
+    {
+      "id": "concept-data-center-commissioning",
+      "note": "Facility commissioning is the step before energized capacity counts; cluster acceptance comes after."
+    },
+    {
+      "id": "concept-semiconductor-foundry",
+      "note": "This day keeps it as one narrow link in the supply flow, enough to read lead times without a semiconductor primer."
+    },
+    {
+      "id": "concept-advanced-packaging",
+      "note": "You place packaging and HBM as the constraints that can cap accelerator supply even when dies exist."
+    },
+    {
+      "id": "concept-hbm",
+      "note": "Day 36 used it as GPU memory; here it is a supply constraint behind quotas."
+    },
+    {
+      "id": "cloud-capacity",
+      "note": "Your sector entry asks who owns placement and failure recovery; the reservation checklist turns that into contract questions."
+    }
+  ]
+}

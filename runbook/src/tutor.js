@@ -1,6 +1,8 @@
 /* ---------- tutor.js: the sample capability ---------- */
 const Tutor = { sample: null, off: false };
-const TUTOR_RULES = 'You are the tutor inside a thirty-day course on backend and AI systems called the Thirty-Day Backend Runbook. ' +
+const TUTOR_RULES = 'You are the tutor inside the ' + (CUR.title || 'Backend and AI Runbook') + ', a ' + TOTAL + '-day course in ' + PARTS.length + ' parts on backend and AI systems. ' +
+  PARTS.map((p) => p.name + ' (days ' + p.from + ' to ' + p.to + ')' + (p.blurb ? ': ' + p.blurb.replace(/\.?$/, '. ') : '. ')).join('') +
+  (PARTS.length > 1 ? 'In part two the learner wants to know when to apply an idea, in which situation, and with which mature tools, products or standards; also what it costs and how to tell it is working. He does not need research depth. ' : '') +
   'The learner builds AI and agent projects, reads Python, and spends most of his time testing, evaluating and debugging. ' +
   'He wants ideas, mechanisms, tradeoffs and failure signatures so that when something breaks he knows where to look. He does not want to learn to write the code. ' +
   'Answer at concept level, concisely: usually under 180 words. Where it helps, name the tradeoff and what a failure looks like from outside (a status code, a log line, a metric, a trace). ' +

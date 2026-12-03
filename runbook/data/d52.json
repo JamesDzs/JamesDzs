@@ -1,0 +1,1362 @@
+{
+  "id": "d52",
+  "day": 52,
+  "phase": "p9",
+  "title": "LLM observability in practice",
+  "tagline": "Reading an agent run as a trace: spans, sessions, costs, and finding the step that went wrong.",
+  "minutes": 55,
+  "why": "Most of your debugging time on an agent goes into answering one question: what actually happened in this run. A good trace answers it in a minute, with the model call, tool arguments, token counts and cost of every step. A missing or badly shaped trace turns the same question into an afternoon of guessing from log lines and the final reply.",
+  "objectives": [
+    "List what a generation span, a tool span and a retrieval span must record, and name the matching OpenTelemetry GenAI and OpenInference attributes.",
+    "Find the first wrong step in an agent trace and read a latency waterfall to say which span is on the critical path.",
+    "Turn a bad production trace into a regression eval case and attach scores and feedback to traces.",
+    "Choose between a vendor SDK and OpenTelemetry, self-hosted and cloud tracing, and full and redacted prompt capture for a given set of constraints.",
+    "Reconcile a tracing cost dashboard with the provider invoice and explain the gap."
+  ],
+  "lessons": [
+    {
+      "id": "d52-l1",
+      "title": "The trace of an agent run",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Day 7 showed a trace as a tree of timed spans for one request. An agent run needs the same tree with more on each node. A **generation** is a span for one model call, carrying the model, settings, prompt version, input and output tokens and cost. Tool spans, retrieval spans and guardrail spans hang beside it under one root span for the run."
+        },
+        {
+          "t": "p",
+          "text": "Two groupings sit above the trace. A **session** collects the traces of one conversation, so a five-message support thread is five traces with one session id. A **user** id collects every session of one customer. You need both when a complaint arrives as \"the bot has been wrong with me all week\"."
+        },
+        {
+          "t": "compare",
+          "caption": "What each kind of span should carry in Relay",
+          "columns": [
+            "",
+            "Capture",
+            "Answers the question"
+          ],
+          "rows": [
+            [
+              "Root (the run)",
+              "Ticket id, session id, user id, tenant, prompt version, release, outcome, total tokens and cost",
+              "Which run is this, and did it succeed?"
+            ],
+            [
+              "Generation",
+              "Requested and served model, temperature and max tokens, input and output tokens, cost, stop reason",
+              "What did the model see and decide, and what did that cost?"
+            ],
+            [
+              "Tool span",
+              "Tool name, arguments, result or error, duration, MCP server",
+              "Did the action happen, with which arguments?"
+            ],
+            [
+              "Retrieval span",
+              "Query, document ids and scores, candidate counts, reranker scores",
+              "What evidence did the model get?"
+            ],
+            [
+              "Guardrail span",
+              "Rail name, verdict, rule that fired",
+              "Was anything blocked or rewritten?"
+            ],
+            [
+              "Score",
+              "Name, value, source (judge, user, code), trace id",
+              "How good was the run, by whose measure?"
+            ]
+          ],
+          "verdict": "Record anything you will later want to filter or group by on the span itself. A field that lives only in a log line cannot be used to slice traces."
+        },
+        {
+          "t": "code",
+          "lang": "trace",
+          "title": "A healthy Relay run as a span waterfall",
+          "code": "trace 7e1c  invoke_agent relay-reply  ticket=T-60231  prompt=reply@v41\nsession=s_9f2  user=u_4471  status=OK  6,420 ms  in 10,690  out 402  $0.0381\nstart(ms) dur(ms) span                                   tokens in/out  cost\n      0    6420  invoke_agent relay-reply\n      5      38    guardrail input_rail          pass\n     45    1310    chat frontier-model            4,210 / 92     $0.0140\n                      stop=tool_use\n   1360     180    execute_tool lookup_order  {\"order_id\": \"88213\"}  status=ok\n   1545     640    retrieval help_center  (hybrid, top 40 -> 5)\n   1550     210      pgvector query\n   1550     160      postgres fts query\n   1765     410      rerank  40 candidates\n   2190    3950    chat frontier-model            6,480 / 310    $0.0241\n                      stop=end_turn\n   6145     240    guardrail output_rail         pass\n   6390      25    postgres INSERT message",
+          "notes": [
+            "The root span covers 6,420 ms. The two generations take 1,310 + 3,950 = 5,260 ms, so the model is most of the wait and the tools are cheap.",
+            "Tokens add up: 4,210 + 6,480 = 10,690 in and 92 + 310 = 402 out. The second call resends the first call plus the tool and retrieval results.",
+            "Cost uses an illustrative price of $3 per million input tokens and $15 per million output tokens: $0.0140 + $0.0241 = $0.0381.",
+            "The pgvector and full-text queries start at the same moment, so they ran in parallel. The reranker waits for both."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Shared names for the same facts"
+        },
+        {
+          "t": "p",
+          "text": "Two open conventions name these fields so that any backend can read them. The **OpenTelemetry GenAI semantic conventions** use `gen_ai.*` attributes and an operation name such as `chat`, `execute_tool` or `invoke_agent`; they are still marked Development, so names can change. **OpenInference**, from Arize, defines span kinds such as LLM, TOOL, RETRIEVER and AGENT on top of OpenTelemetry spans, and Phoenix reads it natively."
+        },
+        {
+          "t": "compare",
+          "caption": "One fact, two attribute names",
+          "columns": [
+            "",
+            "OpenTelemetry GenAI",
+            "OpenInference"
+          ],
+          "rows": [
+            [
+              "Kind of step",
+              "`gen_ai.operation.name` = `chat`, `execute_tool`, `invoke_agent`",
+              "`openinference.span.kind` = LLM, TOOL, AGENT"
+            ],
+            [
+              "Model",
+              "`gen_ai.request.model`, `gen_ai.response.model`",
+              "`llm.model_name`"
+            ],
+            [
+              "Input tokens",
+              "`gen_ai.usage.input_tokens`",
+              "`llm.token_count.prompt`"
+            ],
+            [
+              "Output tokens",
+              "`gen_ai.usage.output_tokens`",
+              "`llm.token_count.completion`"
+            ],
+            [
+              "Conversation",
+              "`gen_ai.conversation.id`",
+              "`session.id`"
+            ]
+          ],
+          "verdict": "Pick the convention your backend reads best and map the other one at the collector if you must. Mixing both on one span confuses dashboards."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Log lines or structured traces for agent steps",
+          "options": [
+            {
+              "name": "Log line per step",
+              "gain": [
+                "Works with the log stack you already run",
+                "Cheap to add one more field"
+              ],
+              "cost": [
+                "No parent and child structure, so steps from concurrent runs interleave",
+                "Durations, tokens and cost must be summed by hand"
+              ],
+              "choose": "Choose this for a script or prototype with one run at a time."
+            },
+            {
+              "name": "Structured trace with LLM spans",
+              "gain": [
+                "One tree per run, with totals at the root",
+                "Filter and compare runs by prompt version, model or tool"
+              ],
+              "cost": [
+                "Instrumentation to install and keep current",
+                "A tracing backend to run or pay for"
+              ],
+              "choose": "Choose this as soon as runs overlap, call tools, or are debugged by more than one person."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Recording the alias instead of the model that answered",
+          "text": "If the generation records only the alias you requested, a silent provider or gateway fallback is invisible. Record the requested model and the served model, and the LiteLLM route if the gateway chose one. Day 35 explains why the two can differ."
+        },
+        {
+          "t": "check",
+          "q": "A teammate wants to compare reply quality between prompt v41 and v42 next week. Which field must be on every generation span today for that to work?",
+          "options": [
+            "The prompt version that produced the input",
+            "The customer email address",
+            "The full system prompt text",
+            "The HTTP status of the API request"
+          ],
+          "answer": 0,
+          "explain": "Grouping by prompt version is what lets you compare two versions over the same week of traffic. Storing the full text is heavier and still needs a version to group on, and the email address is personal data with no role in the comparison."
+        }
+      ]
+    },
+    {
+      "id": "d52-l2",
+      "title": "Reading traces to debug",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "The final reply is where you notice a failure; it is rarely where the failure starts. Reading a trace means walking forward from the first span until you find the **first wrong step**: the first span whose input was fine and whose output was not. Everything after it is a consequence."
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Read the root: status, duration, total tokens, cost, prompt version, stop reason.",
+            "Count spans by name. Twelve copies of one tool span is a loop, whatever the reply says.",
+            "Walk forward from the first generation. For each step, ask whether its output is right given its input.",
+            "Check the waterfall: which spans are sequential and on the critical path, which ran in parallel.",
+            "Open the same kind of run that went well and put the two side by side."
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "trace",
+          "title": "The same kind of ticket, a day after prompt v42 shipped",
+          "code": "trace 2b8d  invoke_agent relay-reply  ticket=T-60388  prompt=reply@v42\nstatus=OK  15,985 ms  chat spans=13  tool spans=12  in 66,430  out 900  $0.2128\nstart(ms) dur(ms) span                                   tokens in/out  cost\n      0   15985  invoke_agent relay-reply\n      5      38    guardrail input_rail          pass\n     45    1000    chat frontier-model            4,210 / 60     $0.0135\n   1050     170    execute_tool lookup_order  {\"order_id\": \"#88213\"}  -> not_found\n   1225    1000    chat frontier-model            4,360 / 60     $0.0140\n   2230     170    execute_tool lookup_order  {\"order_id\": \"#88213\"}  -> not_found\n   2405    1000    chat frontier-model            4,510 / 60     $0.0144\n   3410     170    execute_tool lookup_order  {\"order_id\": \"#88213\"}  -> not_found\n    ...            (pairs 4 to 11: same arguments, same result, +150 tokens each)\n  13025    1000    chat frontier-model            5,860 / 60     $0.0185\n  14030     170    execute_tool lookup_order  {\"order_id\": \"#88213\"}  -> not_found\n  14205    1500    chat frontier-model            6,010 / 180    $0.0207\n                      stop=end_turn  (harness: tool call limit 12 reached)\n  15710     240    guardrail output_rail         pass\n  15955      25    postgres INSERT message",
+          "notes": [
+            "Thirteen generations and twelve tool spans, against two and one in the healthy run. The span count alone says loop.",
+            "The argument is `#88213` with a hash sign. The tool returns `not_found` without saying why, so the model has nothing to change.",
+            "Each pair adds about 150 tokens of history. Input sums to 66,430 tokens and the run costs $0.2128, about 5.6 times the healthy run.",
+            "The reply still passed the output rail and the root status is OK. Only the shape of the trace shows the failure."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Good run next to bad run",
+          "columns": [
+            "",
+            "T-60231, prompt v41",
+            "T-60388, prompt v42"
+          ],
+          "rows": [
+            [
+              "Duration",
+              "6.4 s",
+              "16.0 s"
+            ],
+            [
+              "Generations and tool calls",
+              "2 and 1",
+              "13 and 12"
+            ],
+            [
+              "Input tokens",
+              "10,690",
+              "66,430"
+            ],
+            [
+              "Cost",
+              "$0.038",
+              "$0.213"
+            ],
+            [
+              "`lookup_order` argument",
+              "`88213`",
+              "`#88213`"
+            ],
+            [
+              "How it stopped",
+              "Model ended its turn",
+              "Harness tool call limit"
+            ]
+          ],
+          "verdict": "The row that differs first in time is the candidate cause. Here it is the argument, and every other difference follows from it."
+        },
+        {
+          "t": "h",
+          "text": "The latency waterfall"
+        },
+        {
+          "t": "p",
+          "text": "Durations of sequential spans add up; parallel children overlap and only the slowest counts. So when a run is slow, find the spans on the critical path and ignore the rest. In the healthy trace the full-text query is faster than pgvector, and making it faster would save nothing because the reranker waits for the slower of the two."
+        },
+        {
+          "t": "p",
+          "text": "One span taking most of the time is the easy case. If a retrieval span takes 3.6 of 6.6 seconds, open its children: often one child, such as a reranker scoring 200 candidates instead of 40, holds almost all of it. Without child spans you only know that retrieval is slow, the case day 7 called a trace with holes."
+        },
+        {
+          "t": "h",
+          "text": "Filtering by metadata"
+        },
+        {
+          "t": "p",
+          "text": "You rarely find the bad trace by scrolling. You find it with filters that exist only if you recorded the fields: prompt version, served model, tool name with error status, tenant, tool calls per run above a limit, input tokens above a limit, score below a threshold. Langfuse, Phoenix, Braintrust and LangSmith all filter on trace attributes; the tool cannot invent a field you never sent."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The same tool call twelve times",
+          "text": "Compare the arguments of the repeated calls. Identical arguments mean the tool result gave the model nothing to act on: fix the error text or normalize the input in the tool. Changing arguments mean the model is searching, so look at what it was trying to find. Either way, a harness limit on identical calls turns a slow, expensive loop into a fast escalation."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Debugging from the final reply",
+          "text": "The reply in T-60388 was polite and plausible: it said a teammate would follow up. A judge reading only the reply would pass it. The cost, the latency and the customer delay are visible only in the spans."
+        },
+        {
+          "t": "check",
+          "q": "In trace 2b8d, which span is the first wrong step?",
+          "options": [
+            "The first `lookup_order` call, with the argument `#88213`",
+            "The twelfth `lookup_order` call, when the harness limit fired",
+            "The final generation, which promised a follow-up",
+            "The output guardrail, which let the reply through"
+          ],
+          "answer": 0,
+          "explain": "The first call carried a malformed argument and every later span follows from it. The twelfth call and the final reply are consequences. The guardrail did its job, since the reply contains nothing unsafe."
+        },
+        {
+          "t": "reveal",
+          "prompt": "The v42 diff adds one sentence to the system prompt. Before opening it, what kind of sentence would you expect, given the trace?",
+          "answer": "Something that changes how the model copies the order number, such as \"quote the order number exactly as the customer wrote it\". The customer typed `#88213`, the model passed it through, and the tool only accepts digits."
+        }
+      ]
+    },
+    {
+      "id": "d52-l3",
+      "title": "From traces to metrics, alerts and datasets",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A single trace explains one run. Aggregated over thousands of runs, the same spans give you the metrics you alert on and the cases you evaluate on. The aggregation only works if every trace carries the same fields, which is why lesson one insisted on them."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Relay reply agent, 7 days, grouped by prompt version from traces",
+          "code": "prompt  runs   resolved  total cost  cost/run  cost/resolved  tool err  p95   tools/run\nv41    9,800    8,330    $392.00     $0.040    $0.047          1.2%    8.1 s    2.3\nv42    9,600    7,680  $1,056.00     $0.110    $0.138          9.8%   14.6 s    6.9\n\nresolved rate   v41 85.0%   v42 80.0%\nthumbs-down     v41 2.1%    v42 4.4%   (share of runs with user feedback = down)\nTTFT p50        v41 0.9 s   v42 0.9 s  (time to first streamed token of the final reply)",
+          "notes": [
+            "Cost per resolved ticket is total cost divided by resolved runs: 392 / 8,330 and 1,056 / 7,680. It rose about three times while cost per call barely moved.",
+            "Tool error rate and tool calls per run move together. That pairing points at a tool loop before you open one trace.",
+            "Time to first token is flat, so the model endpoint is not slower. The extra time is extra steps."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Three metrics earn a dashboard and an alert for an agent. **Cost per resolved task** catches loops and bloated context that cost per call hides. **Error rate by tool** points at the MCP server or the argument format that broke. **Time to first token**, for streamed replies, separates a slow model from a slow agent."
+        },
+        {
+          "t": "h",
+          "text": "Scores and feedback on traces"
+        },
+        {
+          "t": "p",
+          "text": "A **score** is a value attached to a trace or span id: a judge verdict, a code check, a reviewer label or a user thumbs-down. Langfuse runs LLM-as-a-judge evaluators on live traces and takes scores through its SDK; Braintrust calls the same idea online scoring. Once scores and prompt versions share the trace, \"the score dropped on v42 only\" is a filter, not an investigation."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Trace everything or sample",
+          "options": [
+            {
+              "name": "Keep every trace",
+              "gain": [
+                "Every complaint has a trace to open",
+                "Totals and rare failures are exact"
+              ],
+              "cost": [
+                "Storage and ingestion cost grow with traffic",
+                "More personal data held"
+              ],
+              "choose": "Choose this at low volume, or for a short window after a risky release."
+            },
+            {
+              "name": "Head sampling",
+              "gain": [
+                "Simple, one setting such as `LANGFUSE_SAMPLE_RATE`",
+                "Cost falls in proportion"
+              ],
+              "cost": [
+                "The keep or drop decision is made when the trace starts, before anyone knows it will fail",
+                "Totals from traces must be scaled up"
+              ],
+              "choose": "Choose this for high volume where failures are common enough to appear in a sample."
+            },
+            {
+              "name": "Keep failures, sample the rest",
+              "gain": [
+                "Every error, loop and low score is kept",
+                "Volume stays bounded"
+              ],
+              "cost": [
+                "The decision waits for the whole trace, which needs a collector that buffers spans",
+                "More moving parts to operate"
+              ],
+              "choose": "Choose this when rare failures matter most, as with refunds."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Money from sampled traces",
+          "text": "If traces are sampled at 30 percent, a cost dashboard built from traces shows about 30 percent of the spend. Compute money and volume from an unsampled source, such as the LiteLLM gateway spend log, and use traces to explain the numbers."
+        },
+        {
+          "t": "flow",
+          "title": "From a bad trace to a regression case",
+          "steps": [
+            {
+              "actor": "Alert",
+              "label": "Cost per resolved ticket for v42 crosses its threshold",
+              "detail": "The alert links to traces filtered by prompt version and tool calls per run.",
+              "fail": "Alerts that link to a dashboard instead of traces leave you searching."
+            },
+            {
+              "actor": "Engineer",
+              "label": "Opens one trace and finds the first wrong step",
+              "detail": "The first `lookup_order` call with `#88213`."
+            },
+            {
+              "actor": "Engineer",
+              "label": "Saves the input and tool results as a case",
+              "detail": "Langfuse can add a trace to a dataset; Braintrust turns logged spans into dataset rows. Keep the source trace id on the case.",
+              "fail": "A case copied without the tool results cannot reproduce the run offline."
+            },
+            {
+              "actor": "Engineer",
+              "label": "Writes the expected outcome",
+              "detail": "The order is found on the first call and the reply gives its status. Day 53 covers grading the end state."
+            },
+            {
+              "actor": "Eval harness",
+              "label": "Runs the case every night and in CI",
+              "detail": "The case fails on v42 and passes once the tool strips the hash sign.",
+              "fail": "A case that passes on the broken version tests nothing; run it against the bad version first."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The cost dashboard disagrees with the provider invoice",
+          "text": "List what each side counts. Traces may be sampled, may miss calls made outside instrumentation, may price with a stale table, and may count cached tokens twice when the usage sent contains overlapping buckets, as Langfuse documents. Reconcile one day against the gateway log first, then by model, then by day."
+        },
+        {
+          "t": "check",
+          "q": "Relay samples 20 percent of traces at the start of each trace. A rare refund failure occurs in about 1 of every 2,000 runs. What happens to those failures in the tracing backend?",
+          "options": [
+            "About four in five are never recorded at all",
+            "All of them are kept because they end in an error",
+            "They are kept but have no token counts",
+            "They are recorded twice, once per retry"
+          ],
+          "answer": 0,
+          "explain": "Head sampling decides before the run starts, so an error later in the run cannot rescue the trace. Keeping every failure needs a decision made after the trace ends, which is what tail-based sampling in a collector does."
+        }
+      ]
+    },
+    {
+      "id": "d52-l4",
+      "title": "Tools and operating concerns",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Tracing for LLM systems is a crowded market built on a few shared standards. The decisions that last are where the spans are produced, where they are stored, and what content they carry. The product choice matters less than those three, because a standard instrumentation layer lets you change products later."
+        },
+        {
+          "t": "compare",
+          "caption": "Four tracing products, by documented scope",
+          "columns": [
+            "",
+            "What it covers",
+            "How spans arrive",
+            "Where it runs"
+          ],
+          "rows": [
+            [
+              "Langfuse",
+              "Traces, sessions, prompt management, scores, datasets, experiments",
+              "SDKs built on OpenTelemetry; accepts OTLP",
+              "Open source and self-hostable with Docker; also a cloud service"
+            ],
+            [
+              "Arize Phoenix",
+              "Traces, evaluators, datasets, experiments, prompts",
+              "Built on OpenTelemetry, with OpenInference instrumentation",
+              "Free to self-host with Docker or Kubernetes"
+            ],
+            [
+              "Braintrust",
+              "Logs and traces, online scoring, datasets, experiments, CI comparisons",
+              "Braintrust SDKs and integrations",
+              "Cloud; Enterprise can run the data plane in its own cloud"
+            ],
+            [
+              "LangSmith",
+              "Tracing, evaluation and datasets from the LangChain team",
+              "Its own SDK, plus an OpenTelemetry endpoint",
+              "Cloud, or a self-hosted deployment"
+            ]
+          ],
+          "verdict": "Compare them on your own workflow: capture a failure, find it, turn it into a case, compare a change. Every one of them can show a trace; they differ in how they fit the rest."
+        },
+        {
+          "t": "layers",
+          "title": "Relay tracing pipeline, top to bottom",
+          "layers": [
+            {
+              "name": "Instrumentation",
+              "role": "OpenInference or OpenTelemetry instrumentors for the LLM client, LangGraph and the MCP client create spans automatically; a few manual spans wrap Relay-specific steps.",
+              "breaks": "A new library or a direct HTTP call bypasses instrumentation and leaves a gap in the tree."
+            },
+            {
+              "name": "SDK and span processor",
+              "role": "Batches spans, applies the sampler and masking, and exports over OTLP.",
+              "breaks": "A short-lived job exits before the batch is flushed and its traces never arrive."
+            },
+            {
+              "name": "Collector (optional)",
+              "role": "Receives OTLP, redacts, applies tail sampling, and sends copies to more than one backend.",
+              "breaks": "Buffer limits drop spans under load, and dropped spans look like missing children."
+            },
+            {
+              "name": "Tracing backend",
+              "role": "Langfuse stores traces, scores and prompt versions and runs judges on samples.",
+              "breaks": "Ingestion lag or a full disk delays traces by minutes, so the newest runs look absent."
+            },
+            {
+              "name": "Warehouse",
+              "role": "Exported traces and scores join tickets and refunds in BigQuery for long-term analysis.",
+              "breaks": "Copies of raw prompts in the warehouse escape the retention rule set in the backend."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "A vendor SDK or OpenTelemetry",
+          "options": [
+            {
+              "name": "Vendor SDK",
+              "gain": [
+                "Fastest setup, with decorators and framework hooks",
+                "Product features such as prompt linking work out of the box"
+              ],
+              "cost": [
+                "Spans shaped for one backend",
+                "Switching products means re-instrumenting"
+              ],
+              "choose": "Choose this for one team, one backend, and a need to see traces this week."
+            },
+            {
+              "name": "OpenTelemetry with shared conventions",
+              "gain": [
+                "One instrumentation layer for every backend",
+                "LLM spans join the HTTP, database and queue spans from day 7"
+              ],
+              "cost": [
+                "Conventions still marked Development and changing",
+                "Some product features need vendor-specific attributes"
+              ],
+              "choose": "Choose this when traces must reach more than one backend or must outlive the current product choice."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Self-hosted or cloud tracing",
+          "options": [
+            {
+              "name": "Self-hosted",
+              "gain": [
+                "Prompts and tool results stay in your account",
+                "No per-event bill"
+              ],
+              "cost": [
+                "You run its databases, upgrades and backups; self-hosted Langfuse needs Postgres, ClickHouse, Redis and blob storage",
+                "Price tables and features lag until you upgrade"
+              ],
+              "choose": "Choose this when content must not leave your cloud and someone owns the service."
+            },
+            {
+              "name": "Cloud",
+              "gain": [
+                "Nothing to operate",
+                "New features arrive without upgrades"
+              ],
+              "cost": [
+                "Customer text crosses to a vendor, which needs a data agreement",
+                "Cost grows with event volume"
+              ],
+              "choose": "Choose this when redacted traces are acceptable to send and nobody has time to run storage."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Personal data, retention and cost"
+        },
+        {
+          "t": "p",
+          "text": "A Relay trace holds what customers typed, their order details and help-center text. The OpenTelemetry GenAI conventions do not capture message content by default; you opt in. Langfuse masking functions redact inside your application before export, while collector-side redaction happens after data has left it."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Store full prompts or redact them",
+          "options": [
+            {
+              "name": "Full content",
+              "gain": [
+                "Any run can be replayed and turned into a case",
+                "Judges can score the real text"
+              ],
+              "cost": [
+                "Personal data in another system, with its own access and deletion duties",
+                "Storage grows with every resent history"
+              ],
+              "choose": "Choose this in development and in short, access-controlled windows in production."
+            },
+            {
+              "name": "Redact before export",
+              "gain": [
+                "Structure, tokens and tool names survive",
+                "Most debugging still works"
+              ],
+              "cost": [
+                "Regex and classifiers miss some data and mangle some text",
+                "Redacted cases are harder to replay"
+              ],
+              "choose": "Choose this as the production default for customer-facing agents."
+            },
+            {
+              "name": "Metadata only",
+              "gain": [
+                "Smallest privacy footprint",
+                "Cheap to keep for a long time"
+              ],
+              "cost": [
+                "Cannot see what the model saw",
+                "Turning a failure into a case needs another source"
+              ],
+              "choose": "Choose this for regulated data, paired with a consented replay path for chosen cases."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A trace is missing its child spans after work crosses a queue",
+          "text": "The API span ends at `queue publish` and the triage worker shows up as a separate root trace. The trace context was not written into the message headers, so the worker started a new trace. Inject the context on publish and extract it on consume; for Temporal workflows, use its OpenTelemetry interceptor so activities join the run."
+        },
+        {
+          "t": "check",
+          "q": "Legal requires that customer text never leaves Relay's cloud account, and the team already runs Postgres and Kubernetes. Which setup fits?",
+          "options": [
+            "Self-host a tracing backend inside the account",
+            "Use a cloud tracing service with redaction on",
+            "Write traces to log files on each pod",
+            "Send only sampled traces to the cloud service"
+          ],
+          "answer": 0,
+          "explain": "Only a backend inside the account satisfies the rule for full content. Redaction and sampling reduce what leaves but still send customer text when they miss something. Log files on pods lose the trace structure and vanish with the pod."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "The same tool call repeats twelve times in one run, then the agent gives up politely",
+      "causes": [
+        "The tool error gives the model nothing to change",
+        "A prompt change altered the argument format"
+      ],
+      "look": "The arguments of the repeated tool spans and the result text of the first one.",
+      "confirm": "All calls carry identical arguments and receive the same unhelpful error.",
+      "fix": "Make the error say what is wrong, normalize input inside the tool, and stop after two identical failures. The loop guard trades a few false escalations for bounded cost."
+    },
+    {
+      "symptom": "A trace is missing its child spans after work crosses a queue",
+      "causes": [
+        "Trace context not injected into message headers",
+        "Worker instrumentation not installed"
+      ],
+      "look": "The message headers on the queue and the root span of the worker trace.",
+      "confirm": "The worker trace has no parent and no `traceparent` header arrived with the message.",
+      "fix": "Inject context on publish and extract on consume, or use the Temporal tracing interceptor. Long fan-out jobs may need span links instead of one parent."
+    },
+    {
+      "symptom": "The cost dashboard disagrees with the provider invoice",
+      "causes": [
+        "Traces are sampled",
+        "Cached tokens counted in two overlapping usage buckets",
+        "Calls made outside instrumentation",
+        "Stale or missing price definitions"
+      ],
+      "look": "One day of spend by model from the gateway log next to the same day from traces.",
+      "confirm": "The gap matches the sample rate, the cached token volume, or a model with no price.",
+      "fix": "Report money from the gateway or invoice and use traces to explain it; send usage as non-overlapping buckets."
+    },
+    {
+      "symptom": "One retrieval span accounts for most of the latency",
+      "causes": [
+        "Reranker scoring too many candidates",
+        "A vector query without a usable index",
+        "Sequential calls that could run in parallel"
+      ],
+      "look": "The child spans of the retrieval span and their start times.",
+      "confirm": "One child holds almost all of the duration, such as a rerank over 200 candidates.",
+      "fix": "Cut the candidate count or fix the slow child. Fewer candidates can lower recall, so check retrieval quality after the change."
+    },
+    {
+      "symptom": "A score drops on exactly one prompt version",
+      "causes": [
+        "The version changed behavior on one task type",
+        "The judge reacts to a new wording"
+      ],
+      "look": "Low-scoring traces filtered by that prompt version, next to the same ticket types on the previous version.",
+      "confirm": "A shared pattern in the first wrong step of the low scorers, absent in the previous version.",
+      "fix": "Fix or roll back the version and add the pattern as eval cases. Read a few to rule out the judge first."
+    },
+    {
+      "symptom": "Traces from the nightly batch job never appear",
+      "causes": [
+        "The process exits before the SDK flushes its batch",
+        "Sample rate set to zero in that environment"
+      ],
+      "look": "Whether the job calls flush or shutdown before exiting, and its environment variables.",
+      "confirm": "Adding an explicit flush makes the traces appear.",
+      "fix": "Flush on exit. The cost is a second or two of shutdown time."
+    },
+    {
+      "symptom": "Triage model generations show tokens but no cost",
+      "causes": [
+        "No price definition for the self-served 8B model",
+        "The model name on the span does not match the price table pattern"
+      ],
+      "look": "The model name recorded on the span and the backend model and price settings.",
+      "confirm": "The span model name matches no defined model.",
+      "fix": "Define an internal cost per token from GPU-hours, or ingest cost directly. Day 36 shows how to estimate it."
+    },
+    {
+      "symptom": "Customer addresses appear in traces that should be redacted",
+      "causes": [
+        "A new tool returns fields the mask does not cover",
+        "Redaction set in the collector but one service exports directly"
+      ],
+      "look": "Which service and span attribute holds the address, and its export path.",
+      "confirm": "The span came from an exporter that bypasses the masking step.",
+      "fix": "Mask in the SDK for every service and delete the leaked spans. Wider masking can hide fields you need for debugging."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Trace",
+      "def": "The tree of spans for one unit of work, such as one agent run, sharing a trace id."
+    },
+    {
+      "term": "Span",
+      "def": "One timed operation inside a trace, with a parent, a status and attributes."
+    },
+    {
+      "term": "Generation",
+      "def": "A span for one model call, carrying the model, settings, tokens, cost and usually the input and output. Langfuse uses this name."
+    },
+    {
+      "term": "Session",
+      "def": "A group of traces from one conversation or thread, joined by a session id."
+    },
+    {
+      "term": "Semantic conventions",
+      "def": "Agreed attribute names and values for spans, so that any backend reads them the same way. OpenTelemetry publishes them, including a GenAI set."
+    },
+    {
+      "term": "OpenInference",
+      "def": "A set of conventions and instrumentors from Arize that define AI span kinds and attributes on top of OpenTelemetry spans."
+    },
+    {
+      "term": "OTLP",
+      "def": "The OpenTelemetry protocol used to send spans, metrics and logs from an application to a collector or backend."
+    },
+    {
+      "term": "Head sampling",
+      "def": "Deciding whether to keep a trace when it starts, before its outcome is known."
+    },
+    {
+      "term": "Tail sampling",
+      "def": "Deciding whether to keep a trace after all its spans arrive, so errors and slow traces can always be kept. Needs a buffering collector."
+    },
+    {
+      "term": "Score",
+      "def": "A value attached to a trace or span: a judge verdict, a code check, a reviewer label or user feedback."
+    },
+    {
+      "term": "First wrong step",
+      "def": "The earliest span whose input was correct and whose output was not. Later failures in the run are its consequences."
+    },
+    {
+      "term": "Time to first token",
+      "def": "The delay between sending a model request and receiving the first streamed token of the reply."
+    },
+    {
+      "term": "Masking",
+      "def": "Removing or replacing sensitive values in span content before it is stored or exported."
+    },
+    {
+      "term": "Cost per resolved task",
+      "def": "Total model and tool spend divided by tasks that reached a good outcome. Catches waste that cost per call hides."
+    }
+  ],
+  "apply": {
+    "title": "Trace one run of your own agent end to end",
+    "minutes": 20,
+    "steps": [
+      "Install Phoenix or Langfuse locally with Docker, or use a free cloud project, and turn on the instrumentor for the LLM client your project uses.",
+      "Run one task and open its trace. Check that every model call shows model, input and output tokens, and that tool calls show their arguments.",
+      "Add a prompt version and a session id to the root span, rerun, and filter traces by that version.",
+      "Sum the input tokens of every generation in the run and compare the total with what your provider reports for the same call.",
+      "Pick one run that went wrong, write down its first wrong step, and save its input and tool results as an eval case."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d52-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "tracing",
+        "logs-vs-traces"
+      ],
+      "diagnostic": true,
+      "q": "Agent runs overlap on several workers, and each step writes a log line with a timestamp. What does a structured trace give you that these log lines cannot?",
+      "options": [
+        "A parent and child tree tying every step to its run",
+        "Exact token counts for each model call",
+        "The model's hidden reasoning at each step",
+        "Automatic quality scores for every reply"
+      ],
+      "answer": 0,
+      "explain": "The trace id and parent links let you group interleaved steps into runs and sum their durations and cost. Token counts can go in log lines too, so they are not the difference. No trace exposes hidden reasoning, and quality scores need an evaluator.",
+      "why": [
+        "",
+        "A log line can carry token counts just as well as a span can.",
+        "A trace records observable calls and results, never internal model reasoning.",
+        "Scores come from evaluators or people; tracing alone does not grade anything."
+      ]
+    },
+    {
+      "id": "d52-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "latency-waterfall",
+        "retrieval"
+      ],
+      "context": "Relay replies got slower this week. One slow trace:",
+      "artifact": {
+        "lang": "trace",
+        "code": "trace 91c4  invoke_agent relay-reply  6,620 ms\nstart(ms) dur(ms) span\n      0    6620  invoke_agent relay-reply\n     45    1290    chat frontier-model      4,180 / 88\n   1340     175    execute_tool lookup_order\n   1520    3640    retrieval help_center\n   1525     190      pgvector query\n   1525     150      postgres fts query\n   1720    3430      rerank  200 candidates\n   5165    1420    chat frontier-model      6,350 / 290\n   6590      25    postgres INSERT message"
+      },
+      "q": "What do you investigate first?",
+      "options": [
+        "Why the reranker now scores 200 candidates",
+        "Whether the frontier model got slower this week",
+        "Whether pgvector needs a better index",
+        "Whether `lookup_order` should be cached"
+      ],
+      "answer": 0,
+      "explain": "The rerank child takes 3,430 of the 3,640 ms retrieval span, which is more than half the run. The healthy runs reranked 40 candidates, so a configuration change is the likely cause. The model calls and the vector query are short and not worth chasing first.",
+      "why": [
+        "",
+        "The two generations take 2.7 seconds together, a normal share for this agent.",
+        "The pgvector query takes 190 ms; speeding it up saves almost nothing.",
+        "The tool span takes 175 ms and is off the slow part of the path."
+      ]
+    },
+    {
+      "id": "d52-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "cost-tracking",
+        "reconciliation"
+      ],
+      "context": "After Relay turned on provider prompt caching, the Langfuse cost dashboard runs about 38 percent above the provider invoice. The integration sends usage with `input` set to the provider's total input count and a separate `cached_input` count. Before caching, the two agreed within 1 percent.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "Cached tokens are counted in two overlapping buckets",
+        "Traces are sampled, so the dashboard misses calls",
+        "The provider bills cached tokens at the full price",
+        "Retries are traced twice and billed once"
+      ],
+      "answer": 0,
+      "explain": "Langfuse expects usage buckets that do not overlap. A total input count that already includes cached tokens, plus a separate cached count, prices those tokens twice. Sampling would make the dashboard lower than the invoice, not higher.",
+      "why": [
+        "",
+        "Sampling drops calls, which pushes the dashboard below the invoice.",
+        "If the provider billed caching at full price, the invoice would rise too and the two would still agree.",
+        "Nothing changed in retries when caching was turned on, and the gap started then."
+      ]
+    },
+    {
+      "id": "d52-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "opentelemetry",
+        "vendor-sdk"
+      ],
+      "context": "Relay's platform team already sends HTTP, Postgres and Kafka spans over OpenTelemetry to their APM tool. The AI team wants LLM spans in Langfuse, and both teams want one trace per ticket.",
+      "q": "Which instrumentation approach fits?",
+      "options": [
+        "OpenTelemetry instrumentation with GenAI attributes, exported over OTLP to both",
+        "The Langfuse decorator SDK alone, with no OpenTelemetry context",
+        "Log lines with a ticket id, joined later in BigQuery",
+        "Separate vendor SDKs for each team, compared by timestamp"
+      ],
+      "answer": 0,
+      "explain": "One OpenTelemetry context lets LLM spans and infrastructure spans share a trace id, and an exporter or collector can send copies to both backends. A standalone SDK path would break the single trace, and joining by timestamp or ticket id rebuilds the structure by hand.",
+      "why": [
+        "",
+        "A separate context would give the AI spans their own trace ids, splitting each ticket in two.",
+        "Joining logs in a warehouse loses the parent and child structure and arrives hours late.",
+        "Timestamps cannot reliably match spans from concurrent runs."
+      ]
+    },
+    {
+      "id": "d52-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "prompt-version",
+        "scores"
+      ],
+      "context": "The nightly judge score on Relay's live sample fell from 0.86 to 0.79. Model, tools and retrieval are unchanged.",
+      "artifact": {
+        "lang": "text",
+        "title": "Judge score on sampled traces, Tue to Thu",
+        "code": "prompt  share of traffic  scored traces  mean score\nv41     50%               1,210          0.86\nv42     50%               1,190          0.72\nall     100%              2,400          0.79"
+      },
+      "q": "What is the best next step?",
+      "options": [
+        "Filter v42 traces with low scores and find their first wrong step",
+        "Roll back the model to last month's version",
+        "Retrain the judge on this week's traffic",
+        "Raise the sample rate to 100 percent and wait a week"
+      ],
+      "answer": 0,
+      "explain": "The drop sits on one prompt version, so the cause is in what v42 changed. Reading its low scorers against the same ticket types on v41 finds the pattern, and a few reads also rule out a judge quirk. The model did not change, and waiting adds data without an explanation.",
+      "why": [
+        "",
+        "The model is unchanged and v41 still scores 0.86 on it.",
+        "Nothing shows the judge is wrong yet; read traces before touching the instrument.",
+        "More data of the same kind will not say why v42 scores lower."
+      ]
+    },
+    {
+      "id": "d52-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "redaction",
+        "personal-data"
+      ],
+      "context": "Relay is adding EU customers. Their messages include names, addresses and order details. The team debugs from Langfuse cloud traces daily and builds eval cases from them.",
+      "q": "Which capture policy fits best?",
+      "options": [
+        "Mask personal fields in the SDK before export and keep structure, tokens and tool names",
+        "Store full content and rely on the vendor's access controls",
+        "Store only span names and durations, with no attributes",
+        "Redact in the vendor UI after ingestion when someone asks"
+      ],
+      "answer": 0,
+      "explain": "Masking before export keeps personal data out of the vendor while leaving the spans debuggable. Full content puts EU personal data in another system, metadata only makes daily debugging and case building very hard, and redacting after ingestion means the data already left.",
+      "why": [
+        "",
+        "Access controls do not change that the data now sits in a third system with its own duties.",
+        "Without tokens, tool names or arguments, the traces stop answering debugging questions.",
+        "Redacting after ingestion means the personal data already crossed to the vendor."
+      ]
+    },
+    {
+      "id": "d52-q07",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "context-propagation",
+        "queues"
+      ],
+      "context": "For tickets triaged by Relay's worker fleet, the API trace ends at `queue publish triage`. The triage work, including the vLLM call, appears in Langfuse as separate traces with no parent, created about 200 ms later.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "The trace context was not carried in the queue message headers",
+        "The worker samples traces at a lower rate than the API",
+        "The vLLM server does not support OpenTelemetry",
+        "The Langfuse backend is ingesting worker spans late"
+      ],
+      "answer": 0,
+      "explain": "The worker traces exist, so instrumentation and ingestion work. They have no parent because the consumer found no trace context in the message and started a new trace. Injecting context on publish and extracting it on consume joins them.",
+      "why": [
+        "",
+        "Sampling would drop worker traces, not create unparented ones.",
+        "The vLLM call is a client span made by the worker; the server does not need to emit anything.",
+        "Late ingestion delays spans but keeps their parent ids."
+      ]
+    },
+    {
+      "id": "d52-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "span-attributes",
+        "generation"
+      ],
+      "q": "Which of these belong on every generation span in Relay? Select all that apply.",
+      "options": [
+        "The model that actually served the call",
+        "Input and output token counts",
+        "The prompt version used",
+        "Sampling settings such as temperature",
+        "The provider API key used for the call",
+        "The customer's card number from the order"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "explain": "Served model, tokens, prompt version and settings are what you filter, sum and compare on. The API key is a secret and must never be in telemetry, and card numbers are payment data that should not reach the model at all, let alone a trace."
+    },
+    {
+      "id": "d52-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "eval-cases",
+        "datasets"
+      ],
+      "q": "Put the steps of turning a bad production run into a regression case in order.",
+      "items": [
+        "Find the trace through an alert or a filter on scores or tool calls",
+        "Locate the first wrong step in the trace",
+        "Save the input and tool results as a case, with the source trace id",
+        "Write the expected outcome for the case",
+        "Confirm the case fails on the bad version before it joins the nightly set"
+      ],
+      "explain": "You need the first wrong step before you know what the case should test. The case keeps the tool results so it can run offline. Running it against the broken version proves it can catch the failure; a case that passes on the bad version tests nothing."
+    },
+    {
+      "id": "d52-q10",
+      "type": "match",
+      "level": 3,
+      "tags": [
+        "diagnosis",
+        "tracing"
+      ],
+      "q": "Match each observation to its most likely cause.",
+      "pairs": [
+        [
+          "Twelve identical tool spans in one run",
+          "The tool error gives the model nothing to change"
+        ],
+        [
+          "Worker spans appear as separate unparented traces",
+          "Trace context missing from queue message headers"
+        ],
+        [
+          "Dashboard cost above invoice since caching",
+          "Overlapping usage buckets count cached tokens twice"
+        ],
+        [
+          "No traces at all from a nightly script",
+          "The process exits before the SDK flushes"
+        ],
+        [
+          "Triage spans show tokens but no cost",
+          "No price definition for the self-served model"
+        ]
+      ],
+      "explain": "Each symptom points at a different part of the pipeline: the agent loop, context propagation, usage reporting, the exporter, and the backend price table. Asking which layer could produce the pattern comes before reading any reply."
+    },
+    {
+      "id": "d52-q11",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "trace-comparison",
+        "first-wrong-step"
+      ],
+      "context": "Since prompt v42 shipped, Relay's order-status tickets take about 16 seconds instead of 6 and cost about five times more. Replies look polite and the output guardrail passes them.",
+      "q": "Describe how you would find the cause from traces and what you would add so it cannot return silently.",
+      "rubric": [
+        "Groups runs by prompt version and compares a good and bad run of the same ticket type",
+        "Counts spans and notices repeated tool calls instead of reading only the reply",
+        "Finds the first wrong step, here the malformed `lookup_order` argument",
+        "Proposes a fix in the tool or prompt plus a loop guard",
+        "Adds an eval case from the trace and an alert on tool calls or cost per resolved task"
+      ],
+      "model": "I would filter order-status traces by prompt version and open one v41 and one v42 run side by side. The v42 run shows a dozen identical `lookup_order` spans with `#88213`, each returning not_found, so the first wrong step is the argument format. I would make the tool strip the hash and return a clear error, add a limit on identical tool calls, save that trace as an eval case that fails on v42, and alert on tool calls per run and cost per resolved ticket."
+    },
+    {
+      "id": "d52-q12",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "sampling",
+        "tail-sampling"
+      ],
+      "context": "Relay now handles about 300,000 runs a day. Storing every trace is too expensive. Refund failures are rare, about one in 2,000 runs, and each one must be investigable.",
+      "q": "Which sampling setup fits?",
+      "options": [
+        "Tail sampling that keeps every failure and samples the rest",
+        "Head sampling of 10 percent at the start of each run",
+        "Full traces for refund tickets, and none for others",
+        "Full traces one day a week, and none on other days"
+      ],
+      "answer": 0,
+      "explain": "Rare failures must be kept, which needs a decision made after the outcome is known, as tail sampling in a collector does. Head sampling at 10 percent drops nine in ten refund failures. Keeping only refund tickets blinds you to every other failure, and one day a week misses six days of incidents.",
+      "why": [
+        "",
+        "Nine in ten rare failures would be discarded before anyone knew they failed.",
+        "Failures outside refunds would have no traces at all.",
+        "An incident on any other day would have nothing to open."
+      ]
+    }
+  ],
+  "drills": [
+    {
+      "id": "d52-x1",
+      "title": "Order-status replies got slow and expensive overnight",
+      "brief": "Tuesday morning, support leads report that Relay takes \"forever\" on order-status questions. The LiteLLM gateway shows reply-agent spend up almost 90 percent since Monday evening. On Monday at 18:00 two things happened: prompt v42 went to 50 percent of traffic, and the provider posted a status note about elevated latency in one region.",
+      "artifact": {
+        "lang": "text",
+        "title": "Gateway, reply agent, by hour",
+        "code": "hour   runs    model calls   p95 latency per call   spend\n17:00  1,150   2,415         3.9 s                  $46\n18:00  1,170   5,265         4.0 s                  $88\n19:00  1,140   5,130         4.0 s                  $86\n20:00  1,160   5,220         3.9 s                  $87"
+      },
+      "steps": [
+        {
+          "q": "What do you do first?",
+          "options": [
+            "Check the provider status page and wait for latency to recover",
+            "Split last evening's traces by prompt version and compare them",
+            "Roll back prompt v42 and the model alias together",
+            "Raise the agent timeout so that slow runs can finish"
+          ],
+          "answer": 1,
+          "explain": "Runs are flat and per-call latency at the gateway is steady at about 4 seconds, while model calls per run more than doubled, so the provider is not the story. Splitting traces by prompt version is one filter and halves the search. Rolling back everything at once would hide which change mattered.",
+          "reveal": "v41 runs average 2.1 model calls and $0.040. v42 runs average 6.9 calls and $0.110, and the difference is all on order-status tickets."
+        },
+        {
+          "q": "You open a slow v42 trace. What do you look at first?",
+          "options": [
+            "The wording and tone of the final reply",
+            "The single longest span in the waterfall",
+            "Span counts by name, and repeated spans' arguments",
+            "The verdict recorded on the output guardrail"
+          ],
+          "answer": 2,
+          "explain": "Six or more calls per run means repetition, and repeated spans with their arguments show what the loop is. The reply and the guardrail look normal by construction, and no single span here is long.",
+          "reveal": "Twelve `lookup_order` spans, all with `{\"order_id\": \"#88213\"}`, each returning `not_found`. The run ends when the harness limit fires.",
+          "artifact": {
+            "lang": "trace",
+            "code": "   1050  170  execute_tool lookup_order  {\"order_id\": \"#88213\"}  -> not_found\n   2230  170  execute_tool lookup_order  {\"order_id\": \"#88213\"}  -> not_found\n    ...       (10 more identical calls)\n  14205 1500  chat frontier-model  6,010 / 180  stop=end_turn (tool limit)"
+          }
+        },
+        {
+          "q": "Which span is the first wrong step?",
+          "options": [
+            "The final generation, which escalated",
+            "The first `lookup_order` call and its argument",
+            "The twelfth call, when the limit fired",
+            "The input guardrail at the start"
+          ],
+          "answer": 1,
+          "explain": "The first call carried a malformed id and every later span follows from it. The final generation and the limit are consequences of the loop.",
+          "reveal": "The v42 diff adds: \"Quote the order number exactly as the customer wrote it.\" Customers often type `#88213`. The tool accepts digits only and returns `not_found` with no reason."
+        },
+        {
+          "q": "What do you change?",
+          "options": [
+            "Roll back v42 and leave the tool and harness alone",
+            "Raise the tool call limit so the agent keeps trying",
+            "Fix the tool's input handling and error, cap repeats, add a case",
+            "Move order-status tickets to a faster, cheaper model"
+          ],
+          "answer": 2,
+          "explain": "Rolling back removes today's trigger but leaves a tool that loops on any malformed id. Fixing the tool and capping identical calls makes the system robust, and the eval case proves it stays fixed. A higher limit or a faster model makes the loop longer or cheaper, not shorter.",
+          "reveal": "With the tool fix, v42 averages 2.2 calls and $0.041 per run. The new case fails on the old tool and passes on the new one."
+        }
+      ],
+      "debrief": "Root cause: a prompt change made the model pass order numbers with a hash sign, and a tool that returned a bare not_found gave it nothing to correct, so it repeated the call until the harness limit. The provider latency note was a coincidence; per-call latency at the gateway never moved. Catch it earlier with an alert on tool calls per run and cost per resolved ticket, both split by prompt version. The general lesson: count and compare spans before reading replies."
+    },
+    {
+      "id": "d52-x2",
+      "title": "Design review: tracing for the reply agent",
+      "brief": "You are reviewing the tracing plan for Relay's reply agent. Constraints: customer text must never leave the company's cloud account; the agent spans FastAPI, LangGraph, Temporal workflows, MCP tool servers and the LiteLLM gateway; the platform team already runs OpenTelemetry for HTTP and database spans; about 300,000 runs a day; two engineers can spend part of their time running it.",
+      "steps": [
+        {
+          "q": "How should LLM spans be produced?",
+          "options": [
+            "A vendor SDK only, separate from the existing OpenTelemetry setup",
+            "OpenTelemetry instrumentation with GenAI or OpenInference attributes, in the existing context",
+            "Structured log lines with a ticket id",
+            "Gateway logs only, since every model call passes through LiteLLM"
+          ],
+          "answer": 1,
+          "explain": "Reusing the existing OpenTelemetry context puts LLM, tool, workflow and database spans in one trace per ticket. Gateway logs see model calls but not tools, retrieval or the graph, and logs lose the tree.",
+          "reveal": "The team adds OpenInference instrumentors for the LLM client and LangGraph, the Temporal tracing interceptor, and context propagation into MCP calls."
+        },
+        {
+          "q": "Where should the traces be stored?",
+          "options": [
+            "A cloud tracing service with redaction turned on",
+            "A self-hosted tracing backend inside the account",
+            "The warehouse only, queried with SQL",
+            "Each service's local disk"
+          ],
+          "answer": 1,
+          "explain": "The constraint is that customer text never leaves the account, so the backend must live inside it. Redaction lowers the risk but still sends text when it misses something. The warehouse is good for long-term analysis but has no trace viewer.",
+          "reveal": "They plan self-hosted Langfuse on their Kubernetes cluster, with ClickHouse and blob storage, and give the two engineers ownership of upgrades and backups."
+        },
+        {
+          "q": "How should they sample 300,000 runs a day?",
+          "options": [
+            "Keep every trace and never delete any of them",
+            "Head sampling at 5 percent in every service",
+            "Tail sampling: keep failures and refunds, sample the rest",
+            "No sampling, with a 24-hour retention window"
+          ],
+          "answer": 2,
+          "explain": "Tail sampling in the collector keeps the traces you will need and bounds volume. Head sampling discards rare failures before anyone knows they failed. Keeping everything forever is the cost problem they are trying to solve, and a 24-hour window is too short for complaints that arrive days later.",
+          "reveal": "The collector buffers spans per trace and keeps about 12 percent of traces, including every error and every refund."
+        },
+        {
+          "q": "What content policy do they apply inside the account?",
+          "options": [
+            "Full content kept for 30 days in a restricted project, metadata for a year",
+            "Full content forever, since it never leaves the account",
+            "Metadata only, with no content anywhere",
+            "Full content, readable by every engineer"
+          ],
+          "answer": 0,
+          "explain": "Keeping content in-account solves the vendor question but not access or retention. A short window for content and a long one for metadata supports debugging and trend analysis while limiting what can leak or must be deleted on request.",
+          "reveal": "Content is masked for card-like and email patterns even in-account, and the warehouse export carries only metadata and scores."
+        }
+      ],
+      "debrief": "The plan reuses the OpenTelemetry context the platform team already runs, stores traces where the data rule requires, keeps every failure through tail sampling, and separates retention for content and metadata. The general lesson: decide where spans are produced, where they live and what they contain before picking a product, because those three decisions outlast the product."
+    }
+  ],
+  "uses": [
+    {
+      "when": "An agent run sometimes takes 30 seconds and nobody can say which step is slow.",
+      "reach": "Trace each run with a root span and child spans for every model call, tool call and retrieval, then read the waterfall.",
+      "why": "Sequential spans add and parallel spans overlap, so the critical path is visible at a glance.",
+      "skip": "A single model call with no tools, where request logs with timing already answer the question."
+    },
+    {
+      "when": "A prompt change is rolling out to half the traffic and you need to know if it is worse.",
+      "reach": "Put the prompt version on every generation and group cost, tool errors and scores by it.",
+      "why": "The two versions see the same week of traffic, so differences come from the prompt.",
+      "skip": "A change you can evaluate fully offline before release; trace grouping complements that, it does not replace it."
+    },
+    {
+      "when": "Finance asks why AI spend rose 40 percent this month.",
+      "reach": "Compute spend from the gateway log, then use traces grouped by task type and prompt version to explain where it went.",
+      "why": "Gateway totals match the invoice; traces show the runs and steps behind each dollar.",
+      "skip": "Spend that is flat per task and grew with volume; a traffic chart answers that."
+    },
+    {
+      "when": "A customer complains the bot gave wrong answers all week.",
+      "reach": "Filter traces by user id and session id and read each run from the first span.",
+      "why": "Sessions and user ids gather the scattered runs so you see the pattern, not one reply.",
+      "skip": "Products where you must not keep per-user traces; rely on the customer's report and an offline replay."
+    },
+    {
+      "when": "Rare refund failures must be investigable but storing every trace is too expensive.",
+      "reach": "Tail sampling in an OpenTelemetry collector that keeps all errors, loops and low scores.",
+      "why": "The keep decision waits for the outcome, so rare failures are never discarded.",
+      "skip": "Low volume systems where keeping every trace is cheap enough."
+    },
+    {
+      "when": "A bad production run should never recur unnoticed.",
+      "reach": "Save the trace's input and tool results as a dataset case with the source trace id and an expected outcome.",
+      "why": "The nightly eval replays the exact situation that failed and catches the regression before release.",
+      "skip": "One-off failures caused by an outage, which belong in an incident review rather than the eval set."
+    },
+    {
+      "when": "Traces carry customer messages to a cloud tracing vendor.",
+      "reach": "Mask personal fields in the SDK before export, and set content retention shorter than metadata retention.",
+      "why": "Data that never leaves the process cannot leak from the vendor, and short retention bounds what deletion requests must cover.",
+      "skip": "Synthetic test traffic in development, where full content helps and holds nothing personal."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Observability Data Model",
+      "by": "Langfuse documentation",
+      "kind": "docs",
+      "url": "https://langfuse.com/docs/observability/data-model",
+      "why": "Traces, observations, sessions and attributes in one page, with the observation types for agents, tools and retrievers. Read it before instrumenting, so the fields you need exist from day one."
+    },
+    {
+      "title": "Token & Cost Tracking",
+      "by": "Langfuse documentation",
+      "kind": "docs",
+      "url": "https://langfuse.com/docs/observability/features/token-and-cost-tracking",
+      "why": "How ingested and inferred costs work and how overlapping usage buckets double count. Read it the first time a cost dashboard and an invoice disagree."
+    },
+    {
+      "title": "Semantic Conventions",
+      "by": "OpenInference",
+      "kind": "spec",
+      "url": "https://openinf.dev/spec/attributes/semantic-conventions.html",
+      "why": "The span kinds and attribute names Phoenix and other backends read. Skim the LLM, tool and retrieval sections; use it as a lookup."
+    },
+    {
+      "title": "What is Arize Phoenix?",
+      "by": "Arize Phoenix documentation",
+      "kind": "docs",
+      "url": "https://arize.com/docs/phoenix/",
+      "why": "An open, self-hostable tracing and evaluation tool built on OpenTelemetry. Its quickstart is the fastest way to see your own agent as a trace."
+    },
+    {
+      "title": "Trace with OpenTelemetry",
+      "by": "LangSmith documentation",
+      "kind": "docs",
+      "url": "https://docs.langchain.com/langsmith/trace-with-opentelemetry",
+      "why": "A concrete example of a tracing product accepting standard OpenTelemetry spans. Useful when deciding between a vendor SDK and OTLP export."
+    },
+    {
+      "title": "Sampling",
+      "by": "OpenTelemetry documentation",
+      "kind": "docs",
+      "url": "https://opentelemetry.io/docs/concepts/sampling/",
+      "why": "Head and tail sampling explained by the standard's authors, with when each fits. Ten minutes before you set a sample rate."
+    },
+    {
+      "title": "Masking",
+      "by": "Langfuse documentation",
+      "kind": "docs",
+      "url": "https://langfuse.com/docs/observability/features/masking",
+      "why": "Where redaction runs, in the SDK before export or in a collector after, and what each covers. Read it before sending customer text to any tracing backend."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-tracing",
+      "note": "Your entry says what a trace records; this day shows how to read one to find the first wrong step and the critical path."
+    },
+    {
+      "id": "product-langfuse",
+      "note": "You saved it as a tracing-to-evaluation loop; here you use its generations, sessions, prompt linking, masking and cost model on Relay."
+    },
+    {
+      "id": "product-arize-phoenix",
+      "note": "Your entry notes OpenTelemetry and OpenInference; this day shows what those attribute names look like on real spans."
+    },
+    {
+      "id": "product-braintrust-platform",
+      "note": "Here it appears as one of the backends you compare on your own failure-to-case workflow, with online scoring on traces."
+    },
+    {
+      "id": "concept-evaluations",
+      "note": "This day feeds your eval sets from production by turning a bad trace into a case that fails on the broken version."
+    },
+    {
+      "id": "concept-alert-evidence-chain",
+      "note": "The same discipline applied to agents: an alert should link to traces, and a conclusion to the span that supports it."
+    },
+    {
+      "id": "eval-observability",
+      "note": "Your sector entry separates what happened from how well it worked; this day is the what-happened half, made operational."
+    },
+    {
+      "id": "gateways-routing",
+      "note": "The gateway log is your unsampled source for spend, and the place to compare served model against requested model."
+    },
+    {
+      "id": "concept-agent-loop",
+      "note": "Loops and token blow-ups in the agent loop show up first as repeated spans and growing input tokens in a trace."
+    }
+  ]
+}

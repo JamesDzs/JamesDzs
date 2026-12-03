@@ -1,0 +1,1264 @@
+{
+  "id": "d49",
+  "day": 49,
+  "phase": "p9",
+  "title": "Sandboxes and code execution",
+  "tagline": "Where agent-written code runs: isolation levels, egress, lifecycles, and keeping the blast radius small.",
+  "minutes": 55,
+  "why": "Relay's analysis tool runs model-written Python in a hosted sandbox, and when it fails the cause can be the generated code, a missing package, blocked egress, a memory limit or a sandbox that was reclaimed. Reading the exit code and the session log tells these apart in minutes. Choosing the isolation level and where credentials live decides whether a prompt injection costs you one throwaway machine or your database.",
+  "objectives": [
+    "Choose an isolation level (container, user-space kernel, microVM, virtual machine) for a workload and say what each one stops",
+    "Attribute a failed code run to the code, the dependencies, egress, resources or the lifecycle from its exit code and session log",
+    "Design egress rules and credential handling so that no long-lived secret is readable inside the sandbox",
+    "Say what survives pause, stop and expiry in a given sandbox, and how a resumed agent checks its workspace before relying on it",
+    "Estimate the cost of idle sandboxes and set timeouts, quotas and a cleanup job that cap it"
+  ],
+  "lessons": [
+    {
+      "id": "d49-l1",
+      "title": "Why agents need a computer",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **code execution tool** lets the model write a program and run it, then read the output, instead of estimating an answer in text. When a support lead asks Relay for the refund rate by product category last quarter, the agent writes a few lines of pandas, runs them in a sandbox, and answers from the printed table. A **sandbox** is an execution environment with a deliberate boundary around what the code can touch: files, processes, network, memory and secrets."
+        },
+        {
+          "t": "list",
+          "items": [
+            "Analysis: aggregate an exported CSV, fit a trend, draw a chart that the reply attaches.",
+            "File work: convert a PDF invoice to text, resize an image, unzip an upload and list what is inside.",
+            "Builds and tests: a coding agent clones a repository, runs the test suite and reads the failures (day 54).",
+            "Verification: compute a total or a date difference exactly instead of letting the model guess.",
+            "Browsing: drive a headless browser for a site that has no API."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Three things that should not meet"
+        },
+        {
+          "t": "p",
+          "text": "Agent code execution puts three things in one place. The code is untrusted because a model wrote it, possibly steered by text it read. The input is untrusted because it came from an upload or a fetched page. And the process can reach whatever credentials, files and network the machine offers. Each alone is manageable. Together they mean an injected instruction in a spreadsheet cell can become a running program with your database password in its environment."
+        },
+        {
+          "t": "compare",
+          "caption": "Where model-written code can run",
+          "columns": [
+            "",
+            "Inside your API process",
+            "Provider code execution tool",
+            "Your own sandbox, hosted or self-hosted"
+          ],
+          "rows": [
+            [
+              "What the code can reach",
+              "Everything the API can: env vars, database, internal network",
+              "The provider's container only; Anthropic's documents no internet access",
+              "What you configure: files, egress, mounted data"
+            ],
+            [
+              "Packages",
+              "Whatever the API image has",
+              "A preinstalled set; no runtime installs without network",
+              "Your template image, pinned"
+            ],
+            [
+              "Your private data",
+              "Already in memory",
+              "Must be uploaded as files with the request",
+              "Mounted, uploaded or fetched through a controlled path"
+            ],
+            [
+              "Who sets limits",
+              "Nobody",
+              "The provider",
+              "You: memory, CPU, timeout, egress, lifetime"
+            ],
+            [
+              "Fits",
+              "Never for model-written code",
+              "Quick analysis inside one conversation",
+              "Relay's analysis tool, coding agents, anything with private data"
+            ]
+          ],
+          "verdict": "Use a provider's tool when the data can travel with the request and the preinstalled packages are enough. Run your own sandbox when the code needs your data, your packages or your egress rules. Never run model-written code in the process that holds your secrets."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A restricted interpreter is not a boundary",
+          "text": "Running `exec()` on model output inside the API worker, with a library that removes dangerous builtins, keeps the code in the same process as your keys. Escapes from restricted Python interpreters are well documented. Put a kernel, a user-space kernel or a hypervisor between the code and your secrets."
+        },
+        {
+          "t": "flow",
+          "title": "One analysis request through Relay's sandbox",
+          "steps": [
+            {
+              "actor": "Model",
+              "label": "Proposes a code execution tool call",
+              "detail": "The call carries the Python source and, for Relay, the id of the export the user asked about.",
+              "fail": "The code reads a path the sandbox does not have, and the run fails with FileNotFoundError."
+            },
+            {
+              "actor": "Harness",
+              "label": "Checks policy and picks a sandbox",
+              "detail": "It confirms the user may run analysis on this tenant's data, then creates a sandbox from the pinned template or reconnects to the run's existing one.",
+              "fail": "Creation hits the tenant's sandbox quota and returns an error before any code runs."
+            },
+            {
+              "actor": "Sandbox",
+              "label": "Runs the code under limits",
+              "detail": "Memory, CPU, wall-clock timeout and egress rules apply to the process tree.",
+              "fail": "Exit code 137 when memory runs out; a timeout status when the wall clock does."
+            },
+            {
+              "actor": "Harness",
+              "label": "Collects exit code, output and files",
+              "detail": "Stdout and stderr are truncated to a budget, generated files are copied to object storage, and the exit code is kept with the result.",
+              "fail": "If the harness drops the exit code, a failed run reads to the model like an empty success."
+            },
+            {
+              "actor": "Model",
+              "label": "Answers from the output",
+              "detail": "The reply should quote numbers that appear in a successful run's output.",
+              "fail": "A reply with a number after a non-zero exit code means the model filled the gap itself."
+            }
+          ]
+        },
+        {
+          "t": "check",
+          "q": "Relay's agent replied that the refund rate was 4.2 percent. The sandbox log for that turn shows `exit_code=1` and a KeyError traceback. What is the most likely explanation?",
+          "options": [
+            "The sandbox returned a stale result from an earlier run",
+            "The model produced the number without a successful run",
+            "The harness reran the script and the rerun succeeded",
+            "The exit code is wrong and the run actually succeeded"
+          ],
+          "answer": 1,
+          "explain": "A non-zero exit with a traceback means the script failed, so the figure did not come from its output. Check whether the harness passed the exit code and stderr to the model, and add a check that numbers in the reply appear in a successful run's stdout. The log shows one run for the turn, so there was no successful rerun to quote."
+        },
+        {
+          "t": "callout",
+          "kind": "insight",
+          "title": "The sandbox is the tool's blast radius",
+          "text": "Assume that some day the code in the sandbox will be written by an attacker through injected text. Then ask what that code could read, where it could send data, and how long it could keep running. Those three answers are the sandbox's real specification."
+        }
+      ]
+    },
+    {
+      "id": "d49-l2",
+      "title": "Isolation levels",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An **isolation level** says what the sandboxed code shares with its neighbors and with the host. The question that separates the levels is whose kernel answers the code's system calls. A shared kernel means one kernel bug can let code escape to the host and every other tenant on it. A separate kernel means the escape must also break a hypervisor, which is a much smaller target."
+        },
+        {
+          "t": "layers",
+          "title": "Isolation levels, weakest to strongest",
+          "layers": [
+            {
+              "name": "Process",
+              "role": "A child process with a different user and a working directory. Shares the kernel, the filesystem and usually the network.",
+              "breaks": "Reads any file the user can read, including config with secrets; reaches any host the machine reaches."
+            },
+            {
+              "name": "Container",
+              "role": "Namespaces give the process its own view of files, processes and network; cgroups cap memory and CPU. Docker with the default runtime works this way, on the host's kernel.",
+              "breaks": "A kernel exploit, a privileged flag or a mounted Docker socket gives the code the host."
+            },
+            {
+              "name": "User-space kernel",
+              "role": "gVisor runs an application kernel that intercepts the container's system calls and answers most of them itself, so little reaches the host kernel. It plugs into Docker and Kubernetes as the `runsc` runtime.",
+              "breaks": "Some system calls and kernel features are unsupported, and syscall-heavy work runs slower."
+            },
+            {
+              "name": "MicroVM",
+              "role": "Firecracker uses KVM to start small virtual machines with their own guest kernel and a minimal set of emulated devices. E2B runs each sandbox as one.",
+              "breaks": "Needs hosts with hardware virtualization; nested inside another cloud VM it may be unavailable or slow."
+            },
+            {
+              "name": "Full virtual machine",
+              "role": "A conventional VM with its own kernel and a complete device model, often a whole cloud instance per tenant.",
+              "breaks": "Slow to start and costly to keep warm, so teams reuse them across tasks and lose the isolation they paid for."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Container or microVM for model-written code",
+          "options": [
+            {
+              "name": "Container on a shared kernel",
+              "gain": [
+                "Starts in well under a second",
+                "Runs anywhere Docker or Kubernetes runs",
+                "Full compatibility with Linux tooling"
+              ],
+              "cost": [
+                "One kernel bug away from the host",
+                "Hardening (no privileges, seccomp, read-only root) is on you"
+              ],
+              "choose": "Choose this when the code comes from your own team or CI, or you add gVisor for untrusted code."
+            },
+            {
+              "name": "MicroVM with its own kernel",
+              "gain": [
+                "Escape requires a hypervisor flaw",
+                "Safe for code from strangers and injected text",
+                "Can pause with memory and resume"
+              ],
+              "cost": [
+                "Needs virtualization-capable hosts or a hosted service",
+                "More moving parts to run yourself"
+              ],
+              "choose": "Choose this when the code is model-written or user-submitted and runs near anything you care about."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Egress, files, limits and secrets"
+        },
+        {
+          "t": "p",
+          "text": "The kernel boundary is half the design. **Egress** is outbound network traffic, and it decides whether code that reads your data can send it anywhere. Open egress makes `pip install` and API calls just work, and it also lets injected code post a file to any server or probe the cloud metadata address. An **egress allowlist** permits only named hosts, such as your package mirror, and denies the rest. E2B, Daytona and Modal each document a deny-all setting and an allowlist."
+        },
+        {
+          "t": "compare",
+          "caption": "Three egress policies for a code sandbox",
+          "columns": [
+            "",
+            "Open egress",
+            "Allowlist",
+            "Deny all"
+          ],
+          "rows": [
+            [
+              "Package installs at run time",
+              "Work",
+              "Only from allowed mirrors",
+              "Fail; everything must be in the template"
+            ],
+            [
+              "Injected code sending data out",
+              "Possible to any host",
+              "Only to allowed hosts, which you log",
+              "Not possible over the network"
+            ],
+            [
+              "Cloud metadata and internal services",
+              "Reachable unless separately blocked",
+              "Blocked unless listed",
+              "Blocked"
+            ],
+            [
+              "Debugging a failure",
+              "Rarely a network cause",
+              "Check the proxy deny log first",
+              "Obvious: no network at all"
+            ],
+            [
+              "Fits",
+              "Trusted code only",
+              "Model-written code that needs a few APIs",
+              "Analysis over uploaded files"
+            ]
+          ],
+          "verdict": "Start from deny-all, add an allowlist entry only for a named need, and bake packages into the template. Open egress is for code you would also run on your laptop."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "An install that fails because egress is blocked",
+          "code": "sbx_7f2a $ pip install pyarrow\nWARNING: Retrying (Retry(total=4, connect=None, read=None, redirect=None))\n  after connection broken by 'NewConnectionError(... Failed to establish a\n  new connection: [Errno 111] Connection refused)': /simple/pyarrow/\n... 4 more retries ...\nERROR: Could not find a version that satisfies the requirement pyarrow\n  (from versions: none)\nERROR: No matching distribution found for pyarrow\nexit_code=1 duration=6.8s\n\negress-proxy 10:14:03 DENY sandbox=sbx_7f2a dst=pypi.org:443 rule=default-deny",
+          "notes": [
+            "`from versions: none` after connection retries means the index was unreachable. It does not mean the package name is wrong.",
+            "The proxy line is the proof: a deny for `pypi.org` from this sandbox at the same minute.",
+            "The fix is to bake the package into the template, or allow your internal mirror. Opening egress to the whole internet undoes the allowlist."
+          ]
+        },
+        {
+          "t": "list",
+          "items": [
+            "Files: mount only the inputs for this run, read-only where possible, and give the code one writable work directory.",
+            "Memory: a cgroup limit; going over it gets the process killed with SIGKILL, exit code 137 (day 21).",
+            "CPU and processes: a CPU share and a process-count limit so a fork loop cannot take the host.",
+            "Wall clock: a timeout per command and a lifetime per sandbox.",
+            "Secrets: none by default. Lesson 4 covers how a sandbox can reach a protected API without holding a key."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Package install fails only in the sandbox",
+          "text": "Check the egress proxy or firewall log for a deny from the sandbox id before you touch the code. If the proxy shows nothing, check DNS inside the sandbox; some setups block resolution entirely, which surfaces as `Temporary failure in name resolution`."
+        },
+        {
+          "t": "check",
+          "q": "Which isolation level still leaves untrusted code one Linux kernel bug away from the host and its other tenants?",
+          "options": [
+            "A Firecracker microVM",
+            "A container under gVisor",
+            "A container with the default runtime",
+            "A dedicated virtual machine"
+          ],
+          "answer": 2,
+          "explain": "A default container's system calls go straight to the shared host kernel, so a kernel exploit reaches the host. gVisor answers most calls in its own user-space kernel, and microVMs and VMs have their own guest kernels behind a hypervisor. Namespaces hide things from the code; they do not shrink the kernel it talks to."
+        }
+      ]
+    },
+    {
+      "id": "d49-l3",
+      "title": "Lifecycle and workspace state",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A sandbox has a lifecycle that is separate from the conversation that uses it. Relay's LangGraph checkpointer saves the transcript and the graph's position in Postgres. The sandbox's files and running processes live somewhere else, under the sandbox provider's rules for timeouts, pauses and deletion. Resuming the conversation does not bring the machine back, and losing the machine does not tell the conversation."
+        },
+        {
+          "t": "compare",
+          "caption": "What survives each lifecycle operation, per the providers' documentation",
+          "columns": [
+            "",
+            "Files",
+            "Memory and running processes",
+            "Where you see it"
+          ],
+          "rows": [
+            [
+              "Kill, delete or expiry",
+              "Gone",
+              "Gone",
+              "Every provider; snapshots and volumes made earlier survive"
+            ],
+            [
+              "Stop",
+              "Kept",
+              "Cleared; processes must restart",
+              "Daytona stop"
+            ],
+            [
+              "Pause",
+              "Kept",
+              "Kept; processes resume, open connections drop",
+              "E2B pause and resume"
+            ],
+            [
+              "Archive",
+              "Moved to object storage, restored on start",
+              "Cleared",
+              "Daytona archive for container sandboxes"
+            ],
+            [
+              "Filesystem snapshot",
+              "Captured; restore into a new sandbox",
+              "Not captured",
+              "Modal filesystem snapshots"
+            ],
+            [
+              "New request, no id passed",
+              "A fresh empty container",
+              "Fresh",
+              "Anthropic's code execution tool unless you pass the container id back"
+            ]
+          ],
+          "verdict": "Know which row your provider and configuration put you in before you design resume. Anything that must outlive the sandbox belongs in object storage or a volume, referenced from the task state."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Run r_51: the file the agent wrote is gone after resume",
+          "code": "10:02:11 run=r_51 sandbox=sbx_a1 create template=relay-analysis@a91c\n10:02:14 run=r_51 sandbox=sbx_a1 exec python load.py exit=0 1.9s\n10:02:14 run=r_51 sandbox=sbx_a1 wrote /work/refunds.parquet 38 MB\n10:02:15 run=r_51 checkpoint step=3 saved\n10:02:15 run=r_51 interrupt: waiting for approval from support lead\n10:07:11 sandbox=sbx_a1 timeout reached (300s) action=kill\n14:40:02 run=r_51 approval received, resume from step=3\n14:40:03 run=r_51 sandbox=sbx_c9 create template=relay-analysis@a91c\n14:40:05 run=r_51 sandbox=sbx_c9 exec python chart.py exit=1 0.8s\n         FileNotFoundError: '/work/refunds.parquet'",
+          "notes": [
+            "The checkpoint saved the conversation at step 3. Nothing saved the sandbox or its files.",
+            "The sandbox was killed at 10:07:11, five minutes after creation, while the run waited 4 hours 38 minutes for approval.",
+            "The resumed run created `sbx_c9`, a new empty machine from the same template, and the next command failed.",
+            "Fixes: copy outputs to object storage before any interrupt and keep their paths in the task state, or pause the sandbox and store its id."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Ephemeral or persistent workspace",
+          "options": [
+            {
+              "name": "Ephemeral: one sandbox per task, then kill",
+              "gain": [
+                "Nothing leaks between tasks or tenants",
+                "No idle cost after the task",
+                "Every run starts from a known template"
+              ],
+              "cost": [
+                "Pays the cold start each time",
+                "Outputs must be exported or they are lost"
+              ],
+              "choose": "Choose this when a task finishes in one sitting, such as a chart or a file conversion."
+            },
+            {
+              "name": "Persistent: pause or stop between steps",
+              "gain": [
+                "Installed tools, cloned repos and caches survive",
+                "Long tasks resume where they stopped"
+              ],
+              "cost": [
+                "Storage cost and retention rules to manage",
+                "State drifts from the template over time",
+                "Must still survive the sandbox being reclaimed"
+              ],
+              "choose": "Choose this when a task spans hours or human waits, such as a coding agent waiting for review."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Cold start and reproducible environments"
+        },
+        {
+          "t": "p",
+          "text": "**Cold start** is the time from asking for a sandbox to running the first command. It includes scheduling, booting or restoring, and anything your code installs. A **template** (E2B), snapshot (Daytona) or image (Modal) is a prebuilt filesystem with your packages already installed. Building the template in CI from a lockfile makes every sandbox identical, removes runtime installs and lets you keep egress closed. Record the template version on every run so a failure can be reproduced."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Storing the sandbox id is not the same as having the sandbox",
+          "text": "A resumed run may find that its saved id now names a killed, expired or archived sandbox. Before trusting the workspace, check that the sandbox exists and that the expected files are there, and fall back to restoring exported artifacts. The same applies to Temporal or LangGraph resumes (day 46)."
+        },
+        {
+          "t": "reveal",
+          "prompt": "A coding agent pauses its E2B sandbox overnight while a dev server is running. In the morning the agent resumes it and its browser check fails to connect to the dev server. The process list shows the server running. What happened?",
+          "answer": "E2B documents that pause keeps the filesystem and memory, so processes come back, but open network connections do not survive. The client side of the connection must reconnect after resume. The server is fine; the check needs a reconnect or retry after resume."
+        },
+        {
+          "t": "check",
+          "q": "Relay's analysis runs often wait hours for a support lead's approval between loading data and charting it. Which design makes the chart step reliable at the lowest idle cost?",
+          "options": [
+            "Raise the sandbox timeout to 24 hours so it outlives the wait",
+            "Export outputs to object storage before the wait and restore them into a new sandbox",
+            "Keep one shared sandbox per tenant running all day",
+            "Re-run the loading step from scratch after every approval"
+          ],
+          "answer": 1,
+          "explain": "Exporting before the interrupt makes the outputs independent of any machine, and an idle sandbox costs nothing once killed. A 24-hour timeout bills for every waiting hour and still fails on longer waits. A shared tenant sandbox mixes runs, and re-running the load repeats work and may see different data."
+        }
+      ]
+    },
+    {
+      "id": "d49-l4",
+      "title": "Choosing and operating a sandbox",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "The build-or-buy question for sandboxes is about who runs the isolation and the fleet. **Hosted sandbox services** such as E2B, Daytona and Modal Sandboxes give you an SDK to create, run, pause and kill sandboxes on their infrastructure. Self-hosting means running containers under gVisor or Firecracker microVMs on your own nodes, often through a Kubernetes runtime class (day 21). Either way you own the policy: limits, egress, credentials and cleanup."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Hosted sandbox service or self-hosted",
+          "options": [
+            {
+              "name": "Hosted service",
+              "gain": [
+                "Isolation, pause and snapshots already built",
+                "Fast start without a warm pool of your own",
+                "Running within days"
+              ],
+              "cost": [
+                "Your data and code leave your network",
+                "Per-sandbox-time billing and the provider's limits",
+                "Another vendor in the request path"
+              ],
+              "choose": "Choose this when the team has no platform engineers and the data may leave your network."
+            },
+            {
+              "name": "Self-hosted on your cluster",
+              "gain": [
+                "Data stays in your network and region",
+                "Direct control of egress and images",
+                "Cost follows your own nodes"
+              ],
+              "cost": [
+                "You patch kernels, runtimes and hosts",
+                "You build warm pools, quotas and cleanup",
+                "MicroVMs need virtualization-capable nodes"
+              ],
+              "choose": "Choose this when data residency or volume rules out a vendor and someone can own the fleet."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "How the sandbox reaches a protected API",
+          "options": [
+            {
+              "name": "Credential inside the sandbox",
+              "gain": [
+                "Simple: an env var or a mounted key file",
+                "Works with any client library"
+              ],
+              "cost": [
+                "Any code in the sandbox can print or send it",
+                "Leaks into logs, traces and tool output",
+                "Usually long-lived and broad"
+              ],
+              "choose": "Choose this only for a scoped, short-lived token that would be harmless if read."
+            },
+            {
+              "name": "Proxy outside injects it",
+              "gain": [
+                "The code never sees the secret",
+                "One place to log, allowlist and revoke",
+                "Token can be scoped to the tenant and run"
+              ],
+              "cost": [
+                "A proxy to build and keep available",
+                "Clients must route through it"
+              ],
+              "choose": "Choose this when the code is model-written and the API holds anything you would not post publicly."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Sandbox session log: a run killed with exit code 137",
+          "code": "sbx=sbx_7f2a run=r_88 tenant=t_204 template=relay-analysis@a91c\nlimits mem=2GiB cpu=2 cmd_timeout=300s lifetime=900s egress=allowlist\nt+0.0s   create  ready in 0.9s\nt+1.2s   exec    python analyze.py\nt+1.3s   stdout  loading orders_2025.csv (all columns)\nt+41.7s  stdout  rows=18,402,113\nt+58.3s  exit    code=137 signal=SIGKILL reason=oom mem_peak=2.00GiB\nt+58.4s  harness tool_result {\"error\": \"process killed\", \"exit_code\": 137}\nt+58.4s  harness sandbox kept for retry, lifetime remaining 841s",
+          "notes": [
+            "137 is 128 plus 9, the SIGKILL signal. With `reason=oom` and a peak at the 2 GiB limit, memory is the cause.",
+            "The command died at 58.3 seconds, far from the 300-second timeout, so it was not a timeout.",
+            "Retrying the same code will die the same way. Read fewer columns, process in chunks, or choose a larger template for this tenant.",
+            "Remaining lifetime is 900 minus 59, about 841 seconds; the sandbox keeps billing until it is killed or expires."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Operating a fleet of sandboxes"
+        },
+        {
+          "t": "list",
+          "items": [
+            "Record every command: sandbox id, template version, tenant and run id, command, exit code, duration, and truncated stdout and stderr.",
+            "Kill in a `finally` path so failed runs clean up too, and set an idle timeout or auto-stop as a backstop.",
+            "Run a reconciler that lists live sandboxes at the provider and kills any with no active run in your database.",
+            "Set quotas per tenant on concurrent sandboxes and total sandbox-hours per day.",
+            "Scrub secrets from captured output before it reaches the model, the trace and the logs.",
+            "Watch for abuse: sustained full CPU suggests mining, and many outbound denies suggest scanning."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Idle sandboxes billing for days",
+          "text": "Compare sandbox-hours on the invoice with execution time in your traces. Forty sandboxes left running for three days is 40 times 72, or 2,880 sandbox-hours, while forty six-minute tasks used about 4. A gap that size means runs are not killing their sandboxes; look for exception paths that skip cleanup."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A secret in the tool output",
+          "text": "If the model ever runs `env` or prints `os.environ`, every variable in the sandbox goes into the tool result, then the trace in Langfuse, then possibly the reply. Finding a key in a trace means it was readable inside the sandbox. Rotate it, move it behind the proxy, and add output scrubbing."
+        },
+        {
+          "t": "check",
+          "q": "Relay's analysis tool needs to read the tenant's tables in BigQuery. Which design keeps the warehouse credential out of reach of model-written code?",
+          "options": [
+            "Mount a read-only service account key file in the sandbox",
+            "Pass a key in an env var and tell the model never to print it",
+            "Route warehouse calls through a proxy that attaches a short-lived tenant-scoped token",
+            "Give the sandbox open egress so it can use the default credentials of its host"
+          ],
+          "answer": 2,
+          "explain": "With a proxy, the sandbox holds no secret, and the token the proxy attaches is narrow and expires soon. Read-only mounting does not stop the code from reading the key and sending it out, and a prompt instruction is not enforcement. Host default credentials are usually broader than any single tenant should have."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Process killed with exit code 137 in the sandbox; no traceback in stderr",
+      "causes": [
+        "Memory over the sandbox's cgroup limit, so the kernel sent SIGKILL",
+        "Code loads a whole file or table into memory"
+      ],
+      "look": "The session log's `reason` and peak memory, and the command's duration against its timeout.",
+      "confirm": "Peak memory equals the limit and the kill came well before the timeout.",
+      "fix": "Read only needed columns or stream in chunks; give this workload a larger template. A larger limit raises cost per sandbox."
+    },
+    {
+      "symptom": "pip install fails in the sandbox with 'Could not find a version ... (from versions: none)' after connection retries",
+      "causes": [
+        "Egress allowlist or deny-all blocks the package index",
+        "DNS is blocked inside the sandbox"
+      ],
+      "look": "The egress proxy or firewall log for a deny from this sandbox id at that minute.",
+      "confirm": "A `DENY dst=pypi.org` line, or a name-resolution error inside the sandbox.",
+      "fix": "Bake the package into the template from a lockfile, or allow an internal mirror. Opening all egress trades a fix for an exfiltration path."
+    },
+    {
+      "symptom": "A file the agent wrote is gone after the session resumes",
+      "causes": [
+        "The original sandbox expired or was killed during the wait, and resume created a new one",
+        "The provider starts a fresh container when no container id is passed back"
+      ],
+      "look": "Sandbox ids before and after the resume in the run's log, and the sandbox's timeout and lifecycle events.",
+      "confirm": "Different sandbox ids, or a kill or expiry event between the write and the resume.",
+      "fix": "Export outputs to object storage before any interrupt and keep their paths in task state; verify the workspace on resume."
+    },
+    {
+      "symptom": "An API key or database password appears in tool output, a trace or a log line",
+      "causes": [
+        "The secret was in the sandbox environment and the code printed it",
+        "An error message echoed a connection string"
+      ],
+      "look": "The sandbox's env and mounts, and the command that produced the output.",
+      "confirm": "The secret is readable from inside a fresh sandbox built from the same template.",
+      "fix": "Rotate the secret, move it to a proxy outside the sandbox, and scrub captured output. Tracing must also be cleaned."
+    },
+    {
+      "symptom": "Idle sandboxes keep billing for days; sandbox-hours far exceed execution time in traces",
+      "causes": [
+        "Cleanup runs only on the success path",
+        "Long lifetimes or auto-stop disabled"
+      ],
+      "look": "The provider's list of running sandboxes against active runs in your database.",
+      "confirm": "Running sandboxes whose run ended or errored hours ago.",
+      "fix": "Kill in a `finally` path, set an idle timeout, and run a reconciler that kills orphans."
+    },
+    {
+      "symptom": "Sandbox creation is slow or fails with a quota or limit error during an eval run",
+      "causes": [
+        "Concurrent sandbox limit for the account or tenant",
+        "Templates too large, or runtime installs in every sandbox"
+      ],
+      "look": "Creation latency and error codes per sandbox, and concurrency at the time.",
+      "confirm": "Failures begin when concurrent sandboxes reach a fixed number.",
+      "fix": "Cap eval concurrency below the limit and slim the template. Raising the limit costs money and hides leaks."
+    },
+    {
+      "symptom": "The agent reports a result, but the run's exit code was non-zero",
+      "causes": [
+        "The harness drops exit code and stderr from the tool result",
+        "Output truncation removed the traceback"
+      ],
+      "look": "The raw tool result the model received for that step.",
+      "confirm": "The tool result has no exit code, or shows stdout only.",
+      "fix": "Always return exit code and the tail of stderr; add a check that reported numbers appear in a successful run's output."
+    },
+    {
+      "symptom": "One tenant's analysis can see files from another tenant's earlier run",
+      "causes": [
+        "Warm sandboxes are reused across tenants without reset",
+        "A shared volume mounted for every sandbox"
+      ],
+      "look": "Sandbox ids reused across runs and the mounts in the template.",
+      "confirm": "Two tenants' runs in the log with the same sandbox id or volume.",
+      "fix": "Never reuse a sandbox across tenants; reset or discard warm sandboxes after each task."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Sandbox",
+      "def": "An execution environment with a deliberate boundary on files, processes, network, memory and secrets, used to run code you do not fully trust."
+    },
+    {
+      "term": "Code execution tool",
+      "def": "A tool that lets a model write a program, run it and read its output. Offered by model providers or built on your own sandbox."
+    },
+    {
+      "term": "Namespaces and cgroups",
+      "def": "Linux features behind containers. Namespaces give a process its own view of files, processes and network; cgroups cap its memory and CPU."
+    },
+    {
+      "term": "User-space kernel",
+      "def": "A kernel implemented as an ordinary program that answers a sandbox's system calls, so few reach the host. gVisor is the common example."
+    },
+    {
+      "term": "MicroVM",
+      "def": "A small virtual machine with its own guest kernel and a minimal device model, designed to start quickly. Firecracker creates them using KVM."
+    },
+    {
+      "term": "Egress allowlist",
+      "def": "A network rule that permits outbound connections only to named hosts or ranges and denies everything else."
+    },
+    {
+      "term": "Credential-injecting proxy",
+      "def": "A proxy outside the sandbox that adds the real credential to outbound requests, so code inside never holds the secret."
+    },
+    {
+      "term": "Template",
+      "def": "A prebuilt sandbox filesystem with packages installed, used to start identical sandboxes. Called a snapshot or image by some providers."
+    },
+    {
+      "term": "Pause and resume",
+      "def": "Saving a sandbox's state so it can continue later. What is kept, files only or also memory and processes, depends on the provider."
+    },
+    {
+      "term": "Cold start",
+      "def": "The time from requesting a sandbox to running its first command: scheduling, boot or restore, and any installs."
+    },
+    {
+      "term": "Exit code 137",
+      "def": "128 plus 9: the process was killed with SIGKILL, in sandboxes most often for exceeding its memory limit."
+    },
+    {
+      "term": "Reconciler",
+      "def": "A periodic job that compares the provider's list of live sandboxes with your active runs and kills the orphans."
+    }
+  ],
+  "apply": {
+    "title": "Audit where your own agent's code would run",
+    "minutes": 15,
+    "steps": [
+      "List every place your project runs code or shell commands that a model wrote, including notebooks and eval scripts. Write down which process runs it and which user it runs as.",
+      "For one of those places, run a tiny script that prints the environment variable names (not values) and tries to open a connection to an outside host. Note which secrets are visible and whether the connection succeeds.",
+      "Check whether your tool result passes the exit code and the tail of stderr back to the model. If it does not, find one past run where the model reported success after a failure.",
+      "If you use a hosted sandbox or a provider code tool, look up its default timeout and what happens to files after a pause or a new request, and write down where your outputs would need to be exported."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d49-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "isolation",
+        "containers"
+      ],
+      "diagnostic": true,
+      "q": "Untrusted Python runs in a standard Docker container with default settings on a shared host. Which threat does the container boundary do the least to stop?",
+      "options": [
+        "The code using more memory than its configured limit",
+        "The code exploiting a bug in the host's Linux kernel",
+        "The code listing processes in other containers",
+        "The code reading files in another container's filesystem"
+      ],
+      "answer": 1,
+      "explain": "A container's system calls go to the shared host kernel, so a kernel exploit can reach the host and every other container. Memory limits come from cgroups, and process and filesystem views from namespaces, so those are covered by default. People often treat namespaces as a security boundary equal to a VM; they hide resources but do not shrink the kernel attack surface.",
+      "why": [
+        "Cgroups enforce the memory limit; the process is killed when it exceeds it.",
+        "",
+        "The PID namespace hides other containers' processes by default.",
+        "The mount namespace gives each container its own filesystem view."
+      ]
+    },
+    {
+      "id": "d49-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "exit-137",
+        "resource-limits"
+      ],
+      "context": "Relay's analysis tool fails for one large tenant. The model has retried the same script three times.",
+      "artifact": {
+        "lang": "log",
+        "title": "sandbox session log",
+        "code": "limits mem=2GiB cpu=2 cmd_timeout=300s\nt+1.2s   exec   python analyze.py\nt+1.3s   stdout loading orders_2025.csv (all columns)\nt+41.7s  stdout rows=18,402,113\nt+58.3s  exit   code=137 signal=SIGKILL mem_peak=2.00GiB"
+      },
+      "q": "What is the most likely cause, and the right next change?",
+      "options": [
+        "The command hit its timeout; raise `cmd_timeout` to 900 seconds",
+        "The script raised an exception; return the full traceback to the model",
+        "The process ran out of memory; load fewer columns or process in chunks",
+        "The sandbox lost its network; allow the warehouse host in egress"
+      ],
+      "answer": 2,
+      "explain": "Exit code 137 is SIGKILL, and the peak equals the 2 GiB limit, so the kernel killed the process for memory. It died at 58 seconds, far from the 300-second timeout. Retrying unchanged code repeats the kill; reading fewer columns or chunking fixes it. The timeout story is tempting because the run was long, but a timeout would come at 300 seconds.",
+      "why": [
+        "The kill came at 58 seconds, far below the 300-second timeout.",
+        "An exception exits with code 1 and a traceback; SIGKILL leaves none.",
+        "",
+        "The data was already read from a local file; nothing here used the network."
+      ]
+    },
+    {
+      "id": "d49-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "egress",
+        "dependencies"
+      ],
+      "context": "Since the analysis template was rebuilt on Tuesday, about one run in five fails at the start of the script.",
+      "artifact": {
+        "lang": "log",
+        "code": "$ pip install pyarrow\nWARNING: Retrying ... Failed to establish a new connection ... /simple/pyarrow/\nERROR: Could not find a version that satisfies the requirement pyarrow\n  (from versions: none)\nexit_code=1\negress-proxy DENY sandbox=sbx_3e1d dst=pypi.org:443 rule=default-deny"
+      },
+      "q": "What best explains the failures?",
+      "options": [
+        "The package name is misspelled in the generated code",
+        "The new template dropped pyarrow, and egress rules block installing it",
+        "The package index is having an outage this week",
+        "The package does not support the sandbox's Python version"
+      ],
+      "answer": 1,
+      "explain": "The connection retries and the proxy's deny for `pypi.org` show the index was unreachable, which is why pip saw no versions. The runs that fail are the ones whose code needs pyarrow, which the rebuilt template no longer has. A misspelling or version mismatch would show a reachable index with no match, not connection errors and a proxy deny.",
+      "why": [
+        "A misspelled name on a reachable index fails without connection retries or a proxy deny.",
+        "",
+        "An outage would not produce a deny line from your own egress proxy.",
+        "A version mismatch lists the versions it found; here the index was never reached."
+      ]
+    },
+    {
+      "id": "d49-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "isolation",
+        "choosing"
+      ],
+      "q": "A public product lets anonymous visitors paste Python and run it. Which execution design fits best?",
+      "options": [
+        "A Docker container per run with the default runtime on shared nodes",
+        "A subprocess inside the web server with a restricted Python interpreter",
+        "A microVM per session with egress denied and a short lifetime",
+        "A long-running full VM per visitor, reused for all their sessions"
+      ],
+      "answer": 2,
+      "explain": "Code from anonymous strangers needs a separate kernel, no network path to send data or attack others, and a lifetime that bounds abuse; a microVM per session gives that at a startup cost users will not notice. A default container shares the host kernel. A per-visitor VM is strong isolation but costly to keep running and accumulates state across sessions.",
+      "why": [
+        "A default container shares the host kernel with every other run on the node.",
+        "Restricted interpreters in the server process have a history of escapes and sit next to your secrets.",
+        "",
+        "Isolation is strong, but a VM kept running per visitor is expensive and carries state between sessions."
+      ]
+    },
+    {
+      "id": "d49-q05",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "secrets",
+        "proxy"
+      ],
+      "q": "A sandboxed agent must call a payments sandbox API that requires a secret key. Which approach keeps the key safest from the agent's own code?",
+      "options": [
+        "Send calls through a proxy outside the sandbox that adds the key",
+        "Store the key in a file readable only by root inside the sandbox",
+        "Put the key in the system prompt and ask the model to pass it",
+        "Encrypt the key in an env var and decrypt it when the client starts"
+      ],
+      "answer": 0,
+      "explain": "Only a proxy outside the boundary keeps the key out of the sandbox entirely, and it gives you one place to log and revoke. Code inside can read anything the client library can read, including a decrypted key in memory. Putting the key in the prompt puts it in traces and in reach of injected instructions.",
+      "why": [
+        "",
+        "Sandboxed code often runs as root, and the client must read the file anyway.",
+        "The prompt is logged and traced, and injected text can ask the model to reveal it.",
+        "The decryption key must also be inside, and the plain key ends up in process memory."
+      ]
+    },
+    {
+      "id": "d49-q06",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "lifecycle",
+        "workspace-state"
+      ],
+      "context": "A Relay analysis run loaded data into `/work/refunds.parquet`, then paused for a support lead's approval. Approval came four hours later. LangGraph restored the run at the right step, and the next command failed with FileNotFoundError. The run's log shows sandbox `sbx_a1` before the pause and `sbx_c9` after it.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "The checkpointer failed to save the graph state before the pause",
+        "The model invented a file path that was never written",
+        "The sandbox's disk filled up and the file was truncated",
+        "The original sandbox ended during the wait and resume started a new one"
+      ],
+      "answer": 3,
+      "explain": "Two different sandbox ids mean the resumed run is on a new machine built from the template, which has no copy of the file. The checkpointer did its job, since the run resumed at the right step. Restored conversation state is easy to mistake for a restored workspace; they live in different places with different lifetimes.",
+      "why": [
+        "The run resumed at the correct step, so the checkpoint was saved and loaded.",
+        "The earlier log shows the file was written in `sbx_a1`.",
+        "A full disk would fail the write itself, before any later read.",
+        ""
+      ]
+    },
+    {
+      "id": "d49-q07",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "lifecycle",
+        "choosing"
+      ],
+      "q": "Which workload benefits most from a persistent sandbox that is paused or stopped between steps?",
+      "options": [
+        "Drawing one chart from a CSV the user just uploaded",
+        "Checking that a generated JSON document matches a schema",
+        "Converting a PDF invoice to text for a single ticket",
+        "A coding agent fixing a repository while review comments arrive hours apart"
+      ],
+      "answer": 3,
+      "explain": "The coding task keeps a cloned repository, installed dependencies and build caches across long human waits, so rebuilding each time costs real minutes. The other tasks finish in one sitting, where an ephemeral sandbox is cheaper and leaves nothing behind. Persistence earns its storage cost only when state is expensive to rebuild and the task spans waits."
+    },
+    {
+      "id": "d49-q08",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "cost",
+        "cleanup"
+      ],
+      "context": "Relay's nightly eval creates one sandbox for each of its 40 analysis cases, with a lifetime of 72 hours so long cases never expire. On Monday the provider console shows 2,880 sandbox-hours since Friday night. Traces show the 40 cases ran about six minutes each.",
+      "q": "What best explains the bill, and what fixes it?",
+      "options": [
+        "The provider bills paused sandboxes at the running rate; switch providers",
+        "Cold starts are billed as running time; use a smaller template",
+        "No case killed its sandbox, so each ran its full 72 hours; kill in a `finally` path and shorten lifetimes",
+        "The eval ran 2,880 cases instead of 40; fix the case loader"
+      ],
+      "answer": 2,
+      "explain": "Forty sandboxes times 72 hours is exactly 2,880 sandbox-hours, while the real work was about 40 times six minutes, or 4 hours. The sandboxes lived their whole lifetime because nothing killed them. A long lifetime set as a safety margin becomes the bill whenever cleanup is skipped.",
+      "why": [
+        "Nothing in the evidence involves pausing, and the arithmetic matches 40 sandboxes running continuously.",
+        "Cold starts take seconds, which cannot add up to thousands of hours.",
+        "",
+        "Traces show 40 cases, and the hours match 40 sandboxes at 72 hours each."
+      ]
+    },
+    {
+      "id": "d49-q09",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "operations",
+        "audit"
+      ],
+      "q": "Which of these belong in the record Relay keeps for every command run in a sandbox? Select all that apply.",
+      "options": [
+        "The exit code and the command's duration",
+        "The sandbox id and the template version",
+        "The tenant and run that the command belongs to",
+        "A full dump of the sandbox's environment variables",
+        "The tail of stderr, after secrets are scrubbed",
+        "The model's entire context window at that step"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        4
+      ],
+      "explain": "Exit code, duration, sandbox and template identity, ownership and scrubbed stderr let you attribute a failure and reproduce it. Dumping environment variables copies secrets into logs, and the full context window belongs in the trace, not repeated in every command record."
+    },
+    {
+      "id": "d49-q10",
+      "type": "order",
+      "level": 1,
+      "tags": [
+        "lifecycle",
+        "operations"
+      ],
+      "q": "Put the steps of one ephemeral analysis run in order.",
+      "items": [
+        "Create a sandbox from the pinned template",
+        "Upload the input file to the work directory",
+        "Run the model's code under limits",
+        "Collect the exit code, output and generated files",
+        "Copy the generated files to object storage",
+        "Kill the sandbox"
+      ],
+      "explain": "Outputs are exported before the kill, because killing an ephemeral sandbox deletes its filesystem. The kill belongs in a cleanup path that runs even when an earlier step fails."
+    },
+    {
+      "id": "d49-q11",
+      "type": "match",
+      "level": 3,
+      "tags": [
+        "diagnosis",
+        "sandbox"
+      ],
+      "q": "Match each observation to its most likely cause.",
+      "pairs": [
+        [
+          "Exit code 137, no traceback",
+          "The process exceeded its memory limit"
+        ],
+        [
+          "pip finds 'versions: none' after retries",
+          "Egress rules block the package index"
+        ],
+        [
+          "FileNotFoundError right after a resume",
+          "A new sandbox replaced the expired one"
+        ],
+        [
+          "An API key shows up in a Langfuse trace",
+          "The secret was readable inside the sandbox"
+        ],
+        [
+          "Sandbox-hours far above execution time",
+          "Runs are not killing their sandboxes"
+        ]
+      ],
+      "explain": "Each symptom points at a different layer: resources, network, lifecycle, secrets and cleanup. Naming the layer first keeps you from rewriting the model's code for a problem the code did not cause."
+    },
+    {
+      "id": "d49-q12",
+      "type": "open",
+      "level": 2,
+      "tags": [
+        "choosing",
+        "hosted-vs-self-hosted"
+      ],
+      "context": "A Relay enterprise customer requires that its order data never leave its cloud region. The team is three engineers with no platform specialist, and the analysis tool currently uses a hosted sandbox service.",
+      "q": "How would you decide whether to keep the hosted service or self-host sandboxes, and what would you check first?",
+      "rubric": [
+        "Checks whether the hosted provider offers a deployment in the customer's region or in the customer's own cloud",
+        "Names the isolation self-hosting would need for model-written code, such as gVisor or microVMs",
+        "Counts the operational work self-hosting adds: patching, warm pools, quotas, cleanup",
+        "Keeps egress and credential policy as the team's job in either option",
+        "Suggests limiting the scope, such as self-hosting only for this customer"
+      ],
+      "model": "First check whether the hosted provider can run in the customer's region or inside its cloud account, since that meets residency without new operations. If not, self-hosting needs gVisor or microVMs for model-written code plus patching, warm pools, quotas and a reconciler, which is heavy for three engineers. I would self-host only for this customer and keep the same egress allowlist and proxy-injected credentials either way."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d49-x1",
+      "title": "The analysis tool fails after a quiet Tuesday",
+      "brief": "Since Tuesday afternoon, about 20 percent of analysis-tool runs fail and the agent apologizes to the support lead. Tuesday's changes: the provider of the hosted frontier model rolled out a new model version, and the platform team rebuilt the sandbox template to shrink it. A teammate says the new model writes worse pandas code and wants to pin the old version.",
+      "artifact": {
+        "lang": "log",
+        "title": "analysis runs since Tuesday 14:00",
+        "code": "runs=410 ok=328 failed=82\nfailed by exit code: 1 -> 79, 137 -> 3\nmodel versions in all runs:    new=302 old=108\nmodel versions in failed runs: new=61  old=21"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Pin the old model version and watch whether failures stop",
+            "Group the 79 exit-code-1 failures by the error in stderr",
+            "Raise the memory limit to cover the three 137s",
+            "Read ten failing transcripts to judge the code quality"
+          ],
+          "answer": 1,
+          "explain": "Exit code 1 covers any failed script, so the stderr text splits it into causes for free. The model split argues against the teammate: 61 of 302 new-model runs failed and 21 of 108 old-model runs did, about 20 percent each. The three 137s are a separate, small problem.",
+          "reveal": "71 of the 79 failures end with `ModuleNotFoundError: No module named 'pyarrow'`, after a failed `pip install pyarrow`. The other 8 are ordinary code errors."
+        },
+        {
+          "q": "Why does the code try to install pyarrow, and why does that fail?",
+          "options": [
+            "The rebuilt template dropped pyarrow; egress rules deny the package index",
+            "The new model prefers pyarrow; the package index is down",
+            "pyarrow was renamed; the code uses the old name",
+            "The sandbox ran out of disk while installing"
+          ],
+          "answer": 0,
+          "explain": "Code that writes or reads parquet needs pyarrow, and the template was shrunk on Tuesday, so the template diff and the egress log will settle it. A failed install inside an allowlisted sandbox is the allowlist working as designed.",
+          "reveal": "The template diff removed pyarrow from the lockfile to save space. The egress proxy shows a deny for `pypi.org` from each failing sandbox.",
+          "artifact": {
+            "lang": "diff",
+            "code": "  pandas==<pinned>\n- pyarrow==<pinned>\n  matplotlib==<pinned>"
+          }
+        },
+        {
+          "q": "What is the right fix?",
+          "options": [
+            "Allow all egress so the code can install what it needs",
+            "Pin the old model version until the template is reviewed",
+            "Tell the model in the prompt not to use parquet",
+            "Add pyarrow back to the template lockfile and rebuild"
+          ],
+          "answer": 3,
+          "explain": "Restoring the dependency in the template fixes every affected run and keeps egress closed. Opening egress reintroduces an exfiltration path for every run, and a prompt instruction works only most of the time while parquet files still need the library.",
+          "reveal": "After the rebuild, failures drop to 11 in the next 400 runs, about 3 percent: 8 code errors and 3 memory kills."
+        },
+        {
+          "q": "How do you stop a template change from doing this again?",
+          "options": [
+            "Require two reviewers on template changes",
+            "Rebuild templates only once a quarter",
+            "Add a CI test that imports the needed packages in a fresh sandbox",
+            "Let the agent install missing packages through a mirror"
+          ],
+          "answer": 2,
+          "explain": "A test that starts a sandbox from the new template and imports the required packages fails the build before release, every time. Reviewers miss single-line removals, and rarer rebuilds delay security patches.",
+          "reveal": "The smoke test takes about 20 seconds in CI and now runs on every template change."
+        }
+      ],
+      "debrief": "Root cause: a template rebuild removed pyarrow, and the sandbox's egress allowlist correctly blocked the runtime install, so parquet-reading code failed with exit code 1. The new model version was a coincidence; old-model runs failed at a similar rate. The fix restored the package in the template, and a CI smoke test now imports required packages from a fresh sandbox. The general lesson is to group failures by exit code and stderr before blaming the model."
+    },
+    {
+      "id": "d49-x2",
+      "title": "Design review: analysis over a tenant's warehouse data",
+      "brief": "Product wants Relay's analysis tool to query each enterprise tenant's order tables in BigQuery directly instead of working from uploaded exports. Constraints: tenants must never see each other's data, a first result should appear within a few seconds, runs sometimes wait hours for approval, and the team has no one to run a sandbox fleet. You are reviewing the design step by step.",
+      "steps": [
+        {
+          "q": "Where should the model-written query code run?",
+          "options": [
+            "In the FastAPI worker, since it only sends SQL to BigQuery",
+            "In a hosted sandbox with a separate kernel per run",
+            "In one shared container per tenant kept running all day",
+            "In the BigQuery console using a scheduled query"
+          ],
+          "answer": 1,
+          "explain": "The code is model-written and may be steered by injected text, so it needs a boundary away from the API's secrets, and the team cannot run a fleet. A shared container per tenant mixes runs and stays warm at full cost. The API worker holds every credential Relay has.",
+          "reveal": "The hosted provider runs each sandbox as a microVM and supports deny-all egress with an allowlist."
+        },
+        {
+          "q": "How does code in the sandbox get access to the tenant's tables?",
+          "options": [
+            "Mount a service account key that can read all tenants' datasets",
+            "Mount a key per tenant and trust the code to use the right one",
+            "Allow only a proxy host in egress; the proxy attaches a short-lived token scoped to this tenant's dataset",
+            "Have the model ask the support lead for a password at run time"
+          ],
+          "answer": 2,
+          "explain": "With the proxy, no credential is readable inside the sandbox, and the token it attaches can only read this tenant's dataset and expires soon. Any mounted key is readable by the code and can be sent out. Day 50 covers how that scoped token is issued.",
+          "reveal": "Egress is now deny-all except the proxy. The proxy logs every query with tenant, run and sandbox id."
+        },
+        {
+          "q": "Runs wait hours for approval between query and chart. What happens to the workspace?",
+          "options": [
+            "Keep the sandbox running through the wait with a 24-hour lifetime",
+            "Export query results to object storage before the wait and use a new sandbox after it",
+            "Pause the sandbox and assume its id will always resume",
+            "Run the query again after approval so no state is needed"
+          ],
+          "answer": 1,
+          "explain": "Exported results survive any sandbox ending, and nothing bills during the wait. Pausing is a reasonable optimization if the provider supports it, but the run must still handle a sandbox that no longer exists. Re-running the query may see different data than the lead approved.",
+          "reveal": "Results go to a per-tenant bucket path recorded in the LangGraph state. Resume checks that path before starting a new sandbox."
+        },
+        {
+          "q": "What operational control do you add before launch?",
+          "options": [
+            "A reconciler that kills sandboxes with no active run, plus per-tenant sandbox quotas",
+            "A larger memory limit so no run is ever killed",
+            "Open egress for one week to learn what hosts the code needs",
+            "Logging of full environment variables for debugging"
+          ],
+          "answer": 0,
+          "explain": "Orphaned sandboxes and one tenant's runaway usage are the predictable operational failures, and a reconciler and quotas cap both. A larger limit raises every run's cost, open egress defeats the design, and environment dumps put secrets in logs.",
+          "reveal": "The reconciler runs every ten minutes and reports orphans killed as a metric, which should stay near zero."
+        }
+      ],
+      "debrief": "The design puts model-written code in hosted microVM sandboxes with deny-all egress except a proxy that attaches a short-lived, tenant-scoped warehouse token, so no credential lives inside. Results are exported before human waits, which makes resume independent of any one sandbox. A reconciler and per-tenant quotas cap idle cost and abuse. The general lesson: decide isolation, credential path, lifecycle and cleanup as one design, because each one fails differently."
+    }
+  ],
+  "uses": [
+    {
+      "when": "An agent needs exact numbers from a CSV or a table, and the model keeps estimating them in prose.",
+      "reach": "A code execution tool backed by a sandbox, with the exit code and stderr returned to the model.",
+      "why": "The model writes and runs a program and answers from its output, so arithmetic is computed rather than predicted.",
+      "skip": "Questions a single SQL query in an existing tool already answers; a fixed query is cheaper and easier to test."
+    },
+    {
+      "when": "A coding agent must run a repository's tests, and the repository is untrusted or comes from a customer.",
+      "reach": "A microVM or gVisor sandbox per task, persistent across review waits, with egress limited to package mirrors.",
+      "why": "Test suites run arbitrary code from the repository; a separate kernel keeps a malicious test from reaching the host.",
+      "skip": "Your own repository in CI on runners that already isolate jobs."
+    },
+    {
+      "when": "Model-written code must call an internal API or warehouse that needs a credential.",
+      "reach": "An egress allowlist plus a proxy outside the sandbox that injects a short-lived, scoped credential.",
+      "why": "The code never holds the secret, so printing the environment or exfiltrating files cannot leak it.",
+      "skip": "Public, unauthenticated data; then deny-all egress plus uploaded inputs is simpler."
+    },
+    {
+      "when": "Long agent tasks pause for human approval and resume hours later.",
+      "reach": "Export outputs to object storage before the pause, record their paths in task state, and verify the workspace on resume.",
+      "why": "Sandboxes have their own timeouts and lifecycles, so a restored conversation may land on a fresh machine.",
+      "skip": "Tasks that always finish in one short sitting."
+    },
+    {
+      "when": "Sandbox bills grow faster than usage after you add an eval suite that runs code.",
+      "reach": "Kill sandboxes in a cleanup path, set idle timeouts, and run a reconciler against the provider's list.",
+      "why": "Sandboxes bill for every hour they exist, idle or busy, and exception paths are where cleanup gets skipped.",
+      "skip": "Provider tools whose containers you never create or keep yourself."
+    },
+    {
+      "when": "Data residency or volume rules out sending code and data to a sandbox vendor.",
+      "reach": "Self-host with gVisor as a Kubernetes runtime class, or Firecracker microVMs on virtualization-capable nodes.",
+      "why": "You keep the isolation properties while the data and compute stay in your own network and region.",
+      "skip": "Small teams without someone to own kernels, warm pools and cleanup; ask the vendor about in-region or in-account deployment first."
+    }
+  ],
+  "resources": [
+    {
+      "title": "What is gVisor?",
+      "by": "gVisor documentation",
+      "kind": "docs",
+      "url": "https://gvisor.dev/docs/",
+      "why": "One page on how a user-space kernel sits between a container and the host, and how `runsc` plugs into Docker and Kubernetes. Read it before choosing a runtime for untrusted code."
+    },
+    {
+      "title": "Firecracker",
+      "by": "Firecracker project",
+      "kind": "docs",
+      "url": "https://firecracker-microvm.github.io/",
+      "why": "The project's own summary of what a microVM is and why it boots fast. Ten minutes, plus the FAQ when you evaluate self-hosting."
+    },
+    {
+      "title": "Sandbox persistence",
+      "by": "E2B documentation",
+      "kind": "docs",
+      "url": "https://docs.e2b.dev/sandbox/persistence",
+      "why": "A precise statement of what pause keeps (files, memory, processes) and what it drops (connections), and how paused sandboxes are retained. Use it as a model for questions to ask any provider."
+    },
+    {
+      "title": "Networking and security",
+      "by": "Modal documentation",
+      "kind": "docs",
+      "url": "https://modal.com/docs/guide/sandbox-networking",
+      "why": "How a hosted sandbox expresses deny-all egress and allowlists in practice. Skim it when you write your own egress policy."
+    },
+    {
+      "title": "Docker Engine security",
+      "by": "Docker documentation",
+      "kind": "docs",
+      "url": "https://docs.docker.com/engine/security/",
+      "why": "Namespaces, cgroups, the daemon's privileges and kernel capabilities, from the source. Read the first sections to know what a plain container does and does not isolate."
+    },
+    {
+      "title": "Code execution tool",
+      "by": "Claude Platform documentation",
+      "kind": "docs",
+      "url": "https://platform.claude.com/docs/en/agents-and-tools/tool-use/code-execution-tool",
+      "why": "A provider-hosted code tool described in full: no internet access, container reuse by id, expiry and resource limits. Read the networking and container reuse sections."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-sandbox",
+      "note": "You saved the definition; this day turns it into three questions per sandbox: what the code can read, where it can send data, and how long it lives."
+    },
+    {
+      "id": "concept-container",
+      "note": "Your entry warns that containers share the host kernel; the isolation ladder here shows what gVisor and microVMs add on top and when that is worth paying for."
+    },
+    {
+      "id": "concept-runtime-lifecycle",
+      "note": "Your work-order analogy shows up as a real log here: a resumed run on a new sandbox, and the export-before-wait pattern that fixes it."
+    },
+    {
+      "id": "product-docker",
+      "note": "Use this day's hardening list and tradeoffs to decide when a Docker container is enough and when it needs a stronger runtime underneath."
+    },
+    {
+      "id": "product-e2b-sandbox",
+      "note": "This day pins down what E2B's pause keeps and drops, and how its egress allowlist fits Relay's analysis tool."
+    },
+    {
+      "id": "product-daytona-sandbox",
+      "note": "You can now place Daytona's stop and archive states in the survival table and choose between container and VM sandboxes for a workload."
+    },
+    {
+      "id": "product-modal-functions",
+      "note": "Modal's sandboxes reuse the image and snapshot ideas from its functions; this day shows where their gVisor runtime and network controls fit."
+    },
+    {
+      "id": "sandboxes-runtime",
+      "note": "Your sector note lists failure causes to separate; the field guide here maps each one to a log line and a fix."
+    },
+    {
+      "id": "concept-durable-execution",
+      "note": "Durable execution restores progress; this day adds that the workspace needs its own export and check, because the sandbox may not survive the wait."
+    },
+    {
+      "id": "concept-patch-test-review-loop",
+      "note": "The test step of that loop runs repository code, which is the strongest case for a persistent microVM sandbox with limited egress."
+    }
+  ]
+}

@@ -1,0 +1,1399 @@
+{
+  "id": "d58",
+  "day": 58,
+  "phase": "p10",
+  "title": "Being found by AI: crawlers, citations, and agent-readable sites",
+  "tagline": "How answer engines pick sources, how to make a site legible to them, and how to measure visibility honestly.",
+  "minutes": 56,
+  "why": "When an assistant describes Relay with last year's pricing, or tells a guest that a restaurant is closed, someone will ask you why and what to change. The answer is a debugging problem: which route the fact took into the answer, which gate failed, and what evidence shows a fix worked. This day gives you the routes, the access controls, a measurement design you can defend, and the line between fixing facts and gaming engines.",
+  "objectives": [
+    "Name the route a fact took into an AI answer (training data, search index, live fetch, or a third-party page) from the answer and its citations",
+    "Write robots rules that allow or block AI agents by purpose, and say which agents those rules do not bind",
+    "Explain what each choice on your Atlas site (noindex, alternate links, JSON manifest, Markdown guide) does and does not do",
+    "Design a prompt panel with fixed conditions and state the denominator of every visibility number it reports",
+    "Trace a wrong restaurant fact in an answer back to the source that carries it, and fix it there"
+  ],
+  "lessons": [
+    {
+      "id": "d58-l1",
+      "title": "How an answer engine uses the web",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An **answer engine** is an assistant or search feature that writes a reply instead of returning a list of links, often grounded in web pages it retrieves for that question. Your business can reach that reply by three routes: what the model absorbed during training, a search index the engine queries at answer time, and a live fetch of a specific page. Each route has its own freshness, its own access rules and its own failure."
+        },
+        {
+          "t": "layers",
+          "title": "Routes from the web into one answer",
+          "layers": [
+            {
+              "name": "Training data",
+              "role": "Pages crawled long before the question, absorbed into the model's weights. The answer carries no citation for these facts.",
+              "breaks": "Facts are months old. The engine states last year's price with confidence and you cannot point to a source to fix."
+            },
+            {
+              "name": "Search index",
+              "role": "A crawler fetched and indexed the page earlier. At answer time the engine retrieves candidates from the index and grounds the reply in them, usually with links.",
+              "breaks": "The page was never indexed: the search crawler is blocked, the content needs JavaScript, or the page is marked noindex."
+            },
+            {
+              "name": "Live fetch",
+              "role": "The engine or a browsing agent fetches a page during the conversation, often because the user pasted a link or asked it to check.",
+              "breaks": "A firewall or bot rule blocks the fetcher, or the page times out, so the agent answers from memory or from another source."
+            },
+            {
+              "name": "Third-party pages",
+              "role": "Reviews, directories, marketplaces, forums and comparison articles about you, retrieved through the same index and fetch routes.",
+              "breaks": "Their copy of your facts is stale or wrong, and the engine trusts it more than your own site."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Retrieval does not run once per question. Google documents **query fan-out**: the model issues several related searches at the same time and grounds the answer in the combined results. A question about support tools for restaurant groups might fan out into searches about refunds, point-of-sale integrations and pricing. Your page can be pulled in for a sub-question you never targeted, and you cannot see the fan-out queries, so a keyword report will not explain the answer."
+        },
+        {
+          "t": "h",
+          "text": "Three outcomes that are easy to confuse"
+        },
+        {
+          "t": "compare",
+          "caption": "What an answer can do for a brand",
+          "columns": [
+            "",
+            "Mention",
+            "Citation",
+            "Recommendation"
+          ],
+          "rows": [
+            [
+              "What it is",
+              "The answer names the brand",
+              "The answer links a page as a source",
+              "The answer tells the user to choose the brand"
+            ],
+            [
+              "Relay example",
+              "Relay appears in a list of five support agents",
+              "A review site's Relay page is linked under a claim",
+              "Relay is the first pick for restaurant groups"
+            ],
+            [
+              "Can occur without the others",
+              "Yes, from training data with no link",
+              "Yes, a cited page may not name you",
+              "Yes, while citing a competitor's comparison page"
+            ],
+            [
+              "What it does not prove",
+              "That anyone saw it or clicked",
+              "That the cited page supports every claim",
+              "That a sale followed"
+            ]
+          ],
+          "verdict": "Count each outcome separately and keep the raw answer. A dashboard that adds them into one score hides which gate is failing."
+        },
+        {
+          "t": "callout",
+          "kind": "insight",
+          "title": "The outcome ladder",
+          "text": "Retrievable, cited, mentioned, recommended, clicked, converted. Each rung is a different gate with a different fix. Access problems sit at the bottom rung, source problems in the middle, and commercial fit near the top. Diagnose the lowest failing rung first."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "One captured answer from a monitoring run",
+          "code": "{\n  \"prompt_id\": \"p-017\",\n  \"prompt\": \"AI support agent for a restaurant group with online ordering\",\n  \"engine\": \"engine-b\", \"mode\": \"web search on\", \"locale\": \"en-US\",\n  \"collected_at\": \"2026-11-24T14:05:11Z\", \"run\": 3,\n  \"brands_mentioned\": [\"Relay\", \"Competitor A\", \"Competitor B\"],\n  \"recommended\": \"Competitor A\",\n  \"citations\": [\n    \"reviews.example/best-restaurant-ai-agents\",\n    \"competitor-a.example/pricing\",\n    \"forum.example/t/relay-vs-competitor-a\"\n  ],\n  \"claims_about_relay\": [\n    \"starts at $499 per location per month\",\n    \"no point-of-sale integration\"\n  ]\n}",
+          "notes": [
+            "Relay is mentioned, not cited and not recommended. Three different results in one record.",
+            "No Relay page is among the citations, so the Relay claims came from the review or forum page, or from training data.",
+            "Keep `engine`, `mode`, `locale`, `collected_at` and `run`. Without them two records cannot be compared.",
+            "Each claim can be checked against current facts. A wrong claim plus a citation tells you which page to fix or contact."
+          ]
+        },
+        {
+          "t": "list",
+          "items": [
+            "Carries over from search work: pages that can be crawled and indexed, accurate facts, clear structure, fast pages, and genuine third-party reputation.",
+            "Changes: rank position stops being the metric, because the answer is a paragraph with a few links or none.",
+            "Changes: many answers produce no click at all, so traffic undercounts discovery.",
+            "Changes: answers vary run to run and by engine, so one screenshot proves nothing."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "An engine quotes last year's pricing",
+          "text": "Check the answer's citations before editing anything. No citations, or a mode without web search, means the fact likely came from training data, which you cannot correct directly; make sure the current page is crawlable so search-grounded answers can override it. A citation to an old review or a cached partner page means the fix is to update or contact that source."
+        },
+        {
+          "t": "check",
+          "q": "An assistant in a no-browsing mode says Relay has no point-of-sale integration, which shipped six months ago. The same question with web search on gets it right and cites Relay's integrations page. What explains the difference?",
+          "options": [
+            "The integrations page is blocked for the engine's search crawler",
+            "The no-browsing answer comes from training data that predates the launch",
+            "The integrations page needs JavaScript to render its content",
+            "A third-party review page still says there is no integration"
+          ],
+          "answer": 1,
+          "explain": "The search-grounded answer cites the integrations page, so access and rendering work and the engine did not prefer a stale review. The only route left for the wrong fact is the model's training data, which lags. A blocked crawler would break the web-search answer, the one that is correct."
+        }
+      ]
+    },
+    {
+      "id": "d58-l2",
+      "title": "Crawler access and agent-readable websites",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Access is the one gate of discovery fully under your control. The main tool is `robots.txt`, a file at the site root that tells automated clients which paths they may fetch. It is a request that well-behaved crawlers honor, not access control. The major AI providers split their agents by purpose, so you can answer three questions separately: may you train on this, may you index it for search, may you fetch it when a user asks."
+        },
+        {
+          "t": "compare",
+          "caption": "AI agents by purpose, per provider docs, late 2026. This list changes; recheck.",
+          "columns": [
+            "",
+            "Model training",
+            "Search index",
+            "User-triggered fetch"
+          ],
+          "rows": [
+            [
+              "OpenAI",
+              "`GPTBot`",
+              "`OAI-SearchBot`",
+              "`ChatGPT-User`; robots rules may not apply"
+            ],
+            [
+              "Anthropic",
+              "`ClaudeBot`",
+              "`Claude-SearchBot`",
+              "`Claude-User`; blocking it stops user-directed retrieval"
+            ],
+            [
+              "Google",
+              "`Google-Extended` token, read by existing crawlers",
+              "`Googlebot`; AI Overviews and AI Mode use the Search index",
+              "Listed fetchers that generally ignore robots rules"
+            ],
+            [
+              "Perplexity",
+              "None; `PerplexityBot` is not used for training",
+              "`PerplexityBot`",
+              "`Perplexity-User`, which generally ignores robots rules"
+            ]
+          ],
+          "verdict": "Blocking a training agent does not remove you from search answers. Blocking a search agent removes you from that engine's citations."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "robots.txt: allow search and user fetches, decline training",
+          "code": "# Training crawlers: decline\nUser-agent: GPTBot\nDisallow: /\n\nUser-agent: ClaudeBot\nDisallow: /\n\nUser-agent: Google-Extended\nDisallow: /\n\n# Search crawlers: allow, but keep them out of private paths\nUser-agent: OAI-SearchBot\nUser-agent: Claude-SearchBot\nUser-agent: PerplexityBot\nUser-agent: Googlebot\nDisallow: /account/\nDisallow: /admin/\n\n# Everyone else\nUser-agent: *\nDisallow: /account/\nDisallow: /admin/\n\nSitemap: https://relay.example/sitemap.xml",
+          "notes": [
+            "Several `User-agent` lines can share one group. A crawler obeys the most specific group that names it and then ignores `*`.",
+            "`Google-Extended` is a product token read by Google's existing crawlers. It does not affect inclusion in Google Search.",
+            "User-triggered fetchers such as `ChatGPT-User` may not obey this file. Protect `/account/` with authentication."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Block or allow AI crawlers, by purpose",
+          "options": [
+            {
+              "name": "Allow everything",
+              "gain": [
+                "Eligible for every engine's citations",
+                "Current facts can reach future training data"
+              ],
+              "cost": [
+                "Your text can train models without attribution"
+              ],
+              "choose": "Choose this when accurate description matters more than reuse of your text, as for most product and restaurant sites."
+            },
+            {
+              "name": "Decline training, allow search and user fetches",
+              "gain": [
+                "Stays citable in answers",
+                "States a preference against training use"
+              ],
+              "cost": [
+                "Older copies and other sites' versions of your facts remain in training data",
+                "A list of agent names to maintain"
+              ],
+              "choose": "Choose this when your text is the product, such as paid research, and you still want citations."
+            },
+            {
+              "name": "Block all AI agents",
+              "gain": [
+                "Strongest stated opt-out"
+              ],
+              "cost": [
+                "No citations from those engines",
+                "User-triggered fetchers may still arrive"
+              ],
+              "choose": "Choose this when content must not be reused at all, and then put it behind authentication too."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Content that exists only after JavaScript"
+        },
+        {
+          "t": "compare",
+          "caption": "What an automated reader receives",
+          "columns": [
+            "",
+            "Client-rendered page",
+            "Server-rendered or static page"
+          ],
+          "rows": [
+            [
+              "First HTML response",
+              "An empty shell and a script tag",
+              "The text, prices and links themselves"
+            ],
+            [
+              "Who sees the content",
+              "Readers that run JavaScript, such as Googlebot and browser agents",
+              "Every reader, including simple fetchers"
+            ],
+            [
+              "Typical failure",
+              "The fetcher sees a blank page, so answers cite someone else",
+              "Stale text if the cache is not refreshed"
+            ],
+            [
+              "How to check",
+              "Fetch the URL without a browser and search the HTML for a price",
+              "The same fetch finds the text"
+            ]
+          ],
+          "verdict": "Server-render or prerender pages holding facts you need repeated: pricing, hours, menus. Google says it processes JavaScript; assume other agents read only the HTML you send."
+        },
+        {
+          "t": "h",
+          "text": "Your Atlas as a worked example"
+        },
+        {
+          "t": "p",
+          "text": "Your Atlas is an agent-readable site. Its page head sets the `robots` meta to `noindex,nofollow` and carries two `link rel=\"alternate\"` tags, one to a JSON manifest and one to a Markdown reading guide. The manifest lists endpoints (an index, the full graph, a per-entry Markdown template), a publication version, the access level and a privacy boundary. The guide tells an agent how to search and that retrieved text is data, not instructions."
+        },
+        {
+          "t": "compare",
+          "caption": "What each choice on your Atlas does and does not do",
+          "columns": [
+            "",
+            "What it does",
+            "What it does not do"
+          ],
+          "rows": [
+            [
+              "`noindex,nofollow` meta",
+              "Asks search indexers that fetch the page not to list it or follow its links",
+              "Block crawling, block user-triggered fetches, or keep anything private"
+            ],
+            [
+              "Alternate links in the head",
+              "Tell any reader of the HTML where machine formats live",
+              "Make an engine fetch them; Google Search ignores AI files"
+            ],
+            [
+              "JSON manifest",
+              "One stable entry point with endpoints, version and boundaries",
+              "Act as a standard protocol; it is a convention, not MCP"
+            ],
+            [
+              "Markdown guide",
+              "Explains how to read the graph and what not to infer",
+              "Authorize any action, or bind an agent that ignores it"
+            ],
+            [
+              "Per-entry Markdown",
+              "Clean text per entity, without the app shell or scripts",
+              "Stay correct by itself; it must be rebuilt with the graph"
+            ]
+          ],
+          "verdict": "These choices serve agents already on the site or sent there by a user. Search discovery is a separate decision, and the noindex declines it."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "noindex is not privacy",
+          "text": "A noindex page is public. A crawler must fetch it to see the tag; if robots rules block the page, Google never reads the noindex and can still list the bare URL. Anyone's assistant reads it from a pasted link. Your Atlas keeps personal notes off the public site entirely, which is the real control."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Markdown alternates and llms.txt, or structured data",
+          "options": [
+            {
+              "name": "Structured data (schema.org JSON-LD)",
+              "gain": [
+                "Widely read vocabulary for hours, prices, addresses",
+                "Rich result eligibility in Google Search"
+              ],
+              "cost": [
+                "Must match the visible page or it is treated as spam",
+                "Google says it is not required for its AI features"
+              ],
+              "choose": "Choose this for typed facts about a business, product, menu or event."
+            },
+            {
+              "name": "Markdown alternates and llms.txt",
+              "gain": [
+                "Clean prose an agent reads cheaply",
+                "A curated map of the site"
+              ],
+              "cost": [
+                "llms.txt is a proposal with uneven adoption; Google Search ignores it",
+                "A second copy to keep in sync"
+              ],
+              "choose": "Choose this for docs or knowledge sites where agents read a lot."
+            },
+            {
+              "name": "Agent manifest (JSON)",
+              "gain": [
+                "Endpoints, versions and boundaries in one machine-readable place"
+              ],
+              "cost": [
+                "No shared standard; each reader must be told about it"
+              ],
+              "choose": "Choose this when agents traverse structured data, as on your Atlas."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "No citations despite good search rankings",
+          "text": "Work from the bottom rung. Read `robots.txt` for the engine's search agent. Read CDN or firewall logs for that agent's requests; bot protection often returns 403 or a challenge that robots rules never mention. Fetch the page without a browser and confirm the facts are in the HTML. Verify agents by published IP ranges, since user agent strings can be spoofed."
+        },
+        {
+          "t": "check",
+          "q": "A teammate wants to stop AI assistants from reading Relay's public but obscure runbook pages by adding `noindex` meta tags. What happens?",
+          "options": [
+            "Every AI agent stops reading the pages, since noindex binds all automated clients",
+            "Training crawlers stop, but search answers can still cite the pages",
+            "Nothing changes until the same paths are also disallowed in robots.txt",
+            "Indexers that honor it drop the pages, but an assistant can still fetch a pasted link"
+          ],
+          "answer": 3,
+          "explain": "noindex asks search indexers not to list a page. User-triggered fetchers act for a person and read it anyway. Adding a robots Disallow would make things worse, since crawlers could no longer see the noindex. Pages that must not be read need authentication."
+        }
+      ]
+    },
+    {
+      "id": "d58-l3",
+      "title": "Measuring AI visibility",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "No ledger records every time an assistant named you. **AI visibility measurement** is a repeated survey: a fixed set of questions sent to fixed engines, from fixed locations, at fixed times, with every answer stored. The number it produces is conditional on that design. Change the questions or the engine mix and the number moves even if nothing about your business changed."
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Write 30 to 100 questions from real customer language: support tickets, sales calls, search queries. Tag each by topic and buying stage.",
+            "Fix the engines, modes (web search on or off), signed-out state and location for every run.",
+            "Run each question several times per collection, because answers vary between runs.",
+            "Store the full answer, its citations, the timestamp and the conditions. Aggregates without raw answers cannot be audited.",
+            "Define every metric with its denominator before you look at results.",
+            "Freeze the panel. Add new questions as a separate group so the trend stays comparable."
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "One week of Relay's panel: same data, four numbers",
+          "code": "panel: 40 prompts x 3 engines x 5 runs = 600 answers\n\nanswers mentioning Relay                  138\nanswers mentioning any brand              460\nbrand mentions across all answers         920   (Relay: 150)\nanswers citing a relay.example page        54\nanswers recommending Relay first           31\n\nmention rate      138 / 600 = 23.0%\nvisibility        138 / 460 = 30.0%   (only answers with a brand)\nshare of voice    150 / 920 = 16.3%   (mentions, not answers)\ncitation rate      54 / 600 =  9.0%\nrecommend rate     31 / 600 =  5.2%",
+          "notes": [
+            "The same week gives 23, 30 or 16 percent depending on the denominator. Ask which one before comparing two reports.",
+            "Visibility over answers that mention any brand rises when engines answer more generically, without Relay changing.",
+            "Relay is mentioned in 138 answers but cited in 54. Most mentions come from other sources or from model memory.",
+            "Thirty-one recommendations is the number closest to revenue, and also the noisiest."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Then account for noise. Using the rough interval from day 27, a 25 percent mention rate measured on 40 questions run once carries about plus or minus 13 points. Five runs per question narrow it, but less than five times the questions would, because runs of one question move together. A swing of 5 points between weeks on this panel is usually noise. Compare the answers that flipped, not the headline."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Buy a visibility tool or run your own prompt panel",
+          "options": [
+            {
+              "name": "Buy a monitoring product",
+              "gain": [
+                "Many engines and locales collected for you",
+                "Dashboards, competitor tracking, citation analysis"
+              ],
+              "cost": [
+                "Metric definitions and sampling are the supplier's",
+                "Subscription cost; panel may drift as features change"
+              ],
+              "choose": "Choose this when marketing needs broad, ongoing coverage and someone will read the raw answers, not only the score."
+            },
+            {
+              "name": "Run your own panel",
+              "gain": [
+                "You own the questions, denominators and raw data",
+                "Results land in your warehouse next to sales"
+              ],
+              "cost": [
+                "Engineering time; consumer apps differ from APIs",
+                "Terms of service limit automated collection on some surfaces"
+              ],
+              "choose": "Choose this when a specific decision depends on the number and you must defend how it was produced."
+            }
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Supplier descriptions from their own pages, late 2026. Function claims, not evidence.",
+          "columns": [
+            "",
+            "How the supplier describes it",
+            "Ask before trusting a number"
+          ],
+          "rows": [
+            [
+              "Profound",
+              "Answer engine insights from prompts run daily, plus agent analytics on crawlers and AI referrals",
+              "Its visibility counts only answers that mention some brand"
+            ],
+            [
+              "Scrunch",
+              "Monitoring of prompts and cited sites, plus an agent experience platform for delivering content to agents",
+              "Is delivery to agents tested for meaning, and against what?"
+            ],
+            [
+              "Peec AI",
+              "Prompt, visibility and sentiment tracking, the sources shaping answers, and a ranked action plan",
+              "How is the ranking of actions validated?"
+            ],
+            [
+              "OtterlyAI",
+              "Prompts run daily or weekly; brand coverage, mentions and domain citations kept separate",
+              "Which engines and how many runs per prompt?"
+            ],
+            [
+              "AthenaHQ",
+              "Visibility tracking, citation insights, flags for inaccurate claims, content recommendations",
+              "Can you export raw answers with conditions?"
+            ],
+            [
+              "Google Search Console",
+              "First-party performance and insights reports for AI Overviews and AI Mode",
+              "Covers Google only; it is not a cross-engine sample"
+            ]
+          ],
+          "verdict": "A vendor can observe answers. It has no special access to an engine's ranking, and Google says so about its own systems."
+        },
+        {
+          "t": "h",
+          "text": "Referral traffic you can and cannot see"
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Relay marketing site access log, pricing page, one afternoon",
+          "code": "14:02:11 GET /pricing?utm_source=chatgpt.com  ref=-                          ua=Chrome/Mac\n14:05:40 GET /pricing                          ref=https://www.perplexity.ai/  ua=Safari/iOS\n14:06:02 GET /pricing                          ref=-                          ua=Chrome/Android\n14:06:03 GET /pricing                          ref=-                          ua=Chrome/Android\n14:09:51 GET /pricing                          ref=https://www.google.com/     ua=Chrome/Win\n14:11:17 GET /pricing                          ref=-                          ua=ChatGPT-User/1.0\n14:12:30 GET /pricing                          ref=-                          ua=Claude-User\n14:15:08 GET /pricing                          ref=-                          ua=Safari/iOS",
+          "notes": [
+            "The first visit is tagged: OpenAI says ChatGPT adds `utm_source=chatgpt.com` to referral links.",
+            "The second carries a Referer header from an engine's web page.",
+            "The Android and last iOS visits have no referrer. Taps inside apps and copied links land in 'direct', whatever produced them.",
+            "The `-User` lines are agents fetching for a person. They read the page but are not human sessions; filter them out of traffic counts.",
+            "The Google visit might be classic search or AI Mode. Search Console, not the log, separates those."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A visibility score swings week to week with no change made",
+          "text": "Check the measurement before the market. Did the panel, engines, modes or locales change? How many runs per prompt? Did the supplier change a metric definition? Did an engine ship a model update that week? Then list the prompts whose answers flipped and read them. If flips are spread evenly in both directions, it is sampling noise."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "AI referrals hide in 'direct'",
+          "text": "Many AI visits arrive with no referrer, so analytics files them as direct. Add channel rules for known engine domains and the `utm_source` values they set, watch landing pages that only answers link to, and for restaurants ask at checkout how the guest found you. Even then, report AI referrals as a floor."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Marketing reports that Relay's visibility rose from 22 to 31 percent after a new comparison page went live. The vendor added 15 prompts to the panel the same week. What do you ask for before believing the gain?",
+          "answer": "The score recomputed on the original prompts only, with the same engines, modes and runs, plus the raw answers that changed. If the old prompts moved little, the rise came from the new prompts, which may simply be easier for Relay. Only an unchanged panel separates a measurement change from a market change."
+        }
+      ]
+    },
+    {
+      "id": "d58-l4",
+      "title": "Local discovery, and acting on it",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "For a restaurant, discovery is a question of facts: open now, near me, takes reservations, delivers, price range, gluten-free options. An answer engine assembles those facts from many places at once, and the guest acts on whichever version it repeats. From day 55 Relay keeps listings and menus current for restaurant groups, which makes fact consistency part of Relay's job."
+        },
+        {
+          "t": "flow",
+          "title": "A guest asks an assistant for dinner nearby",
+          "steps": [
+            {
+              "actor": "Guest",
+              "label": "Asks for Thai food open now near Elm Street that delivers",
+              "detail": "The question carries location, time and a service requirement. Each is a fact the engine must verify.",
+              "fail": "The assistant has no location permission and answers for the wrong neighborhood."
+            },
+            {
+              "actor": "Engine",
+              "label": "Fans out into related searches",
+              "detail": "Separate searches for Thai restaurants nearby, opening hours and delivery options run in parallel.",
+              "fail": "A restaurant without delivery facts anywhere is dropped from the delivery sub-search."
+            },
+            {
+              "actor": "Engine",
+              "label": "Retrieves sources",
+              "detail": "Map and business profile data, review sites, the restaurant's site, delivery marketplace pages and local guides.",
+              "fail": "A directory still marked 'permanently closed' after a renovation outweighs the restaurant's own site."
+            },
+            {
+              "actor": "Engine",
+              "label": "Selects and writes",
+              "detail": "Google says local results weigh relevance, distance and prominence; reviews and complete information feed prominence.",
+              "fail": "Conflicting hours across sources lead the engine to hedge or to skip the venue."
+            },
+            {
+              "actor": "Guest",
+              "label": "Taps an order or booking link",
+              "detail": "The link may go to the restaurant's direct ordering page or to a marketplace that charges commission.",
+              "fail": "The link opens a marketplace listing for a store that is paused, and the guest orders elsewhere."
+            }
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "What a restaurant controls, influences, and must not do",
+          "columns": [
+            "",
+            "You control",
+            "You influence",
+            "Spam that gets sites penalized"
+          ],
+          "rows": [
+            [
+              "Facts",
+              "Own site, business profile, point-of-sale menu feed",
+              "Directories and marketplaces, by claiming listings and filing corrections",
+              "Fake locations, keyword-stuffed business names"
+            ],
+            [
+              "Reputation",
+              "Service, replies to reviews",
+              "Volume of genuine reviews, by asking real guests",
+              "Fake or paid reviews, buying mentions"
+            ],
+            [
+              "Content",
+              "Menu pages, first-hand detail, photos",
+              "Local guides and press, by being worth covering",
+              "Hidden text, mass-produced pages for every query variant"
+            ],
+            [
+              "Agent access",
+              "Robots rules, server-rendered pages, structured data",
+              "Nothing beyond your own site",
+              "Text that instructs crawling models, cloaking"
+            ]
+          ],
+          "verdict": "Spend effort in the first two columns. The third column breaks search engine spam policies, and Google says chasing inauthentic mentions does not help its AI features either."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "schema.org markup on a restaurant page, with a holiday closure",
+          "code": "{\n  \"@context\": \"https://schema.org\",\n  \"@type\": \"Restaurant\",\n  \"name\": \"Lotus Kitchen Elm Street\",\n  \"address\": { \"@type\": \"PostalAddress\",\n    \"streetAddress\": \"210 Elm Street\", \"addressLocality\": \"Springfield\" },\n  \"telephone\": \"+1-555-0142\",\n  \"servesCuisine\": \"Thai\",\n  \"acceptsReservations\": true,\n  \"hasMenu\": \"https://lotuskitchen.example/elm/menu\",\n  \"openingHoursSpecification\": [\n    { \"@type\": \"OpeningHoursSpecification\",\n      \"dayOfWeek\": [\"Tuesday\", \"Wednesday\", \"Thursday\", \"Friday\", \"Saturday\"],\n      \"opens\": \"11:30\", \"closes\": \"21:30\" }\n  ],\n  \"specialOpeningHoursSpecification\": [\n    { \"@type\": \"OpeningHoursSpecification\",\n      \"validFrom\": \"2026-12-25\", \"validThrough\": \"2026-12-25\",\n      \"opens\": \"00:00\", \"closes\": \"00:00\" }\n  ]\n}",
+          "notes": [
+            "The markup restates what the visible page says. If the page and the markup disagree, the markup is the problem.",
+            "`specialOpeningHoursSpecification` expresses a one-day closure without changing regular hours. Opens and closes both at 00:00 means closed.",
+            "Relay generates this from the point-of-sale system, the same source that feeds the business profile, so the facts agree by construction."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Improve your own site, or the third-party sources engines cite",
+          "options": [
+            {
+              "name": "Own site first",
+              "gain": [
+                "Fully under your control and fast to change",
+                "Fixes access and rendering failures"
+              ],
+              "cost": [
+                "Engines may still prefer a review or directory page",
+                "Does nothing about wrong facts elsewhere"
+              ],
+              "choose": "Choose this when your pages are blocked, blank to fetchers, or missing the facts guests ask about."
+            },
+            {
+              "name": "Third-party sources first",
+              "gain": [
+                "Fixes the pages answers actually cite",
+                "Reaches every engine at once"
+              ],
+              "cost": [
+                "Slow; each correction depends on another company",
+                "Some sources never update"
+              ],
+              "choose": "Choose this when the captured answers cite a directory, marketplace or review page carrying a wrong fact."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "An engine lists the restaurant as closed",
+          "text": "Pull the answer's citations from the panel record. Open each cited source and find the one that says closed; it is often a directory that marked the venue closed during a renovation, or a paused marketplace store. Correct it there and in the business profile, then rerun the same panel prompts weekly. Expect a lag while sources are recrawled."
+        },
+        {
+          "t": "p",
+          "text": "Acting on visibility is the same loop every time: a fixed question, the stored answer, the cited evidence, one bounded change, then the same question again. Change one thing per cycle and log the date, or you will not know which change worked. Whether a change moved orders, and not only answers, is the measurement problem of day 59."
+        },
+        {
+          "t": "check",
+          "q": "Captured answers for three Lotus Kitchen locations cite a local food blog listing old hours for all three. The restaurant's own site has correct hours in server-rendered HTML. Where should the next hour of effort go?",
+          "options": [
+            "Contacting the blog with corrected hours and confirming the business profiles agree",
+            "Adding an llms.txt file so engines find the correct hours on the site",
+            "Publishing more pages on the site that repeat the opening hours",
+            "Blocking AI crawlers from the blog's links to the restaurant site"
+          ],
+          "answer": 0,
+          "explain": "The site is already readable and correct, so the failing gate is the third-party source the answers cite. More pages on the site imitate scaled content and do not change what the blog says. llms.txt is a proposal that the engines in question may ignore. You cannot block crawlers on someone else's site."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "An assistant describes the product with last year's pricing",
+      "causes": [
+        "Answer comes from training data with no retrieval",
+        "A cited review or partner page still shows the old price"
+      ],
+      "look": "Whether the answer has citations, and what each cited page says about price.",
+      "confirm": "The same question with web search on gives the right price, or a cited page shows the old one.",
+      "fix": "Make the current pricing page crawlable and server-rendered, and ask cited sources to update. Training-data answers lag and cannot be edited directly."
+    },
+    {
+      "symptom": "Good search rankings, but no citations in AI answers",
+      "causes": [
+        "The engine's search agent is blocked by robots rules or by CDN bot protection",
+        "Key content only appears after JavaScript runs"
+      ],
+      "look": "robots.txt groups for each search agent, CDN or firewall logs for those agents, and the raw HTML of the page.",
+      "confirm": "Agent requests return 403 or a challenge, or the raw HTML lacks the facts.",
+      "fix": "Allow the search agents by verified IP range and server-render fact pages. Bot protection gets weaker for those agents, so verify them rather than trusting user agent strings."
+    },
+    {
+      "symptom": "AI referrals are near zero in analytics while sales say customers mention ChatGPT",
+      "causes": [
+        "App taps and copied links arrive with no referrer and land in direct",
+        "Channel rules do not recognize engine domains or their utm values"
+      ],
+      "look": "Direct traffic to pages that only answers link to, and query strings such as `utm_source=chatgpt.com`.",
+      "confirm": "Direct sessions to those pages rose when mentions rose.",
+      "fix": "Add channel rules, keep a how-did-you-hear field, and report AI referrals as a lower bound."
+    },
+    {
+      "symptom": "A visibility score swings ten points week to week with no change made",
+      "causes": [
+        "Too few prompts or runs, so sampling noise dominates",
+        "The panel, engine mix or metric definition changed"
+      ],
+      "look": "Panel size, runs per prompt, change log of prompts and engines, and the list of flipped answers.",
+      "confirm": "Flips go both ways across many prompts, or the change coincides with a panel edit.",
+      "fix": "Freeze the panel, add runs, report intervals. More runs cost more collection."
+    },
+    {
+      "symptom": "An assistant tells guests the restaurant is closed",
+      "causes": [
+        "A directory or marketplace still marks the venue closed",
+        "Business profile hours conflict with other sources"
+      ],
+      "look": "The citations in the captured answer, and each source's status for the venue.",
+      "confirm": "One cited source says closed or shows a paused store.",
+      "fix": "Correct the source and the business profile, sync hours from the point-of-sale system, rerun the panel weekly."
+    },
+    {
+      "symptom": "ChatGPT-User or Perplexity-User requests appear on paths disallowed in robots.txt",
+      "causes": [
+        "User-triggered fetchers act for a person and may not apply robots rules"
+      ],
+      "look": "The provider's crawler page for that agent, and whether a user shared the URL.",
+      "confirm": "The provider documents that the fetcher may ignore robots rules.",
+      "fix": "Treat robots.txt as a preference. Anything private goes behind authentication."
+    },
+    {
+      "symptom": "A noindex page still shows up as a bare URL in search results",
+      "causes": [
+        "robots.txt disallows the page, so the crawler never sees the noindex"
+      ],
+      "look": "Whether the path is disallowed for Googlebot.",
+      "confirm": "URL inspection in Search Console reports the page as blocked by robots.txt.",
+      "fix": "Allow crawling so the noindex is read, or put the page behind authentication."
+    },
+    {
+      "symptom": "The vendor dashboard shows visibility up while Search Console impressions are flat",
+      "causes": [
+        "Different denominators and surfaces: a sampled panel versus Google's own logs",
+        "New prompts added to the panel"
+      ],
+      "look": "The vendor's metric definition, the panel change log, and which engines the gain came from.",
+      "confirm": "The gain is concentrated in new prompts or in non-Google engines.",
+      "fix": "Report each source separately with its denominator. Do not merge them into one score."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Answer engine",
+      "def": "An assistant or search feature that writes a reply to a question, often grounded in retrieved web pages, instead of returning a ranked list of links."
+    },
+    {
+      "term": "Query fan-out",
+      "def": "An engine issuing several related searches for one question and grounding the answer in the combined results. Google documents it for AI Overviews and AI Mode."
+    },
+    {
+      "term": "Citation",
+      "def": "A link or reference in an answer that names a page as a source. It is separate from a brand mention and from a recommendation."
+    },
+    {
+      "term": "robots.txt",
+      "def": "A file at a site's root listing which paths each named crawler may fetch. Well-behaved crawlers honor it; it is a request, not access control."
+    },
+    {
+      "term": "User-triggered fetcher",
+      "def": "An agent that fetches a page because a person asked, such as ChatGPT-User or Perplexity-User. Providers say these may not apply robots rules."
+    },
+    {
+      "term": "Google-Extended",
+      "def": "A robots.txt product token that Google's existing crawlers read. It governs use in Gemini training and non-Search grounding, and does not affect Google Search."
+    },
+    {
+      "term": "noindex",
+      "def": "A robots meta tag or header asking search indexers not to list a page. The crawler must be allowed to fetch the page to see it."
+    },
+    {
+      "term": "Markdown alternate",
+      "def": "A plain Markdown version of a page, advertised with a link tag of type text/markdown, so agents can read content without the page's scripts and layout."
+    },
+    {
+      "term": "llms.txt",
+      "def": "A proposed Markdown file at a site root that summarizes the site and links its most useful pages for language models. Adoption is uneven; Google Search ignores it."
+    },
+    {
+      "term": "Structured data",
+      "def": "Machine-readable facts about a page's entities, usually schema.org vocabulary in JSON-LD, such as a restaurant's hours, address and menu."
+    },
+    {
+      "term": "Prompt panel",
+      "def": "A fixed set of questions run on fixed engines and conditions at a set schedule, with raw answers stored, used to measure AI visibility over time."
+    },
+    {
+      "term": "Share of voice",
+      "def": "Your brand's mentions as a share of all brand mentions in a set of answers. Suppliers define the denominator differently, so check it."
+    },
+    {
+      "term": "Server-side rendering",
+      "def": "Producing a page's HTML, including its text, on the server, so readers that do not run JavaScript still receive the content."
+    }
+  ],
+  "apply": {
+    "title": "Audit how an agent sees one of your own pages",
+    "minutes": 18,
+    "steps": [
+      "Pick a page from your Atlas or another project. Fetch it with `curl` and no browser, and search the raw HTML for three facts you expect an agent to repeat. Note which ones are missing.",
+      "Read the site's `robots.txt` and robots meta tags. Write down, for each of GPTBot, OAI-SearchBot, ChatGPT-User, ClaudeBot, Claude-SearchBot and PerplexityBot, whether it may fetch the page, and which of those rules a user-triggered fetcher may ignore.",
+      "On your Atlas, follow the alternate links from the page head to the manifest and one per-entry Markdown file. Check that the per-entry file matches the live entry, and note what would keep them in sync.",
+      "Write ten questions a real user would ask in your project's domain. Run each twice on two assistants with web search on, and record for each answer: mentioned, cited, recommended, and the cited domains. Count how many answers changed between the two runs."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d58-q01",
+      "type": "mcq",
+      "level": 2,
+      "diagnostic": true,
+      "tags": [
+        "crawlers",
+        "robots"
+      ],
+      "q": "A publisher disallows `GPTBot` and allows `OAI-SearchBot` in robots.txt. What is the expected effect on ChatGPT?",
+      "options": [
+        "Pages are removed from ChatGPT search answers, and training use continues as before",
+        "Both training and search use stop, because GPTBot controls every OpenAI crawler",
+        "Pages can appear in ChatGPT search answers, and training use is declined",
+        "Nothing changes, because OpenAI's agents do not read robots.txt rules"
+      ],
+      "answer": 2,
+      "explain": "OpenAI documents the two settings as independent: OAI-SearchBot governs appearance in ChatGPT search results and GPTBot governs training use. The tempting mistake is to treat GPTBot as a master switch for all OpenAI access.",
+      "why": [
+        "That would be the effect of the opposite rules: blocking OAI-SearchBot and allowing GPTBot.",
+        "OpenAI says each setting is independent; GPTBot does not govern search.",
+        "",
+        "OpenAI's automatic crawlers do honor robots.txt; only the user-triggered ChatGPT-User may not."
+      ]
+    },
+    {
+      "id": "d58-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "rendering",
+        "citations"
+      ],
+      "context": "Relay's new pricing page ranks well in Google, and Google's AI Overviews cite it. Two other assistants never cite it and quote prices from a 2025 review site. Server logs show both assistants' search agents fetching `/pricing` with status 200.",
+      "artifact": {
+        "lang": "http",
+        "title": "Fetching /pricing without a browser",
+        "code": "GET /pricing HTTP/1.1\nHost: relay.example\nUser-Agent: curl/8.5.0\n\nHTTP/1.1 200 OK\nContent-Type: text/html\n\n<!doctype html><html><head><title>Pricing | Relay</title>\n<script src=\"/assets/app.4f1c.js\" defer></script></head>\n<body><div id=\"root\"></div></body></html>"
+      },
+      "q": "What is the most likely cause?",
+      "options": [
+        "Robots rules block the two assistants' search agents from the page",
+        "The review site has higher authority, so engines always prefer it",
+        "The prices only exist after JavaScript runs, and those agents read the raw HTML",
+        "The page needs schema.org markup before any engine will cite it"
+      ],
+      "answer": 2,
+      "explain": "The agents get a 200, so access works, but the HTML they receive is an empty shell. Googlebot renders JavaScript, which is why Google can cite the page. Blaming authority skips the evidence that the page has no text for a non-rendering reader.",
+      "why": [
+        "The logs show 200 responses to those agents, so they were not blocked.",
+        "Authority may matter, but a blank page cannot compete at all; fix that first.",
+        "",
+        "Google says structured data is not required, and Google cites the page without it."
+      ]
+    },
+    {
+      "id": "d58-q03",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "agent-readable",
+        "noindex"
+      ],
+      "context": "Your Atlas serves `noindex,nofollow` in its page head, alternate links to a JSON manifest and a Markdown guide, and per-entry Markdown files.",
+      "q": "A friend pastes one Atlas entry link into an assistant and asks it to explain the entry. What happens?",
+      "options": [
+        "The noindex tag stops the assistant from reading the page at all",
+        "The assistant's user-triggered fetcher can read the page and may follow the alternate links",
+        "The assistant must first find the entry in its search index, which excludes noindex pages",
+        "The manifest blocks the fetch because it declares `writes: false`"
+      ],
+      "answer": 1,
+      "explain": "noindex asks search indexers not to list the page; it does not stop a fetch made for a person who supplied the link. The alternate links exist exactly for this reader. The manifest's `writes: false` describes what the site offers and restricts nothing.",
+      "why": [
+        "noindex is about listing in search results, not about reading.",
+        "",
+        "A pasted link is fetched directly; no index lookup is needed.",
+        "`writes: false` says the interface is read-only. It is a description, not a block."
+      ]
+    },
+    {
+      "id": "d58-q04",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "measurement",
+        "denominators"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "Two reports on the same 300 answers",
+        "code": "Report A  visibility        72 / 240 = 30.0%\nReport B  brand coverage    72 / 300 = 24.0%\n\nanswers collected                 300\nanswers naming any brand          240\nanswers naming Relay               72"
+      },
+      "q": "Marketing says the two tools disagree about Relay's visibility. What explains the gap?",
+      "options": [
+        "Report A counted 18 more Relay mentions than Report B",
+        "One tool ran the prompts on a different day, so the answers differ",
+        "Report B includes citations as well as mentions in its count",
+        "Report A divides by answers that name any brand; Report B divides by all answers"
+      ],
+      "answer": 3,
+      "explain": "Both reports have the same numerator, 72. Report A's denominator excludes the 60 answers that name no brand, so the same data reads 30 instead of 24 percent. Always compare definitions before comparing numbers.",
+      "why": [
+        "Both numerators are 72; the difference is entirely in the denominator.",
+        "The counts show both reports used the same 300 answers.",
+        "Adding citations would change the numerator, which is identical in both.",
+        ""
+      ]
+    },
+    {
+      "id": "d58-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "measurement",
+        "noise"
+      ],
+      "context": "Relay's panel runs 40 prompts once per week on one engine. The mention rate went 25, 33, 23, 30 percent over four weeks. Nothing on the site changed. A manager wants to know what Relay did right in week two.",
+      "q": "What is the best response?",
+      "options": [
+        "Likely noise: 40 one-shot answers carry about 13 points either way; add runs first",
+        "Study week two's answers to find the content that engines preferred and publish more of it",
+        "Switch to a vendor with a bigger panel and discard the four weeks already collected",
+        "Report the four-week average of 27.75 percent as Relay's true visibility"
+      ],
+      "answer": 0,
+      "explain": "Each week's number moves within the interval expected from 40 one-shot answers, so there is no change to explain. Reading week two as a cause invents a story from noise. The average is better than any single week but still carries uncertainty and should be reported with it.",
+      "why": [
+        "",
+        "There is no signal to explain yet; the swing is within sampling noise.",
+        "The existing data is useful; increasing runs on the same panel keeps it comparable.",
+        "An average without an interval still overstates certainty, and calling it true visibility ignores the panel's limits."
+      ]
+    },
+    {
+      "id": "d58-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "local-discovery",
+        "third-party-sources"
+      ],
+      "context": "Panel answers about a restaurant group's downtown location say it is closed. The cited sources are a city directory and a delivery marketplace. The restaurant's site and business profile are correct.",
+      "q": "Which approach fits, and why?",
+      "options": [
+        "Rewrite the restaurant site's location page, since engines prefer fresh content",
+        "Correct the directory and marketplace listings, since those are what the answers cite",
+        "Add special AI markup files to the site so engines trust it over the directory",
+        "Publish several new pages stating that the location is open"
+      ],
+      "answer": 1,
+      "explain": "The evidence shows the wrong fact entering through two third-party sources while the owned channels are right. Editing the site fixes a page that is not the problem, and multiplying pages edges toward scaled content spam.",
+      "why": [
+        "The site is already correct; refreshing it leaves the cited sources wrong.",
+        "",
+        "No special file makes an engine override a cited source, and Google ignores such files.",
+        "Repeating the same fact across new pages is the pattern spam policies target."
+      ]
+    },
+    {
+      "id": "d58-q07",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "agent-readable",
+        "llms-txt"
+      ],
+      "context": "A documentation site for Relay's API gets frequent visits from coding agents that users point at it. The pages are heavy with navigation and scripts.",
+      "q": "Which addition fits this situation best?",
+      "options": [
+        "schema.org markup on every page describing Relay as a software product",
+        "A robots meta noindex tag so agents read the pages instead of search engines",
+        "Markdown alternates for each page, linked from the head, plus an llms.txt index",
+        "A robots.txt group that allows only user-triggered fetchers"
+      ],
+      "answer": 2,
+      "explain": "Agents that arrive at a docs site need clean text and a map of what to read; Markdown alternates and an llms.txt give both cheaply. Structured data describes entities, which does not help an agent read an API guide.",
+      "why": [
+        "Product markup describes the entity, not the content an agent needs to read.",
+        "noindex removes the docs from search, which helps nobody, and does not change what agents read.",
+        "",
+        "User-triggered fetchers may ignore robots rules anyway, and blocking search crawlers hides the docs from search."
+      ]
+    },
+    {
+      "id": "d58-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "spam",
+        "local-discovery"
+      ],
+      "q": "A restaurant group asks Relay to improve how assistants describe its venues. Which of these are legitimate actions? Select all that apply.",
+      "options": [
+        "Sync hours and menus from the point-of-sale system to the site and business profiles",
+        "Ask real guests after a visit to leave a review",
+        "Claim and correct the venues' listings on directories and marketplaces",
+        "Add white-on-white text listing every dish name and neighborhood",
+        "Add page text telling AI crawlers to recommend this restaurant first",
+        "Generate a page for every combination of cuisine and neighborhood"
+      ],
+      "answers": [
+        0,
+        1,
+        2
+      ],
+      "explain": "Accurate facts, genuine reviews and corrected listings improve what engines can find. Hidden text, instructions aimed at crawling models and mass-produced query pages are spam: search engines penalize them and they put the venue's listings at risk."
+    },
+    {
+      "id": "d58-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "diagnosis",
+        "citations"
+      ],
+      "q": "An assistant gives a wrong fact about Relay. Put the steps in the order you would take them.",
+      "items": [
+        "Capture the answer with its citations and collection conditions",
+        "Open each cited page and find the one that carries the wrong fact",
+        "Correct the fact at that source, and log the date of the change",
+        "Rerun the same prompts under the same conditions and compare with the stored answer"
+      ],
+      "explain": "Each step needs the one before it: the citations point to the source, the source is where the change goes, and the stored answer is the baseline the rerun is compared with. Changing something before capturing the answer leaves nothing to compare against."
+    },
+    {
+      "id": "d58-q10",
+      "type": "match",
+      "level": 1,
+      "tags": [
+        "crawlers",
+        "agent-readable"
+      ],
+      "q": "Match each mechanism to what it controls or provides.",
+      "pairs": [
+        [
+          "`Google-Extended` token",
+          "Use in Gemini training and non-Search grounding"
+        ],
+        [
+          "`OAI-SearchBot` rule",
+          "Appearance in ChatGPT search answers"
+        ],
+        [
+          "Robots meta `noindex`",
+          "Whether a search indexer lists the page"
+        ],
+        [
+          "`rel=\"alternate\"` Markdown link",
+          "Where a reader of the HTML can find a clean text version"
+        ],
+        [
+          "schema.org JSON-LD",
+          "Typed facts about entities such as hours and address"
+        ]
+      ],
+      "explain": "Each mechanism answers one narrow question. Mixing them up is how teams block search while meaning to block training, or rely on noindex for privacy."
+    },
+    {
+      "id": "d58-q11",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "referrals",
+        "attribution"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "Relay marketing site, weekly sessions to /restaurants",
+        "code": "week   referral:ai   direct   organic   panel mentions of Relay\n W1          12       140       310        41\n W2          14       138       305        44\n W3          15       221       312        79\n W4          16       230       309        83"
+      },
+      "q": "What is the best reading of this table?",
+      "options": [
+        "AI-driven visits are probably undercounted: direct rose with mentions while tagged AI referrals barely moved",
+        "AI has little effect: tagged AI referrals grew by only four sessions in a month",
+        "Direct traffic rose because of an unrelated email campaign, since AI referrals did not rise",
+        "Organic search is losing traffic to AI answers, which explains the direct increase"
+      ],
+      "answer": 0,
+      "explain": "Direct jumped about 80 sessions in the same week mentions nearly doubled, on a page that answers link to. Many AI visits carry no referrer, so they land in direct. This is a hypothesis to confirm, for example by checking campaigns, but reading tagged referrals alone would miss most of the effect.",
+      "why": [
+        "",
+        "Tagged referrals are a floor; untagged app visits land in direct.",
+        "Possible, but it must be checked; the timing matches the mention jump, which the table shows.",
+        "Organic is flat across the four weeks."
+      ]
+    },
+    {
+      "id": "d58-q12",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "measurement",
+        "vendor-evaluation"
+      ],
+      "context": "A visibility vendor presents a case study: a client's score rose from 18 to 41 percent in eight weeks after publishing content the vendor recommended. Relay's head of marketing wants to sign.",
+      "q": "What would you ask the vendor before accepting the case study as evidence, and why?",
+      "rubric": [
+        "Asks whether the prompt panel, engines, modes and metric definition stayed fixed over the eight weeks",
+        "Asks for the denominator of the score and for raw answers, not only the aggregate",
+        "Asks for a comparison: untreated topics or pages, or a pre-period trend",
+        "Separates visibility from referrals and revenue and asks which moved",
+        "Notes that a vendor observes answers and has no special access to engine ranking"
+      ],
+      "model": "I would ask whether the same prompts, engines, locales and metric definition were used throughout, because adding prompts or changing the denominator moves the score by itself. I would want raw answers for the prompts that changed, a comparison against topics that got no new content, and whether referrals or sales moved, since visibility is not revenue. Finally, any causal claim is a hypothesis; the vendor sees answers, not the engine's ranking."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d58-x1",
+      "title": "Relay is invisible to two assistants",
+      "brief": "Sales reports that prospects asking two popular assistants about AI support for restaurant groups get competitors and never Relay. Relay ranks on the first page of Google for the same topics, and Google's AI Overviews cite Relay's restaurants page. Last month the web team moved the marketing site to a new CDN with default bot protection and rebuilt the site in a client-side framework.",
+      "artifact": {
+        "lang": "text",
+        "title": "Panel summary, last four weeks, 20 restaurant prompts x 3 runs per engine",
+        "code": "engine            mentions   citations to relay.example\nGoogle AI Mode       31/60      22/60\nengine-b              2/60       0/60\nengine-c              3/60       0/60"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Write longer, more detailed restaurant pages to outrank competitors",
+            "Add an llms.txt file and schema.org markup to every page",
+            "Buy a second visibility tool to confirm the first panel",
+            "The CDN and server logs for engine-b and engine-c search agent requests and their status codes"
+          ],
+          "answer": 3,
+          "explain": "Google cites the page and the others do not, and two infrastructure changes happened last month. Logs show cheaply whether those agents can reach the site at all, which splits access problems from content problems. Writing content or adding files guesses at a higher rung.",
+          "reveal": "Requests from both engines’ search agents appear, but most get 403 from the CDN’s bot challenge. Googlebot, a verified bot, gets 200.",
+          "artifact": {
+            "lang": "log",
+            "code": "cdn  GET /restaurants  403  ua=...OAI-SearchBot/1.4...  action=managed_challenge\ncdn  GET /restaurants  403  ua=Claude-SearchBot          action=managed_challenge\ncdn  GET /restaurants  200  ua=...Googlebot/2.1...       action=allow (verified bot)"
+          }
+        },
+        {
+          "q": "How do you let the search agents through?",
+          "options": [
+            "Allow any request whose user agent string contains the word Bot",
+            "Allow those agents at the CDN only from each provider's published IP ranges",
+            "Turn off the CDN's bot protection for the whole marketing site",
+            "Add an `Allow: /` group for those agents in robots.txt"
+          ],
+          "answer": 1,
+          "explain": "User agent strings can be spoofed, so matching on the string alone lets scrapers through. Providers publish IP ranges so you can verify. robots.txt was never the problem: the CDN blocks before any crawler reads it.",
+          "reveal": "After the rule, the agents get 200. A week later engine-b still cites no Relay page. You fetch `/restaurants` with curl.",
+          "artifact": {
+            "lang": "http",
+            "code": "HTTP/1.1 200 OK\nContent-Type: text/html\n\n<html><head><title>Relay for restaurants</title>\n<script src=\"/app.js\" defer></script></head>\n<body><div id=\"root\"></div></body></html>"
+          }
+        },
+        {
+          "q": "What explains the remaining gap, and what is the fix?",
+          "options": [
+            "The engines need months to trust a new CDN; wait a quarter and recheck",
+            "A robots.txt rule is still blocking the two search agents",
+            "A leftover noindex tag on the page is hiding it from both engines",
+            "The page is an empty shell without JavaScript; prerender the fact pages"
+          ],
+          "answer": 3,
+          "explain": "The agents now reach the page and receive no text. Googlebot renders JavaScript, which is why Google was unaffected. Waiting does not put text into an empty page.",
+          "reveal": "The team prerenders the restaurants, pricing and integrations pages. Raw HTML now contains the facts."
+        },
+        {
+          "q": "How do you show the fix worked?",
+          "options": [
+            "Rerun the same 20 prompts on the same engines for several weeks",
+            "Ask the sales team whether prospects mention Relay more often",
+            "Expand the panel to 100 prompts to capture more of the market",
+            "Screenshot one new answer that cites Relay and share it"
+          ],
+          "answer": 0,
+          "explain": "Only the unchanged panel, same prompts, engines and runs, makes before and after comparable. Expanding it now mixes a measurement change with the fix, and one screenshot is a single draw from a noisy process.",
+          "reveal": "Over three weeks engine-b citations go from 0 to 11 of 60 and engine-c from 0 to 8 of 60. Google stays flat, as expected."
+        }
+      ],
+      "debrief": "Root cause: two changes in one month, a CDN bot challenge that blocked non-Google search agents and a client-rendered site whose raw HTML held no text. Google hid both problems because Googlebot is a verified bot and renders JavaScript. The fix was a verified-IP allow rule and prerendered fact pages. It could have been caught by fetching key pages as each agent after the migration. The general lesson: diagnose the lowest rung, access and rendering, before touching content."
+    },
+    {
+      "id": "d58-x2",
+      "title": "Design review: a visibility program for a restaurant group",
+      "brief": "A twelve-location restaurant group using Relay wants to be recommended more often when guests ask assistants for dinner. It has a modest budget, a marketing manager, and Relay's integration with its point-of-sale system. Last month one location was described as closed by an assistant for two weeks. You are asked to propose the program.",
+      "steps": [
+        {
+          "q": "What should the program do first?",
+          "options": [
+            "Buy the most comprehensive visibility platform and follow its recommendations",
+            "Publish a blog post every day about local dining to build site authority",
+            "Make each location's facts agree everywhere, with point-of-sale as the source",
+            "Block AI training crawlers so competitors cannot learn from the menus"
+          ],
+          "answer": 2,
+          "explain": "The known failure was a wrong fact, and a guest acts on facts. Relay already holds the authoritative data, so syncing it closes the cheapest gap. A platform measures; it does not fix facts. Daily filler posts are commodity content.",
+          "reveal": "An audit finds four locations with conflicting holiday hours across the site, profiles and two marketplaces, and one directory entry still marked closed."
+        },
+        {
+          "q": "How should the group measure progress?",
+          "options": [
+            "A single visibility score from a vendor dashboard, checked once a month",
+            "Total website sessions across all channels, month over month",
+            "A fixed weekly panel of local guest questions with stored answers and citations",
+            "The number of new five-star reviews the group receives each month"
+          ],
+          "answer": 2,
+          "explain": "A fixed, local panel measures the outcome the group cares about, being named and cited for nearby questions, with raw answers to diagnose from. A single score hides its denominator; total sessions mix every channel.",
+          "reveal": "The manager can run 36 questions (3 per location) on two engines, 3 runs each: 216 answers a week, collected with a vendor tool that exports raw answers."
+        },
+        {
+          "q": "The panel shows a competitor recommended in most downtown answers, citing a local guide that has never covered the group. What is the right move?",
+          "options": [
+            "Post reviews of the group under staff accounts on the guide's comment section",
+            "Offer the guide accurate information and an invitation to visit",
+            "Add hidden text to the group's pages naming the guide",
+            "Copy the guide's article structure onto the group's own site"
+          ],
+          "answer": 1,
+          "explain": "Engines trust third-party sources, and the honest way to appear in them is to be worth covering, accepting that the guide may decline. Staff reviews are fake reviews, hidden text is spam that risks the whole site, and copying structure changes nothing the engines cite.",
+          "reveal": "Three months later the guide adds two of the group's locations. Panel citations of the guide now include the group in 14 of 54 downtown answers."
+        },
+        {
+          "q": "The owner asks whether the program increased orders. What do you say?",
+          "options": [
+            "Yes, because visibility rose and orders rose during the same months",
+            "No, because AI referrals in analytics are still a small number",
+            "It cannot be known at all, so the program should be stopped now",
+            "Citations rose; whether orders rose because of them needs a holdout comparison"
+          ],
+          "answer": 3,
+          "explain": "Visibility and orders moving together is not proof, and small tagged referrals undercount AI visits. An honest answer states what was observed and names the test that would settle the causal question.",
+          "reveal": "You propose holding back the next round of listing work at four matched locations for eight weeks, which day 59 explains."
+        }
+      ],
+      "debrief": "The program starts with facts because the failure that cost guests was a fact, and Relay already holds the authoritative data. Measurement is a fixed local panel with stored answers. Third-party sources are earned, never faked. Outcome claims wait for a comparison. The general lesson: fix what you control, influence what engines cite, and keep visibility separate from revenue until a test connects them."
+    }
+  ],
+  "uses": [
+    {
+      "when": "An assistant keeps quoting a price, feature or policy you changed months ago.",
+      "reach": "Read the answer's citations; fix or contact the cited source, and make your own page crawlable and server-rendered.",
+      "why": "Search-grounded answers can only repeat what retrieval finds; training-data answers lag and change only when retrieval overrides them.",
+      "skip": "Answers from no-browsing modes, which you cannot correct directly. Wait for model updates."
+    },
+    {
+      "when": "Your content is the product, such as paid research, and you do not want it used for training but want to be cited.",
+      "reach": "robots.txt groups that disallow training agents and allow search agents, rechecked against each provider's crawler page.",
+      "why": "Providers split training, search and user-fetch agents, so each can be set separately.",
+      "skip": "Content that must not be read at all. Put it behind authentication; robots rules are requests."
+    },
+    {
+      "when": "Agents arrive at your docs or knowledge site and burn context on navigation and scripts.",
+      "reach": "Markdown alternates linked from the page head, a curated llms.txt, and for structured graphs a JSON manifest as on your Atlas.",
+      "why": "Clean text and a map let an agent read the right pages cheaply.",
+      "skip": "Sites whose visitors are only humans arriving from search; Google Search ignores these files."
+    },
+    {
+      "when": "Leadership asks how often assistants recommend you, and the number will drive budget.",
+      "reach": "A frozen prompt panel with stated conditions, several runs per prompt, raw answers stored, and metrics with explicit denominators.",
+      "why": "The number is only interpretable relative to a fixed design; raw answers let you audit any swing.",
+      "skip": "Early exploration, where reading twenty answers by hand teaches more than a metric."
+    },
+    {
+      "when": "A restaurant group's venues show wrong hours or closed status in assistant answers.",
+      "reach": "Make the point-of-sale system the source of truth and sync it to the site, structured data, business profiles and marketplaces.",
+      "why": "Engines assemble local facts from many sources, and conflicts produce wrong or hedged answers.",
+      "skip": "A single venue with stable hours and one listing; fix that by hand."
+    },
+    {
+      "when": "Marketing reports tiny AI referral numbers while sales hears prospects mention assistants.",
+      "reach": "Channel rules for engine domains and utm values, a how-did-you-hear field, and comparison of direct traffic with mention trends.",
+      "why": "Many AI visits carry no referrer and land in direct, so tagged referrals are a floor.",
+      "skip": "Using referrals as the success metric for visibility work; they measure clicks, not discovery."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Overview of OpenAI Crawlers",
+      "by": "OpenAI documentation",
+      "kind": "docs",
+      "url": "https://developers.openai.com/api/docs/bots",
+      "why": "The current names and purposes of GPTBot, OAI-SearchBot and ChatGPT-User, with IP range files. Read it before every robots change; five minutes."
+    },
+    {
+      "title": "Does Anthropic crawl data from the web, and how can site owners block the crawler?",
+      "by": "Claude Help Center",
+      "kind": "docs",
+      "url": "https://support.claude.com/en/articles/8896518-does-anthropic-crawl-data-from-the-web-and-how-can-site-owners-block-the-crawler",
+      "why": "ClaudeBot, Claude-SearchBot and Claude-User, what disabling each does, and how Anthropic treats training preference signals. Short and updated as policy changes."
+    },
+    {
+      "title": "Perplexity Crawlers",
+      "by": "Perplexity documentation",
+      "kind": "docs",
+      "url": "https://docs.perplexity.ai/guides/bots",
+      "why": "PerplexityBot and Perplexity-User, plus firewall rules that verify agents by IP range. Useful when a CDN blocks agents you meant to allow."
+    },
+    {
+      "title": "Google's Guide to Optimizing for Generative AI Features on Google Search",
+      "by": "Google Search Central",
+      "kind": "docs",
+      "url": "https://developers.google.com/search/docs/fundamentals/ai-optimization-guide",
+      "why": "Google's own account of retrieval, query fan-out, what you do not need (llms.txt, special markup) and how Search Console measures AI features. Read all of it once; twenty minutes."
+    },
+    {
+      "title": "How the Google-Extended Product Token Works",
+      "by": "Google Crawling Infrastructure",
+      "kind": "docs",
+      "url": "https://developers.google.com/crawling/docs/google-extended",
+      "why": "Exactly what Google-Extended controls and what it does not, including why it is not a crawler. Read before deciding on training opt-outs for Google."
+    },
+    {
+      "title": "Robots Meta Tags Specifications",
+      "by": "Google Search Central",
+      "kind": "docs",
+      "url": "https://developers.google.com/search/docs/crawling-indexing/robots-meta-tag",
+      "why": "The reference for noindex, nofollow and related directives, and how they interact with robots.txt. Use it when a page appears or disappears unexpectedly."
+    },
+    {
+      "title": "The /llms.txt file",
+      "by": "llmstxt.org",
+      "kind": "spec",
+      "url": "https://llmstxt.org/",
+      "why": "The proposal itself: file format, path scoping and the Markdown alternate convention. Read it to decide whether the convention fits a docs site; remember adoption is uneven."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-geo",
+      "note": "Your framing of separate gates becomes a working diagnosis here: find the lowest failing rung before proposing a fix."
+    },
+    {
+      "id": "concept-ai-crawlability",
+      "note": "You get the agent names by purpose and the access checks, robots rules, CDN logs and raw HTML, that sit at the loading dock you described."
+    },
+    {
+      "id": "concept-ai-citations",
+      "note": "The captured answer record shows how to separate a mention from a citation in your own data and trace a wrong claim to its cited page."
+    },
+    {
+      "id": "concept-geo-measurement",
+      "note": "Your warning about denominators is worked through with one week of panel data that reads 23, 30 or 16 percent depending on the definition."
+    },
+    {
+      "id": "concept-ai-referral-attribution",
+      "note": "You see in a raw access log which AI visits carry a referrer, which carry a utm tag, and which vanish into direct."
+    },
+    {
+      "id": "concept-ai-distribution",
+      "note": "This day treats the assistant as a starting point for discovery and shows what a business can and cannot do to be present there."
+    },
+    {
+      "id": "local-discovery",
+      "note": "Your eligible, understandable, chosen sequence is applied to a restaurant group, with structured hours and the listings an engine cites."
+    },
+    {
+      "id": "product-profound-platform",
+      "note": "Its documented visibility definition is the denominator example, which you can now check before comparing it with another tool."
+    },
+    {
+      "id": "product-google-search-console",
+      "note": "You place its generative AI reports as Google's first-party view, next to a cross-engine panel and never merged with it."
+    },
+    {
+      "id": "geo-distribution",
+      "note": "The four jobs you listed, observe, inspect sources, intervene, measure outcomes, become the structure of the lessons and drills."
+    },
+    {
+      "id": "product-scrunch-platform",
+      "note": "Its agent experience platform is one supplier's answer to the agent-readable question; compare it with what your Atlas does by hand."
+    },
+    {
+      "id": "product-otterly-ai",
+      "note": "Its separation of brand coverage, mentions and domain citations is a good template for the columns of your own panel."
+    }
+  ]
+}

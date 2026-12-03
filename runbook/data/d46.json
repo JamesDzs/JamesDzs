@@ -1,0 +1,1250 @@
+{
+  "id": "d46",
+  "day": 46,
+  "phase": "p9",
+  "title": "Durable execution: agents that survive a restart",
+  "tagline": "Long-running work needs saved progress. Checkpoints, replay and resumption, without doing things twice.",
+  "minutes": 55,
+  "why": "Relay's refunds wait days for a warehouse, its investigations run for hours, and every deploy kills a pod. When a long task dies, you need to say what was saved, what will run again on resume, and whether the customer will see anything twice. Many failures here look like model mistakes and are really recovery mistakes.",
+  "objectives": [
+    "Read a workflow event history and say which steps will replay, which will run again, and what the run is waiting for",
+    "Explain why a code change caused a non-determinism error and choose patching or versioning to fix it",
+    "Place task state in the right store: progress ledger, action receipts, transcript or workspace, and say what to re-check on resume",
+    "Choose between a workflow engine, a graph checkpointer and a queue plus a state table for a given task",
+    "Diagnose a run that shows Running with no progress from its pending activity and workflow task state"
+  ],
+  "lessons": [
+    {
+      "id": "d46-l1",
+      "title": "Why long tasks die",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **long task** is work that outlives one request or one process: an audit that takes two hours, a refund that waits three days for the warehouse, an approval that sits until a manager wakes up. If the loop that drives it lives only in a process's memory, anything that ends the process ends the task."
+        },
+        {
+          "t": "h",
+          "text": "What ends a process"
+        },
+        {
+          "t": "list",
+          "items": [
+            "**Deploys.** Kubernetes sends SIGTERM and kills the pod when the grace period ends, 30 seconds by default, whatever step it was on.",
+            "**Crashes and OOM kills.** No grace period at all. The step in flight simply stops.",
+            "**Timeouts.** A load balancer or HTTP client closes a request after a minute or so. A two-hour task cannot live inside a request.",
+            "**Rate limits.** A `429` with a long `retry-after` forces a wait that holds a worker and its memory hostage.",
+            "**Human waits.** An approval or a customer reply can take hours or days. No process should sit in memory that long."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "When the process dies, four things go with it: which step the loop was on, the conversation held in memory, any timer it was sleeping on, and whether the call in flight finished. The first three cost time. The fourth costs money, because restarted code cannot tell an unfinished refund from a finished one."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "A dispute audit across a deploy",
+          "code": "relay-agent 09:00:04 task inv-7713 start \"audit 40 disputed orders, merchant m_221\"\nrelay-agent 09:00:05 step 1/40  lookup_order 88102 ok\nrelay-agent 09:03:11 step 2/40  lookup_order 88104 ok, flag_order 88104 reason=dup_charge\n...\nrelay-agent 10:41:37 step 33/40 lookup_order 88187 ok\nrelay-agent 10:41:52 SIGTERM received (deploy relay-agent 2026-03-14.2)\nrelay-agent 10:42:22 killed after 30s grace period\nworker      10:42:30 job inv-7713 redelivered (worker connection lost)\nrelay-agent 10:42:31 task inv-7713 start \"audit 40 disputed orders, merchant m_221\"\nrelay-agent 10:42:32 step 1/40  lookup_order 88102 ok",
+          "notes": [
+            "The redelivered job starts at step 1. Nothing about steps 1 to 33 was saved, so 1 hour 42 minutes of work is lost.",
+            "Step 2 wrote to another system with `flag_order`. On the rerun it will write again, along with every other flag set before the deploy.",
+            "The queue did its job: at-least-once delivery of the *task* (day 17). It knows nothing about steps inside the task."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "The usual first fixes, and the gap each leaves",
+          "columns": [
+            "",
+            "What it saves",
+            "The gap it leaves"
+          ],
+          "rows": [
+            [
+              "Move the loop to a background job",
+              "The task survives the web request ending",
+              "A crash redelivers the job, which starts again at step one"
+            ],
+            [
+              "Save the transcript after each turn",
+              "The conversation, so the model sees its history",
+              "Whether the tool call in flight actually happened"
+            ],
+            [
+              "Raise every timeout",
+              "Fewer interruptions from slow calls",
+              "Deploys and crashes still kill it, and hung calls hang longer"
+            ],
+            [
+              "A cron job that restarts failed tasks",
+              "Tasks eventually finish",
+              "Side effects repeat, and a three-day human wait cannot be held"
+            ]
+          ],
+          "verdict": "Each fix saves one kind of state. Resumption needs saved progress, saved waits and the recorded outcome of every finished step together, which is what a durable runtime provides."
+        },
+        {
+          "t": "tradeoff",
+          "title": "After an interruption",
+          "options": [
+            {
+              "name": "Resume the task",
+              "gain": [
+                "Keeps hours of completed work",
+                "Finished writes are not repeated if recorded",
+                "Waits on people survive"
+              ],
+              "cost": [
+                "Needs saved progress and action receipts",
+                "The world may have changed while it waited",
+                "Saved state must stay readable by new code"
+              ],
+              "choose": "Choose this when steps are slow or costly, write to other systems, or wait on people."
+            },
+            {
+              "name": "Restart it from scratch",
+              "gain": [
+                "Simple, with no state to migrate",
+                "A fresh view of the world every time"
+              ],
+              "cost": [
+                "Repeats every step and its token cost",
+                "Repeats side effects unless each one is idempotent"
+              ],
+              "choose": "Choose this when the task is short, read-only, or made only of cheap idempotent steps, such as a nightly re-index."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A redelivery is not a resume",
+          "text": "Redelivery from a queue gives the whole task another attempt. If your logs show step 1 right after a crash at step 33, you have at-least-once delivery of the task and no saved progress. Adding more retries makes the duplicates more frequent, not less."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The agent restarts a two-hour task from step one after a deploy",
+          "text": "Ask three questions in order. Is anything persisted per step at all? Does the resumed run look it up with the same task id the first run used? Is the store durable, or an in-memory saver that died with the pod? One of the three is almost always the answer."
+        },
+        {
+          "t": "check",
+          "q": "In the audit log above, the rerun will repeat steps 1 to 33. Beyond the lost time and tokens, what is the most serious consequence?",
+          "options": [
+            "Steps that wrote to other systems, such as `flag_order`, run again",
+            "The model may reach different conclusions about the early orders",
+            "The job will move to the dead-letter queue after the second attempt",
+            "The merchant's orders are locked until the first run is cleaned up"
+          ],
+          "answer": 0,
+          "explain": "Reads can be repeated at the cost of time; writes repeat their effects. Different conclusions on a rerun are possible, but the flags already written stay written either way. Nothing in the log suggests a dead-letter policy or locks."
+        }
+      ]
+    },
+    {
+      "id": "d46-l2",
+      "title": "Durable execution in concepts",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Durable execution** means the runtime records each step's outcome as it happens, so a run can continue on another machine after a crash, a deploy or a week-long wait, from where it stopped. The code reads like an ordinary function; the runtime makes it survive."
+        },
+        {
+          "t": "p",
+          "text": "Temporal, which runs Relay's refunds, splits code in two. A **workflow** is the orchestration code: which step comes next and what to wait for. An **activity** is any call that touches the outside world, such as the payments API or the email provider. Activities are retried by a retry policy; by default the first retry waits one second, each wait doubles, and attempts are unlimited."
+        },
+        {
+          "t": "h",
+          "text": "Event history and replay"
+        },
+        {
+          "t": "p",
+          "text": "The Temporal service keeps an **event history** for each run, an append-only log: activity scheduled, activity completed with this result, timer started, timer fired. When a worker dies, another worker loads the history and runs the workflow code from the top. Each time the code asks for an activity that already finished, the worker hands back the recorded result instead of calling it. When the code passes the end of the history, it is caught up and runs live. This is **replay**."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Event history, workflow refund-T-58210 (abridged)",
+          "code": "id  time (UTC)              event                     details\n 1  03-14 10:02:00.104  WorkflowExecutionStarted  ticket=T-58210 amount=39.00\n 2  03-14 10:02:00.104  WorkflowTaskScheduled\n 3  03-14 10:02:00.131  WorkflowTaskStarted       worker=relay-wf-7c9d\n 4  03-14 10:02:00.162  WorkflowTaskCompleted\n 5  03-14 10:02:00.162  ActivityTaskScheduled     check_eligibility\n 6  03-14 10:02:00.170  ActivityTaskStarted       attempt=1\n 7  03-14 10:02:00.412  ActivityTaskCompleted     eligible=true\n    ... workflow task 8-10 ...\n11  03-14 10:02:00.465  ActivityTaskScheduled     issue_refund start_to_close=2s\n12  03-14 10:02:07.470  ActivityTaskStarted       attempt=3\n13  03-14 10:02:07.912  ActivityTaskCompleted     refund_id=re_4410\n    ... workflow task 14-16 ...\n17  03-14 10:02:07.960  TimerStarted              24h, wait for warehouse scan\n    (14:30 deploy stops relay-wf-7c9d; no event is written)\n18  03-15 10:02:07.960  TimerFired\n19  03-15 10:02:07.960  WorkflowTaskScheduled\n20  03-15 10:02:08.020  WorkflowTaskStarted       worker=relay-wf-a41b\n    (relay-wf-a41b replays events 1-17, then schedules send_email)",
+          "notes": [
+            "Attempts 1 and 2 of `issue_refund` each hit the 2-second start-to-close timeout: 00.470 to 02.470, wait 1s, 03.470 to 05.470, wait 2s, then attempt 3 at 07.470.",
+            "Only the final attempt appears, as one Started event with `attempt=3`. While an activity retries, history holds just its Scheduled event.",
+            "The deploy leaves no trace in history. The next day a different worker replays and continues; `issue_refund` is not called again on replay."
+          ]
+        },
+        {
+          "t": "check",
+          "q": "In this history, how many `issue_refund` requests could the payments API have received?",
+          "options": [
+            "Exactly one, as the single completed event shows",
+            "Up to three, since two attempts timed out before the third completed",
+            "Exactly two, one for each timeout",
+            "One per worker that touched the run, so two"
+          ],
+          "answer": 1,
+          "explain": "A timeout says the worker stopped waiting, not that the request never arrived. Each timed-out attempt may have reached the API, so the recorded single completion says nothing about duplicates. Day 47 covers the key that makes all three safe."
+        },
+        {
+          "t": "p",
+          "text": "Replay only works if the workflow code issues the same steps in the same order every time. That is the **determinism** rule: no reading the clock, no random numbers, no network or database calls in workflow code. Those belong in activities, or go through the SDK's safe versions such as a durable timer. Break the rule and replay meets a history that does not match."
+        },
+        {
+          "t": "flow",
+          "title": "Recovering a refund workflow after its worker dies",
+          "steps": [
+            {
+              "actor": "Temporal service",
+              "label": "Notices the workflow needs a worker",
+              "detail": "A timer fires or a signal arrives, so it schedules a workflow task on the task queue.",
+              "fail": "No worker polls that queue, and the task waits with no error."
+            },
+            {
+              "actor": "Worker",
+              "label": "Picks up the task and loads the history",
+              "detail": "Any worker on the queue can take it; it does not need to be the original one.",
+              "fail": "A very long history makes each task slow; the service warns past about ten thousand events."
+            },
+            {
+              "actor": "Worker",
+              "label": "Replays the workflow code",
+              "detail": "Each activity or timer the code requests is matched against the recorded events and answered from them.",
+              "fail": "A request that does not match the history raises a non-determinism error."
+            },
+            {
+              "actor": "Worker",
+              "label": "Reaches the end of history and continues live",
+              "detail": "New commands, such as scheduling `send_email`, go back to the service and become new events."
+            },
+            {
+              "actor": "Email provider",
+              "label": "Receives the activity call",
+              "detail": "This is the first real call since the deploy. Everything before it came from history.",
+              "fail": "If the activity times out after the provider sent the message, the retry sends it again unless it carries a key."
+            }
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Two ways to resume",
+          "columns": [
+            "",
+            "Replay-based (Temporal, Restate, Inngest)",
+            "Snapshot-based (LangGraph, LlamaIndex Workflows)"
+          ],
+          "rows": [
+            [
+              "What is saved",
+              "The result of every step, in a log",
+              "The whole state at chosen points"
+            ],
+            [
+              "How it resumes",
+              "Reruns the code, feeding saved results back",
+              "Loads the last snapshot and continues from the next node"
+            ],
+            [
+              "Rule it imposes",
+              "Orchestration code must be deterministic",
+              "State must serialize; work after the snapshot runs again"
+            ],
+            [
+              "Code changes",
+              "Must not alter the step sequence of runs in flight",
+              "New code must read old snapshots and node names"
+            ],
+            [
+              "What you inspect",
+              "A complete per-step audit log",
+              "State at each checkpoint, with time travel"
+            ]
+          ],
+          "verdict": "Replay gives step-level recovery and an audit trail for a strict coding rule. Snapshots fit model-driven graphs and are easier to write against, but anything after the last snapshot runs again."
+        },
+        {
+          "t": "p",
+          "text": "Relay's reply agent takes the snapshot route. LangGraph's **checkpointer** saves graph state at every super-step, one tick of the graph, into Postgres under a **thread** id. A node that was running when the process died runs again from its beginning. So does a node that called `interrupt()` to wait for a human, when `Command(resume=...)` continues it. LlamaIndex Workflows pauses the same way: a step emits an input-required event, and you serialize the run's context and restore it later."
+        },
+        {
+          "t": "callout",
+          "kind": "insight",
+          "title": "What exactly-once means here",
+          "text": "Engines promise that each recorded step result is applied once to the run's own state. They cannot promise the outside world saw your call once. AWS Step Functions describes standard workflows as exactly-once unless you add a Retry, and any retried call can repeat an effect. Exactly-once *effects* come from keys and receipts at the boundary, which is day 47."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Waiting inside an activity",
+          "text": "Putting a three-day wait inside an activity, as a sleep or a polling loop, holds a worker slot and loses the wait on every crash. Waits belong in the workflow as durable timers or signals, which cost nothing while they wait and survive any number of deploys."
+        }
+      ]
+    },
+    {
+      "id": "d46-l3",
+      "title": "Task state, conversation state, workspace state",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A resumable agent keeps four kinds of state, and they belong in different places. Mixing them up is how a resumed task forgets what it did, or does it again. The rule of thumb: the transcript is what the model *thinks* happened; the other three record what *did* happen."
+        },
+        {
+          "t": "layers",
+          "title": "Four stores a resumed task reads",
+          "layers": [
+            {
+              "name": "Progress ledger",
+              "role": "Goal, constraints, steps done, the next safe step and the assumptions the plan made. Lives in the workflow history or the checkpoint.",
+              "breaks": "Missing, the task restarts at step one. Too coarse, everything since the last save runs again."
+            },
+            {
+              "name": "Action receipts",
+              "role": "One row per external write: intent, idempotency key, status and the external id. A Postgres table owned by the tool layer (day 47).",
+              "breaks": "Missing, a resumed run cannot tell a sent email from an unsent one."
+            },
+            {
+              "name": "Transcript",
+              "role": "Messages, tool calls and results the model reasons over. Kept in the checkpointer, compacted when long (day 26).",
+              "breaks": "Read as proof of effects, or a summary drops the one id that mattered."
+            },
+            {
+              "name": "Workspace",
+              "role": "Files, the sandbox, a browser session: the computer where code ran. Lives in the sandbox or object storage (day 49).",
+              "breaks": "The sandbox expired while the task slept, and paths in the transcript now point at nothing."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "The dangerous gap sits between a side effect and the next save. If a node sends an email and the process dies before the checkpoint is written, the saved state says the email was never sent. On resume the node runs again from its beginning, and so does the send."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "The customer receives the same email twice after a resume",
+          "code": "14:02:11.020 thread=T-60177 step=7 node=send_update start\n14:02:12.388 email.send to=cus_8812 template=refund_update provider_id=msg_91a2 ok\n14:02:12.395 pod relay-agent-5f6 OOMKilled\n14:02:40.611 pod relay-agent-9c1 started\n14:03:05.118 thread=T-60177 resume from checkpoint step=6\n14:03:05.120 thread=T-60177 step=7 node=send_update start\n14:03:06.502 email.send to=cus_8812 template=refund_update provider_id=msg_c03f ok\n14:03:06.540 thread=T-60177 checkpoint step=7 written",
+          "notes": [
+            "Two different `provider_id` values mean the provider accepted two messages. This is not a log printed twice.",
+            "The pod died 7 ms after the send and before the step 7 checkpoint, so the last saved state was step 6.",
+            "The checkpointer worked exactly as documented: an interrupted node reruns from its start. The send needed its own receipt or key."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "How often to save progress",
+          "options": [
+            {
+              "name": "Checkpoint every step",
+              "gain": [
+                "Least rework after a crash",
+                "A precise resume point and fine time travel"
+              ],
+              "cost": [
+                "A database write per step, and storage that grows",
+                "Slower steps if each write is synchronous",
+                "Old checkpoints need pruning"
+              ],
+              "choose": "Choose this when steps are slow, costly or followed by writes, as in Relay's reply agent; in LangGraph that is the \"sync\" or \"async\" durability mode."
+            },
+            {
+              "name": "Checkpoint at boundaries",
+              "gain": [
+                "Fewer writes and faster runs",
+                "Smaller state history"
+              ],
+              "cost": [
+                "Everything since the last boundary reruns",
+                "A write inside a chunk repeats unless guarded"
+              ],
+              "choose": "Choose this when steps are cheap reads and every external write sits right before a boundary or carries its own key."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "LangGraph names its options as durability modes. `\"sync\"` writes each checkpoint before the next step starts. `\"async\"` writes it while the next step runs, with a small risk of losing the latest one in a crash. `\"exit\"` writes only when the run ends, succeeds, fails or hits an interrupt, so a crash mid-run leaves nothing to resume."
+        },
+        {
+          "t": "h",
+          "text": "Resuming into a changed world"
+        },
+        {
+          "t": "p",
+          "text": "A task that slept for three days wakes into a different world. The order may have shipped, the customer may have cancelled the return, the price may have changed, the delegated token may have expired. The ledger says what you planned. It does not say the plan still holds."
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Save the plan's assumptions with it: order status, amount, the time of the customer's last message.",
+            "On resume, re-read those facts from the system of record, not from the transcript.",
+            "If any differ, re-plan or escalate to a person instead of continuing.",
+            "Check that the workspace still exists before using any path the transcript mentions.",
+            "Better still, have the system that changed push a signal to the waiting run, so it does not wait for nothing."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A resumed task acts on a plan that is no longer valid",
+          "text": "Compare the assumptions saved at planning time with the current record for the same entity. If the plan saved none, that is the bug. Add a precondition check right before each write, so a stale plan fails closed instead of acting."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Relay's return workflow waited four days for a courier scan. On day two the customer cancelled the return in the web app. On day four the workflow refunded them anyway. Name two fixes, one at resume time and one in the design.",
+          "answer": "At resume time, re-read the return's status before the refund activity and stop if it is cancelled. In the design, have the web app's cancel send a signal to the workflow, which ends the wait right away. The first catches any change; the second stops the run from waiting for something that will never happen."
+        }
+      ]
+    },
+    {
+      "id": "d46-l4",
+      "title": "Choosing and operating it",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "You have three practical choices. A **workflow engine** such as Temporal, Restate, Inngest or AWS Step Functions runs your steps durably. An **agent graph framework with a checkpointer**, such as LangGraph or LlamaIndex Workflows, saves a model-driven loop's state. A **queue plus a state table**, from day 17, puts progress in a Postgres row your worker updates."
+        },
+        {
+          "t": "compare",
+          "caption": "Three ways to make long work survive",
+          "columns": [
+            "",
+            "Workflow engine",
+            "Graph with a checkpointer",
+            "Queue plus state table"
+          ],
+          "rows": [
+            [
+              "Best fit",
+              "Multi-day processes with several external writes",
+              "Model-driven loops with human pauses",
+              "Short jobs with a few idempotent steps"
+            ],
+            [
+              "Recovery",
+              "Replay or memoized steps, retries per activity",
+              "Last checkpoint; the interrupted node reruns",
+              "Redelivery; your code reads the row and skips done steps"
+            ],
+            [
+              "Waiting days",
+              "Durable timers and signals built in",
+              "Interrupts; scheduled wake-ups are yours to build",
+              "A scheduled job polls the table"
+            ],
+            [
+              "New burden",
+              "A service to run or buy, and determinism discipline",
+              "Little beyond the database you have",
+              "You write and test the recovery logic"
+            ],
+            [
+              "Visibility",
+              "Per-run history, pending activities, search by status",
+              "Checkpoint history per thread",
+              "What your table and logs record"
+            ]
+          ],
+          "verdict": "Relay uses all three: Temporal for refunds that wait on warehouses, a LangGraph checkpointer for the reply agent, and a queue with a state row for nightly re-indexing."
+        },
+        {
+          "t": "tradeoff",
+          "title": "A durable workflow engine vs a queue plus a state table",
+          "options": [
+            {
+              "name": "Workflow engine",
+              "gain": [
+                "Retries, timers, signals and history come with it",
+                "Recovery logic is tested by many users",
+                "Each run is visible and searchable"
+              ],
+              "cost": [
+                "A new service to operate, or a vendor",
+                "Code must follow determinism rules",
+                "Code changes need versioning"
+              ],
+              "choose": "Choose this when work spans hours or days, waits on people or partners, and makes several writes that must not repeat."
+            },
+            {
+              "name": "Queue plus state table",
+              "gain": [
+                "Uses Postgres and the queue you already run",
+                "Ordinary code with no special rules"
+              ],
+              "cost": [
+                "You build retries, timeouts and resume logic",
+                "Long waits become polling jobs",
+                "Stuck rows are found only if you query for them"
+              ],
+              "choose": "Choose this when the job is minutes long, has two or three idempotent steps, and never waits on a person."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Changing workflow code while runs are in flight"
+        },
+        {
+          "t": "p",
+          "text": "A refund workflow that started last week replays on today's code. If today's code inserts a new activity before an old one, replay asks for a step the history never recorded. Temporal fails the workflow task with a **non-determinism error** and keeps retrying it, so the run sits in Running while nothing moves."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Worker log after adding a fraud check (illustrative)",
+          "code": "WARN temporal_sdk_core: Failed activation on workflow\n  workflow_type=RefundWorkflow workflow_id=refund-T-58302 run_id=9f2c71e0\n  [TMPRL1100] Nondeterminism error: Activity type of scheduled event\n  'issue_refund' does not match activity type of activity command\n  'check_fraud_score'\nINFO workflow task attempt=41 for refund-T-58302, will retry",
+          "notes": [
+            "The history says the step after eligibility was `issue_refund`. The new code says `check_fraud_score`. Replay cannot reconcile them.",
+            "Only runs that started before the deploy fail. Runs started after it have histories that match the new code.",
+            "The attempt count climbs because a workflow task failure is retried until the code is fixed. The run does not fail on its own."
+          ]
+        },
+        {
+          "t": "list",
+          "items": [
+            "**Patch.** Wrap the change in `workflow.patched(\"fraud-check\")`: new runs take the new branch, old runs replay the old path. Remove the patch once old runs finish.",
+            "**Worker Versioning.** Pin each run to the worker build it started on, so old runs keep old code while new runs get the new code.",
+            "**Replay tests in CI.** Save real histories and replay them against each new build. A mismatch fails the build instead of production.",
+            "**Continue-As-New** for long-lived runs: start a fresh run with the current state, which keeps history short and lets new code take over.",
+            "**For LangGraph**, resume a saved old thread against the new graph in a test, since renamed nodes or a changed state shape can strand old threads."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Stuck runs, heartbeats and timeouts"
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Workflow detail, viewed 2026-03-14 08:20 UTC",
+          "code": "Workflow   return-pickup-T-61022     Status: Running\nStarted    2026-03-11 08:14 UTC      History events: 23\nLast event ActivityTaskScheduled     2026-03-11 08:15 UTC\n\nPending activity  confirm_courier_pickup\n  State: STARTED        Attempt: 1\n  Last started by: relay-wf-3b7e (no longer running)\n  Last heartbeat: never\n  Start-to-close timeout: 96h   Heartbeat timeout: none",
+          "notes": [
+            "The run has made no progress for three days and five minutes. The worker that started the activity died long ago.",
+            "With no heartbeat timeout, the service can only notice the dead attempt when the 96-hour start-to-close timeout expires, on 03-15 at 08:15, and only then retry.",
+            "A heartbeat timeout of a minute would have retried on a live worker within a minute of the crash."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "One long activity timeout vs heartbeats",
+          "options": [
+            {
+              "name": "One long timeout",
+              "gain": [
+                "Nothing to add to the activity code",
+                "No heartbeat traffic"
+              ],
+              "cost": [
+                "A dead worker is noticed only when the whole timeout expires",
+                "Progress inside the activity is lost on retry"
+              ],
+              "choose": "Choose this when the activity is short, a few seconds to a few minutes, so the timeout itself is short."
+            },
+            {
+              "name": "Heartbeats",
+              "gain": [
+                "A crash is detected within the heartbeat timeout",
+                "Heartbeat details let the retry resume, such as the last page processed"
+              ],
+              "cost": [
+                "The activity must call heartbeat regularly",
+                "A slow loop that forgets to heartbeat gets killed and retried"
+              ],
+              "choose": "Choose this for long activities, such as re-embedding thousands of articles or polling a courier API for hours."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A workflow shows Running for three days with no progress",
+          "text": "Check in this order. Is a workflow task failing with a climbing attempt count, which points to a non-determinism error or a crash in workflow code? Is an activity pending with no heartbeat and a long timeout? Does the task queue have any pollers? Or is the run correctly waiting on a signal nobody sends?"
+        },
+        {
+          "t": "check",
+          "q": "A run shows Running, its workflow task has failed 41 times, and every failure began right after Tuesday's deploy. Which fix lets the run continue?",
+          "options": [
+            "Raise the activity's start-to-close timeout",
+            "Deploy the change behind a patch so old runs replay the old path",
+            "Restart the Temporal service to clear the failed task",
+            "Add more workers to the task queue"
+          ],
+          "answer": 1,
+          "explain": "A workflow task failing since a deploy points to replay meeting changed code. A patch, or pinning the run to the old build, lets replay match its history. Restarting or scaling only replays the same mismatch faster."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "The agent restarts a two-hour task from step one after a deploy",
+      "causes": [
+        "Nothing is persisted per step; the queue only redelivers the whole task",
+        "The checkpointer is in memory, or each start uses a fresh thread id"
+      ],
+      "look": "The checkpoint table or workflow history for the task, and the id the resumed run used to look it up.",
+      "confirm": "No saved state exists under the original task id, or it exists under a different id.",
+      "fix": "Use a durable checkpointer or workflow engine and derive the thread or workflow id from the task. You trade some write overhead for keeping completed work."
+    },
+    {
+      "symptom": "Nondeterminism error in worker logs after a code change; workflow task attempts climbing",
+      "causes": [
+        "The deploy added, removed or reordered an activity or timer in workflow code",
+        "Workflow code reads the clock, a random number or the network directly"
+      ],
+      "look": "The step named in the error and the diff of workflow code in the last deploy.",
+      "confirm": "Only runs started before the deploy fail; a replay test of one saved history reproduces it.",
+      "fix": "Put the change behind a patch or pin old runs to the old build with Worker Versioning, then add replay tests to CI."
+    },
+    {
+      "symptom": "A workflow shows Running for three days with no progress",
+      "causes": [
+        "A pending activity whose worker died, with no heartbeat and a long timeout",
+        "No worker polls the task queue, or the run waits on a signal never sent"
+      ],
+      "look": "The run's pending activities: attempt, last heartbeat, last failure, and the task queue's pollers.",
+      "confirm": "The last event is days old and the pending activity names a worker that no longer exists.",
+      "fix": "Add a heartbeat timeout to long activities and alert on runs with no new events for a set time."
+    },
+    {
+      "symptom": "The customer receives the same email twice after a resume",
+      "causes": [
+        "The send happened after the last checkpoint, and the node reran on resume",
+        "An activity timed out after the provider accepted the message"
+      ],
+      "look": "Provider message ids for the customer around the restart, and the checkpoint step written before the crash.",
+      "confirm": "Two distinct provider ids, the second sent right after a resume from an earlier checkpoint.",
+      "fix": "Record a receipt keyed by task and intent before sending and check it first, or pass the provider an idempotency key."
+    },
+    {
+      "symptom": "A resumed task acts on a plan that is no longer valid",
+      "causes": [
+        "The plan saved no assumptions, so resume could not detect a change",
+        "The run waited instead of receiving a signal when the world changed"
+      ],
+      "look": "The state saved at planning time against the current record for the same order or return.",
+      "confirm": "The record changed during the wait, such as a cancelled return, and no check ran before the write.",
+      "fix": "Re-read preconditions before each write and signal waiting runs when the entity changes."
+    },
+    {
+      "symptom": "Threads resume fine after an interrupt, but a crash mid-run leaves no checkpoint at all",
+      "causes": [
+        "The graph runs with durability mode \"exit\", which saves only when the run ends"
+      ],
+      "look": "The durability setting on the graph invocation and the checkpoints written during a run.",
+      "confirm": "Checkpoints appear only at the end of runs or at interrupts, never between steps.",
+      "fix": "Use \"sync\" or \"async\" for runs that must survive crashes, accepting a write per step."
+    },
+    {
+      "symptom": "History size warnings on a long-lived workflow, then the run is terminated",
+      "causes": [
+        "A workflow that loops for weeks appends events forever"
+      ],
+      "look": "The run's event count; Temporal warns past roughly ten thousand events and terminates past about fifty thousand.",
+      "confirm": "The count grows by a fixed number per loop with no end.",
+      "fix": "Use Continue-As-New at a set interval to carry state into a fresh run, which also lets new code take over."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Durable execution",
+      "def": "Running code so that each step's outcome is recorded as it happens, letting the run continue on another machine after a crash, deploy or long wait."
+    },
+    {
+      "term": "Workflow (Temporal)",
+      "def": "The orchestration code that decides which step comes next and what to wait for. It must be deterministic because it is replayed."
+    },
+    {
+      "term": "Activity",
+      "def": "A step that touches the outside world, such as an API call, run with timeouts and a retry policy. It may run more than once."
+    },
+    {
+      "term": "Event history",
+      "def": "The append-only log of everything that happened in one workflow run, used for replay and as an audit trail."
+    },
+    {
+      "term": "Replay",
+      "def": "Rerunning workflow code from the start and answering each step from the event history, until the code catches up and runs live."
+    },
+    {
+      "term": "Non-determinism error",
+      "def": "The failure raised when replayed workflow code requests a step that does not match the recorded history, usually after a code change."
+    },
+    {
+      "term": "Checkpointer",
+      "def": "In LangGraph, the component that saves a snapshot of graph state at each super-step for a thread, in memory, SQLite or Postgres."
+    },
+    {
+      "term": "Thread",
+      "def": "In LangGraph, the id under which a run's checkpoints are stored. Resuming with the same thread id continues the same run."
+    },
+    {
+      "term": "Interrupt",
+      "def": "A LangGraph call that pauses a node and saves state until a caller resumes the thread with an answer. The node reruns from its start on resume."
+    },
+    {
+      "term": "Signal",
+      "def": "A message delivered into a running workflow from outside, such as a warehouse scan or a cancellation, that it can wait on durably."
+    },
+    {
+      "term": "Heartbeat",
+      "def": "A periodic call from a long activity telling the service it is alive, optionally with progress details for the next attempt to resume from."
+    },
+    {
+      "term": "Patch (workflow versioning)",
+      "def": "A marked branch in workflow code so runs started before a change replay the old path while new runs take the new one."
+    },
+    {
+      "term": "Continue-As-New",
+      "def": "Ending a workflow run and starting a fresh one with carried-over state, to keep history short for long-lived workflows."
+    },
+    {
+      "term": "Progress ledger",
+      "def": "The saved record of a task's goal, constraints, completed steps, next safe step and the assumptions its plan relied on."
+    }
+  ],
+  "apply": {
+    "title": "Kill your own agent mid-run and see what survives",
+    "minutes": 20,
+    "steps": [
+      "Pick one multi-step task in your project that calls a tool with a side effect, even a harmless one such as writing a file or posting to a test channel.",
+      "Add a print of the step number and any external id each tool returns, then run the task and kill the process with Ctrl-C right after the side effect prints.",
+      "Start the task again the way your code normally would. Note which step it begins at and whether the side effect happens a second time.",
+      "List what was lost: the step counter, the transcript, any wait, and whether the in-flight call finished. Write down which store each one should live in.",
+      "If you use LangGraph, repeat with a Postgres or SQLite checkpointer and a fixed thread id, and note which node reran on resume."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d46-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "workflow-engines",
+        "determinism"
+      ],
+      "diagnostic": true,
+      "q": "In a durable workflow engine that recovers by replaying workflow code, where should a call to a payments API go?",
+      "options": [
+        "In an activity, which the engine records and retries by policy",
+        "In the workflow code, so its result is stored in the history",
+        "In a background thread started from the workflow code",
+        "In a signal handler, so it runs when the workflow is resumed"
+      ],
+      "answer": 0,
+      "explain": "Workflow code is replayed, so any external call in it would run again on every replay and break determinism. Activities are the unit the engine records, times out and retries. The tempting answer, workflow code, confuses where results are stored with where calls happen.",
+      "why": [
+        "",
+        "Workflow code reruns on replay, so the call would repeat and the code would not be deterministic.",
+        "A thread started from workflow code is invisible to the history and breaks replay.",
+        "Signal handlers are workflow code too, and replay the same way."
+      ]
+    },
+    {
+      "id": "d46-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "determinism",
+        "versioning"
+      ],
+      "context": "On Tuesday the team added a `check_fraud_score` activity to `RefundWorkflow`, before `issue_refund`. Since then, refunds started before Tuesday are stuck; refunds started after Tuesday finish normally.",
+      "artifact": {
+        "lang": "log",
+        "code": "[TMPRL1100] Nondeterminism error: Activity type of scheduled event\n'issue_refund' does not match activity type of activity command\n'check_fraud_score'\nworkflow task attempt=57 workflow_id=refund-T-58302"
+      },
+      "q": "What is the best fix?",
+      "options": [
+        "Terminate the stuck runs and start them again on the new code",
+        "Raise the workflow task timeout so replay has more time to finish",
+        "Move `check_fraud_score` after `issue_refund` so the order matches",
+        "Ship the new activity behind a patch so older runs replay their recorded path"
+      ],
+      "answer": 3,
+      "explain": "Old histories record `issue_refund` as the step after eligibility, and a patch lets those runs replay that path while new runs take the fraud check. Restarting runs repeats completed steps, including possibly a refund. Timeouts are irrelevant, since this is a mismatch, not slowness.",
+      "why": [
+        "Restarting repeats work already done, and some of these runs may have refunded already.",
+        "The task fails on a mismatch, not on time, so a longer timeout fails the same way.",
+        "Moving the step changes the order again and still breaks replay for runs at other points.",
+        ""
+      ]
+    },
+    {
+      "id": "d46-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "stuck-runs",
+        "task-queues"
+      ],
+      "context": "After a deploy that renamed the worker's task queue from `refunds` to `refunds-v2`, a refund run shows Running with no new events for three days. There are no errors in any worker log.",
+      "artifact": {
+        "lang": "text",
+        "code": "Pending activity  issue_refund\n  State: SCHEDULED   Attempt: 1\n  Task queue: refunds\nTask queue refunds     pollers: 0\nTask queue refunds-v2  pollers: 6"
+      },
+      "q": "What is the most likely cause?",
+      "options": [
+        "The payments API is timing out and the activity is retrying",
+        "No worker polls the queue the activity was scheduled on",
+        "A non-determinism error is failing the workflow task",
+        "The run is waiting on a signal that was never sent"
+      ],
+      "answer": 1,
+      "explain": "The activity is SCHEDULED, never started, on a queue with zero pollers, and the new workers listen elsewhere. Nothing errors because no worker ever sees the task. Retries would show attempts above one and a last failure; a non-determinism error would appear in worker logs.",
+      "why": [
+        "A retrying activity would show STARTED, attempts above one and a last failure.",
+        "",
+        "A non-determinism error appears in worker logs, and there are none.",
+        "The pending item is an activity, not a wait on a signal."
+      ]
+    },
+    {
+      "id": "d46-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "choosing-a-runtime",
+        "queues"
+      ],
+      "q": "Relay's nightly job re-embeds changed help-center articles in three steps: fetch changed articles, embed them, upsert vectors keyed by article id. It runs for about four minutes and never waits on a person. Which approach fits best?",
+      "options": [
+        "A Temporal workflow with an activity per article",
+        "A LangGraph graph with a Postgres checkpointer",
+        "A queue job with a state row, rerunning safely on failure",
+        "An AWS Step Functions standard workflow with callbacks"
+      ],
+      "answer": 2,
+      "explain": "Every step is idempotent, since an upsert keyed by article id can repeat safely, and the job is short with no human waits. A rerun costs a few minutes and repeats no effect. A workflow engine adds a service and versioning rules that buy nothing here.",
+      "why": [
+        "A durable engine adds operations and determinism rules for a job that can simply rerun.",
+        "A model-driven graph framework fits agent loops; this job has no model decisions to checkpoint.",
+        "",
+        "Callbacks are for waits on external systems or people, which this job does not have."
+      ]
+    },
+    {
+      "id": "d46-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "side-effects",
+        "checkpoints"
+      ],
+      "artifact": {
+        "lang": "log",
+        "code": "09:14:02.811 thread=T-60341 step=5 node=notify_customer start\n09:14:03.920 email.send provider_id=msg_a77e ok\n09:14:03.926 pod relay-agent-2d1 OOMKilled\n09:14:31.004 thread=T-60341 resume from checkpoint step=4\n09:14:31.006 thread=T-60341 step=5 node=notify_customer start\n09:14:32.118 email.send provider_id=msg_b310 ok"
+      },
+      "q": "Why did the customer get two emails?",
+      "options": [
+        "The email provider retried delivery after a soft bounce",
+        "The checkpointer failed to write step 5 because of a database error",
+        "The send ran before step 5's checkpoint, so the node reran on resume",
+        "The worker queue delivered the notify job to two pods at once"
+      ],
+      "answer": 2,
+      "explain": "The pod died 6 ms after the send and before step 5 was saved, so resume started from step 4 and reran the node from its beginning. Two provider ids show two accepted messages, not a provider retry. Nothing indicates a database error; the crash simply came first.",
+      "why": [
+        "A provider retry keeps one message id; here there are two different ids.",
+        "No database error is logged; the pod died before the step 5 write was attempted.",
+        "",
+        "The log shows one run on one thread, resumed once, not two concurrent workers."
+      ]
+    },
+    {
+      "id": "d46-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "heartbeats",
+        "timeouts"
+      ],
+      "q": "A Temporal activity re-embeds about 20,000 articles and normally takes 90 minutes. Workers are sometimes replaced during that time. Which timeout setup fits best?",
+      "options": [
+        "A start-to-close timeout of 2 hours and no heartbeat",
+        "A heartbeat timeout of about a minute, with progress saved in heartbeat details",
+        "A schedule-to-start timeout of 2 hours so the task waits for a worker",
+        "No timeouts, with unlimited retries in the retry policy"
+      ],
+      "answer": 1,
+      "explain": "Heartbeats let the service detect a replaced worker within a minute and let the next attempt resume from the last saved batch. A two-hour timeout alone notices a dead worker only after two hours and restarts from article one. Temporal rejects an activity with neither start-to-close nor schedule-to-close set.",
+      "why": [
+        "A dead worker is noticed only when the 2 hours expire, and the retry starts from the first article.",
+        "",
+        "Schedule-to-start covers waiting in the queue, not detecting a worker that died mid-run.",
+        "Temporal requires a start-to-close or schedule-to-close timeout, and none would leave crashes undetected."
+      ]
+    },
+    {
+      "id": "d46-q07",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "checkpoints",
+        "langgraph"
+      ],
+      "context": "A teammate set LangGraph's durability to speed up Relay's reply agent. Since then, threads paused at an approval interrupt resume correctly, but when a pod crashes in the middle of a run, the thread has no checkpoint from that run at all.",
+      "q": "Which durability mode is most likely in use?",
+      "options": [
+        "\"sync\"",
+        "\"async\"",
+        "\"exit\"",
+        "A Postgres checkpointer with no mode set"
+      ],
+      "answer": 2,
+      "explain": "\"exit\" saves only when the run ends, fails or hits an interrupt, which matches both symptoms. \"async\" can lose the latest checkpoint in a crash but still leaves the earlier ones from the run. \"sync\" writes before every step, so a crash leaves all prior steps saved.",
+      "why": [
+        "\"sync\" writes each checkpoint before the next step, so earlier steps would be saved.",
+        "\"async\" risks losing only the most recent checkpoint, not every checkpoint of the run.",
+        "",
+        "A Postgres checkpointer saves per step unless a mode says otherwise; the symptom points to a deliberate setting."
+      ]
+    },
+    {
+      "id": "d46-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "determinism",
+        "workflow-engines"
+      ],
+      "q": "Which of these must stay out of Temporal workflow code and go in an activity or an SDK-provided equivalent? Select all that apply.",
+      "options": [
+        "Reading the current time with the standard library",
+        "Generating a random coupon code",
+        "Querying Postgres for the order's status",
+        "Deciding which activity to call next based on an earlier activity's result",
+        "Waiting 24 hours with the SDK's durable timer"
+      ],
+      "answers": [
+        0,
+        1,
+        2
+      ],
+      "explain": "Clock reads, random values and database queries can return something different on replay, so they break determinism. Branching on an activity's recorded result is fine, because replay returns the same result. The SDK's timer is recorded in history, which is exactly what makes it safe."
+    },
+    {
+      "id": "d46-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "replay",
+        "recovery"
+      ],
+      "q": "A worker dies while a refund workflow waits on a timer. Put the recovery in order.",
+      "items": [
+        "The timer fires and the service schedules a workflow task",
+        "A live worker polling the task queue picks up the task",
+        "The worker loads the run's event history",
+        "The worker replays workflow code, answering each step from history",
+        "Past the end of history, the code issues a new command such as sending an email"
+      ],
+      "explain": "Nothing happens until an event makes the run need a worker; then any worker on the queue can take it. Replay must finish matching history before any new step is issued, which is why a mismatch stops the run before it does anything new."
+    },
+    {
+      "id": "d46-q10",
+      "type": "match",
+      "level": 3,
+      "tags": [
+        "stuck-runs",
+        "diagnosis"
+      ],
+      "q": "Match each observation to its most likely cause.",
+      "pairs": [
+        [
+          "Task restarts at step 1 after every deploy",
+          "No per-step state, or a new thread id each start"
+        ],
+        [
+          "Workflow task attempts climb after a deploy",
+          "Changed workflow code fails replay of older runs"
+        ],
+        [
+          "Pending activity, attempt 1, worker gone, no heartbeat",
+          "A dead worker unnoticed until a long timeout expires"
+        ],
+        [
+          "History warnings, then the run is terminated",
+          "A looping workflow that never uses Continue-As-New"
+        ],
+        [
+          "A refund issued for a return cancelled days ago",
+          "Resume did not re-check preconditions before the write"
+        ]
+      ],
+      "explain": "Each symptom points at one layer: saved progress, replay against new code, activity liveness, history growth, or the world changing during a wait. Naming the layer first saves you from restarting things that are working."
+    },
+    {
+      "id": "d46-q11",
+      "type": "open",
+      "level": 2,
+      "tags": [
+        "resume",
+        "preconditions"
+      ],
+      "context": "Relay's exchange workflow reserves a replacement item, then waits up to five days for the customer to ship the original back before shipping the replacement. Customers can cancel the exchange in the web app at any time.",
+      "q": "Describe how you would make this workflow resume safely, and what it should check before shipping.",
+      "rubric": [
+        "Runs the five-day wait as a durable timer or signal wait in a workflow engine, not in process memory",
+        "Has the web app send a cancel signal so the wait ends immediately",
+        "Re-reads the exchange status, stock and address from the system of record before shipping",
+        "Guards the ship call with an idempotency key or receipt so a retry or resume cannot ship twice",
+        "Releases the reservation through a compensating step if cancelled or timed out"
+      ],
+      "model": "Run it as a Temporal workflow. Reserve the item in an activity, then wait on a durable timer and a return-received signal. The web app sends a cancel signal that ends the wait and runs a step to release the reservation. Before shipping, re-read the exchange status, stock and address from Postgres, and stop if anything changed. The ship activity carries a key derived from the exchange id, so a retry or resume cannot ship twice."
+    },
+    {
+      "id": "d46-q12",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "resume",
+        "preconditions"
+      ],
+      "context": "A Relay investigation paused for two days waiting for a merchant's reply. When it resumed, it issued a goodwill credit to the customer. In the meantime a support agent had already issued the same credit by hand. The workflow history and checkpoint are both intact.",
+      "q": "Which change would have prevented this?",
+      "options": [
+        "Checkpointing every step instead of at boundaries",
+        "Re-reading the customer's credits from the system of record right before issuing one",
+        "Raising the heartbeat frequency on the investigation's activities",
+        "Replaying the workflow history in a CI test after each deploy"
+      ],
+      "answer": 1,
+      "explain": "Recovery worked; the plan went stale while the run slept. A precondition check against the current record would have seen the manual credit and stopped. Checkpoint frequency, heartbeats and replay tests protect the run's own progress, not decisions based on a world that changed.",
+      "why": [
+        "Checkpoints were intact and the run resumed where it stopped; saving more often changes nothing.",
+        "",
+        "Heartbeats detect dead workers; nothing died here.",
+        "Replay tests catch code changes that break history, which did not happen."
+      ]
+    }
+  ],
+  "drills": [
+    {
+      "id": "d46-x1",
+      "title": "The investigation that never finishes",
+      "brief": "Relay's dispute investigations, a LangGraph agent that can run for two hours, have restarted from the beginning after each of the last three deploys. Merchants complain about duplicate notes on their orders. A teammate says deploys kill pods too fast and wants to raise the termination grace period to ten minutes.",
+      "artifact": {
+        "lang": "log",
+        "title": "relay-agent, one investigation across a deploy",
+        "code": "10:12:40 invoke graph=dispute thread=4f1a9c2e-77d0 step=0 start\n11:31:05 thread=4f1a9c2e-77d0 step=28 node=add_merchant_note ok\n11:31:20 SIGTERM, pod relay-agent-7b4 stopping\n11:32:02 invoke graph=dispute thread=b80e13d5-0c2a step=0 start\n11:32:03 thread=b80e13d5-0c2a step=1 node=load_orders ok"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Raise the grace period and watch the next deploy",
+            "Query the checkpoint table for the first thread id",
+            "Read the model's reasoning at step 28 for errors",
+            "Lower the number of orders per investigation"
+          ],
+          "answer": 1,
+          "explain": "The log shows the resumed run used a different thread id. Whether checkpoints exist for the first id tells you if saving works and resuming is broken, or saving itself is broken. A longer grace period only helps if work can finish inside it, which a two-hour run cannot.",
+          "reveal": "The Postgres checkpoint table holds 28 checkpoints for thread `4f1a9c2e-77d0`, the last at 11:31:05. Nothing ever read them."
+        },
+        {
+          "q": "Saving works. Why did the new pod start over?",
+          "options": [
+            "The checkpointer keeps state in memory, so the pod took it along",
+            "The new code changed the graph, so old checkpoints were rejected",
+            "Each invocation creates a new random thread id",
+            "Postgres was briefly unavailable while the deploy ran"
+          ],
+          "answer": 2,
+          "explain": "The checkpoints are in Postgres and intact, so persistence is fine. The resumed run asked for a brand new thread, which has no state, so the graph started at step 0. A graph change would raise an error on load, not silently start fresh.",
+          "reveal": "The service builds config with `thread_id = str(uuid4())` on every invocation. The dispute id is never stored with it, so a restarted job cannot find its thread.",
+          "artifact": {
+            "lang": "python",
+            "code": "config = {\"configurable\": {\"thread_id\": str(uuid4())}}\nresult = graph.invoke({\"dispute_id\": d.id}, config)"
+          }
+        },
+        {
+          "q": "What is the right fix?",
+          "options": [
+            "Derive the thread id from the dispute, and add a receipt to the note tool",
+            "Derive the thread id from the dispute id and leave the tools unchanged",
+            "Raise the grace period to ten minutes and keep the random ids",
+            "Switch durability to \"exit\" so state is saved once at the end of a run"
+          ],
+          "answer": 0,
+          "explain": "A stable thread id makes resume find its checkpoint. The interrupted node still reruns from its start on resume, so the note tool needs its own receipt or key to avoid duplicate notes. \"exit\" would remove mid-run recovery entirely.",
+          "reveal": "After the change, a deploy mid-investigation resumes at the step in flight, and the note tool skips orders that already have a receipt. Merchants see one note per order."
+        }
+      ],
+      "debrief": "Root cause: the service generated a fresh thread id on every invocation, so checkpoints were written but never found, and the restarted graph redid every step including merchant notes. The grace-period theory treated a resume bug as a shutdown bug. Fix: derive the thread id from the business entity, and give each side-effecting tool its own receipt. A test that kills the process mid-run and restarts it would have caught both problems before release."
+    },
+    {
+      "id": "d46-x2",
+      "title": "Design review: return pickups that wait for days",
+      "brief": "Product wants Relay to handle returns end to end: create a courier pickup, wait up to five days for the courier's scan, then refund the customer and email them. Couriers send a webhook when they scan. Customers can cancel in the web app. The team already runs Temporal for refunds and LangGraph for the reply agent, and asks you to review the design.",
+      "steps": [
+        {
+          "q": "Which runtime should own the return process?",
+          "options": [
+            "The LangGraph reply agent, pausing at an interrupt until the scan arrives",
+            "A Temporal workflow started by the reply agent, with its own id derived from the return",
+            "A queue job that sleeps between polls of the courier API",
+            "A cron job that checks open returns every hour"
+          ],
+          "answer": 1,
+          "explain": "The process is fixed steps with external writes and a multi-day wait, which is what a workflow engine is for. The reply agent should start it and move on. An interrupt holds a conversation thread open for days, and sleeping queue jobs lose the wait on a crash.",
+          "reveal": "The team agrees: the agent calls a `start_return` tool that starts workflow `return-<return_id>`. Starting twice with the same id is rejected, which also stops a double start."
+        },
+        {
+          "q": "How should the workflow learn about the scan and about a cancellation?",
+          "options": [
+            "Poll the courier API every minute inside one long activity",
+            "Have the webhook handler and the web app send signals; the workflow waits on either, or a five-day timer",
+            "Have the workflow read a Postgres flag every hour with a timer loop",
+            "Ask the reply agent to check the status when the customer writes in"
+          ],
+          "answer": 1,
+          "explain": "Signals deliver outside events into the waiting run at no cost, and a durable timer covers the case where neither arrives. A polling activity holds a worker for days and needs heartbeats; an hourly loop adds delay and history events for nothing.",
+          "reveal": "The design now waits on three outcomes: scan signal, cancel signal, or the timer. On timeout it escalates to a person instead of refunding."
+        },
+        {
+          "q": "Two weeks after launch, product wants a fraud check before every refund. What must the change include?",
+          "options": [
+            "Insert the new activity and deploy; Temporal handles the rest",
+            "Insert it behind a patch, and replay saved histories in CI before deploying",
+            "Terminate all open returns and restart them on the new code",
+            "Put the fraud check in the webhook handler instead of the workflow"
+          ],
+          "answer": 1,
+          "explain": "Open returns started on the old code would replay into a step their history never recorded and fail with a non-determinism error. A patch keeps them on the old path, and replay tests catch the mismatch before production. Terminating open returns repeats pickups customers already arranged.",
+          "reveal": "CI now replays twenty saved return histories against every build. The first attempt without a patch fails in CI, not in production."
+        },
+        {
+          "q": "What should the refund step check before it runs, given the run may have slept for five days?",
+          "options": [
+            "Nothing more, since the scan signal already proves the return is valid",
+            "Current return status from Postgres, and a refund key from the return id",
+            "That the model still agrees a refund is the right outcome for this customer",
+            "That the courier webhook carried a valid signature when it arrived"
+          ],
+          "answer": 1,
+          "explain": "A support agent or the customer may have changed the return while the run waited. Reading current status from the system of record and using a stable key makes the refund correct and safe to retry. Webhook signatures matter at the handler, before the signal is sent.",
+          "reveal": "The refund activity now reads status first, uses key `return:<return_id>:refund`, and records a receipt the email step reads."
+        }
+      ],
+      "debrief": "The review placed each concern in its layer: a workflow engine for a fixed multi-day process, signals and a timer for outside events, patches and replay tests for code changes, and a precondition check plus a stable key at the one irreversible step. The reply agent stays a conversation and starts the workflow instead of holding it. The general lesson: pick the runtime by how long the work waits and how many writes it makes, then design for the code changing and the world changing while it waits."
+    }
+  ],
+  "uses": [
+    {
+      "when": "A refund or exchange must wait days for a warehouse scan or a courier before the next step.",
+      "reach": "A workflow engine such as Temporal or Step Functions, with a durable timer and signals from the systems that know when things happen.",
+      "why": "The wait is a recorded timer, so no process holds it and any deploy or crash leaves it intact.",
+      "skip": "Waits of seconds inside one request; a retry with backoff is enough."
+    },
+    {
+      "when": "An agent pauses for a manager's approval and the approval may come tomorrow.",
+      "reach": "A graph framework's interrupt with a durable checkpointer, such as LangGraph with Postgres, and a thread id tied to the ticket.",
+      "why": "State is saved at the pause, and resuming the same thread continues with the human's answer on any server.",
+      "skip": "Approvals that always come within the same request; a synchronous confirmation step is simpler."
+    },
+    {
+      "when": "A two-hour research or audit task keeps restarting from the beginning after deploys.",
+      "reach": "Per-step checkpoints keyed by a stable task id, plus receipts on every tool that writes.",
+      "why": "The resumed run finds its last saved step and skips writes it already made.",
+      "skip": "Tasks of a minute or two that are read-only; rerunning them is cheaper than saving state."
+    },
+    {
+      "when": "A nightly batch job fails halfway and simply reruns the next night.",
+      "reach": "A queue job with a state row and idempotent upserts, from day 17.",
+      "why": "Every step can repeat safely, so a rerun costs time and nothing else.",
+      "skip": "Jobs whose steps send messages or move money; give those keys or a workflow engine."
+    },
+    {
+      "when": "A team must change the logic of a process that has thousands of runs open at once.",
+      "reach": "Patching or Worker Versioning, plus replay tests of saved histories in CI.",
+      "why": "Old runs replay the path their history recorded while new runs take the new one.",
+      "skip": "Processes that finish in seconds; drain them before deploying instead."
+    },
+    {
+      "when": "A long activity, such as re-embedding a large corpus, takes over an hour and workers get replaced.",
+      "reach": "Activity heartbeats with progress details and a short heartbeat timeout.",
+      "why": "A dead worker is detected within the heartbeat timeout and the retry resumes from the last saved position.",
+      "skip": "Short activities, where a tight start-to-close timeout already detects failure quickly."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Events and Event History",
+      "by": "Temporal documentation",
+      "kind": "docs",
+      "url": "https://docs.temporal.io/workflow-execution/event",
+      "why": "The event types you will read in a history, what appears during retries, and the history size limits. Read it once before your first stuck-run investigation."
+    },
+    {
+      "title": "Temporal Workflow Definition",
+      "by": "Temporal documentation",
+      "kind": "docs",
+      "url": "https://docs.temporal.io/workflow-definition",
+      "why": "The determinism rules, what causes a non-determinism error, and the versioning options. The section on deterministic constraints is the part to keep."
+    },
+    {
+      "title": "Detecting Activity failures",
+      "by": "Temporal documentation",
+      "kind": "docs",
+      "url": "https://docs.temporal.io/encyclopedia/detecting-activity-failures",
+      "why": "The four activity timeouts and heartbeats explained side by side. Use it when choosing timeouts for any long activity."
+    },
+    {
+      "title": "Checkpointers",
+      "by": "LangChain documentation",
+      "kind": "docs",
+      "url": "https://docs.langchain.com/oss/python/langgraph/checkpointers",
+      "why": "Threads, super-steps, pending writes, replay and the three durability modes. The durability modes section answers most crash-recovery questions about Relay's agent."
+    },
+    {
+      "title": "Interrupts",
+      "by": "LangChain documentation",
+      "kind": "docs",
+      "url": "https://docs.langchain.com/oss/python/langgraph/interrupts",
+      "why": "How pausing for a human works and the rules that follow from a node rerunning on resume. Read the rules of interrupts before putting a side effect near one."
+    },
+    {
+      "title": "Human in the Loop",
+      "by": "LlamaIndex documentation",
+      "kind": "docs",
+      "url": "https://developers.llamaindex.ai/python/llamaagents/workflows/human_in_the_loop/",
+      "why": "The snapshot-style alternative: emit an input-required event, serialize the context, restore it later. Short, and useful for comparing with LangGraph."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-durable-execution",
+      "note": "You saved the idea of persisted progress; this day shows how replay and snapshots differ and what each reruns after a crash."
+    },
+    {
+      "id": "concept-task-state-and-recovery",
+      "note": "Your entry lists what a continuing agent must record; here you split it into ledger, receipts, transcript and workspace and decide where each lives."
+    },
+    {
+      "id": "concept-runtime-lifecycle",
+      "note": "Use this day's resume checklist to verify the workspace still exists before trusting paths from a restored conversation."
+    },
+    {
+      "id": "concept-agent-loop",
+      "note": "You now know what happens to each part of the loop when the process running it is killed mid-step."
+    },
+    {
+      "id": "product-temporal-platform",
+      "note": "This day teaches you to read its event history, size activity timeouts and heartbeats, and change workflow code without breaking runs in flight."
+    },
+    {
+      "id": "product-langgraph",
+      "note": "You can now pick a durability mode and explain why an interrupted node and its side effects run again on resume."
+    },
+    {
+      "id": "product-llamaindex-workflows",
+      "note": "Compare its serialize-and-restore pause with a checkpointer and a replayed history when choosing a runtime."
+    },
+    {
+      "id": "agent-frameworks",
+      "note": "The day turns your sector's interruption test into a concrete drill: kill the process after a write and inspect what repeats."
+    }
+  ]
+}

@@ -1,0 +1,1321 @@
+{
+  "id": "d34",
+  "day": 34,
+  "phase": "p7",
+  "title": "Choosing a model",
+  "tagline": "Read the label, weigh open weights against an API, shrink on purpose, and let your own tickets pick the winner.",
+  "minutes": 55,
+  "why": "Most model choices are made from a leaderboard screenshot and a price table, then debugged for months. If you can read a model card, tell an alias from a pinned version, predict what quantization breaks, and run a fifty-case bake-off, you choose once and you know why the next swap went wrong.",
+  "objectives": [
+    "Read a model card and say what memory, license and context limits it implies for your deployment",
+    "Decide between an open-weight model and a closed API for a named workload, and state the operating cost of each",
+    "Predict which ticket categories a 4-bit quantized or distilled model is likely to fail, and design the check",
+    "Run a fifty-case bake-off on your own data and pick a model on the quality, cost and latency frontier",
+    "Walk a migration checklist that catches tool-call, tokenization, refusal and length changes before users do"
+  ],
+  "lessons": [
+    {
+      "id": "d34-l1",
+      "title": "What the label tells you",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Three different things get called \"the model\". **Weights** are the learned numbers in files you can download and run. A **model API** is a service that runs weights for you and adds its own limits, tools and policies. An **application** wraps one or more models with workflow, data and permissions. Day 23 explained what the weights compute; today is about choosing which ones to depend on."
+        },
+        {
+          "t": "compare",
+          "caption": "Three things called the model",
+          "columns": [
+            "",
+            "Weights",
+            "Model API",
+            "Application"
+          ],
+          "rows": [
+            [
+              "What you receive",
+              "Files: tensors plus a config and tokenizer",
+              "An endpoint, a model ID and a price sheet",
+              "A product with a UI or an API of its own"
+            ],
+            [
+              "Who runs it",
+              "You, on your GPUs or a host you pick",
+              "The provider",
+              "The vendor of the application"
+            ],
+            [
+              "What can change under you",
+              "Nothing, unless you change the files",
+              "Aliases, safety filters, rate limits, retirement dates",
+              "Prompts, models and features, often silently"
+            ],
+            [
+              "Relay example",
+              "The 8B triage model served with vLLM",
+              "The hosted frontier model behind the reply agent",
+              "Relay itself, as the store sees it"
+            ]
+          ],
+          "verdict": "Ask which of the three you are buying before comparing anything. A price or a benchmark means different things for each."
+        },
+        {
+          "t": "p",
+          "text": "A **model card** is the README that ships with a model: what it is for, how it was trained, how it scored, and under what terms you may use it. On Hugging Face it is a markdown file with a metadata header. Hosted providers publish the same facts on model pages and in their API docs. Read it the way you read a dependency changelog, looking for the lines that constrain you."
+        },
+        {
+          "t": "code",
+          "lang": "yaml",
+          "title": "Model card header for a fictional open-weight release",
+          "code": "---\nlicense: other\nlicense_name: example-community-license\nlanguage: [en, de, fr, es, ja]\npipeline_tag: text-generation\nbase_model: example-org/example-moe-base\n---\n# example-moe-instruct\n\n- Architecture: mixture-of-experts, 64 experts, 8 routed per token\n- Parameters: 47B total, 13B active per token\n- Context length: 32,768 tokens (trained), 131,072 with rope scaling\n- Modalities: text in, text out\n- Knowledge cutoff: see training data section\n- Tool calling: supported via chat template; see tokenizer_config.json\n\n## Evaluation (reported by the publisher)\n| benchmark      | score |\n| general-qa     | 71.2  |\n| math-word      | 63.8  |",
+          "notes": [
+            "`license: other` means read the linked license file. It may restrict commercial use, user counts or field of use.",
+            "The language list is where training effort went. Your Thai and Vietnamese tickets are not on it.",
+            "Two context lengths: the trained one is what quality was measured at. The extended one is a claim you must test yourself.",
+            "Tool calling lives in the chat template. Your serving engine must use that template and a matching parser.",
+            "Reported benchmarks were run by the publisher with their prompts and settings. Treat them as a reason to test."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Total against active parameters"
+        },
+        {
+          "t": "p",
+          "text": "A **parameter** is one learned number. A **dense** model uses all of its parameters for every token. A **mixture-of-experts** (MoE) model holds many expert sub-networks and a small router that sends each token to a few of them. So an MoE card lists two counts: **total parameters**, everything stored, and **active parameters**, what one token touches."
+        },
+        {
+          "t": "p",
+          "text": "The two counts answer different questions. Memory follows the total, because every expert must be loaded where the router can reach it. Arithmetic per token follows the active count, which is why an MoE model can generate faster than a dense model of the same total size. The 47B MoE above needs memory like a 47B model and computes roughly like a 13B one."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Sizing an MoE model by its active count",
+          "text": "A team reads \"13B active\" and plans one 48 GB GPU. At 16 bits per weight the 47B total needs about 94 GB for weights alone, so the engine fails while loading. Day 36 works the memory arithmetic; the rule for today is that the total decides whether it fits."
+        },
+        {
+          "t": "callout",
+          "kind": "insight",
+          "title": "Unknown stays unknown",
+          "text": "Closed API models rarely publish parameter counts. Do not estimate them from price or speed. For a hosted model, the facts that matter are on the provider page: context length, output cap, modalities, tool support, knowledge cutoff and retirement date."
+        },
+        {
+          "t": "check",
+          "q": "A model card says 47B total parameters and 13B active. At 16 bits per weight, roughly how much accelerator memory do the weights need?",
+          "options": [
+            "About 26 GB, two bytes for each active parameter",
+            "About 94 GB, two bytes for each stored parameter",
+            "About 13 GB, one byte for each active parameter",
+            "About 47 GB, one byte for each stored parameter"
+          ],
+          "answer": 1,
+          "explain": "Every expert must be resident, so memory follows the total: 47 billion times 2 bytes is about 94 GB. The active count sets compute per token, which is the tempting confusion. One byte per weight would be 8-bit, not 16-bit."
+        }
+      ]
+    },
+    {
+      "id": "d34-l2",
+      "title": "Open weights or a closed API",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Open weights** means you can download the files and run them anywhere the license allows. A **closed API** means you can only call the model through its provider. Open weights is about access to files. It does not mean the training data or code is public, and it does not mean the license is permissive."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Open weights or a closed API for one workload",
+          "options": [
+            {
+              "name": "Open weights, self-hosted",
+              "gain": [
+                "Data never leaves your network",
+                "Version changes only when you change files",
+                "Cost per token falls with steady volume"
+              ],
+              "cost": [
+                "You run GPUs, an engine and on-call",
+                "Idle GPUs cost the same as busy ones",
+                "Usually behind the strongest hosted models on hard tasks"
+              ],
+              "choose": "Choose this for a narrow, steady, high-volume task with data that must stay inside, and a team that can operate GPUs."
+            },
+            {
+              "name": "Closed API",
+              "gain": [
+                "Strongest models, no hardware",
+                "Pay per token, so spiky traffic is cheap",
+                "Tools, caching and safety features built in"
+              ],
+              "cost": [
+                "Data goes to a third party under its terms",
+                "Aliases move and versions retire on their schedule",
+                "Rate limits and outages are someone else's"
+              ],
+              "choose": "Choose this for hard, varied or low-volume work, and for anything you are still prototyping."
+            },
+            {
+              "name": "Open weights on a hosted provider",
+              "gain": [
+                "Same weights from several vendors",
+                "No GPUs to run",
+                "An exit path to self-hosting later"
+              ],
+              "cost": [
+                "Hosts may serve different precisions",
+                "Feature support varies by host",
+                "Data still leaves your network"
+              ],
+              "choose": "Choose this when you want open-weight portability without owning hardware yet."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Relay runs both. Replies need the strongest reasoning and see modest, spiky volume, so they go to a hosted frontier model. Triage is a narrow classification over every ticket, all day, so an 8B open-weight model on vLLM is cheaper per ticket and keeps customer text inside. Day 29 introduced this split; Day 33 covers what it takes to serve the 8B model well."
+        },
+        {
+          "t": "compare",
+          "caption": "Kinds of supplier, described by what they offer at the time of writing",
+          "columns": [
+            "",
+            "Examples",
+            "What you get",
+            "Check before depending on it"
+          ],
+          "rows": [
+            [
+              "Closed API labs",
+              "Anthropic; OpenAI and Google for their flagship families",
+              "Hosted models only, plus first-party tools",
+              "Retirement schedule, data use terms, regions"
+            ],
+            [
+              "Labs offering both",
+              "Mistral, DeepSeek, Alibaba Qwen; Google Gemma and OpenAI open-weight releases",
+              "Hosted APIs and downloadable weights, often under different licenses",
+              "Which license applies to which release"
+            ],
+            [
+              "Open-weight first",
+              "Meta Llama family",
+              "Weights under a community license",
+              "Acceptable-use terms and user thresholds"
+            ],
+            [
+              "Clouds and inference hosts",
+              "Cloud model catalogs, OpenRouter, dedicated inference providers",
+              "Many labs' models behind one bill",
+              "Precision served, own retirement dates, data terms"
+            ]
+          ],
+          "verdict": "Classify a supplier by how you would access the model and under what terms. Offerings change often, so recheck the provider page before you commit."
+        },
+        {
+          "t": "h",
+          "text": "Versions, aliases and retirement"
+        },
+        {
+          "t": "p",
+          "text": "Day 24 set the rule: pin a dated version in production, follow an alias only where a surprise is cheap. Part two adds the identifiers you meet beyond one provider. A cloud platform that resells a model may retire it on a different date from the lab. A Hugging Face repository can change files under the same name unless you pin a commit revision."
+        },
+        {
+          "t": "compare",
+          "caption": "Four kinds of model identifier and what moves them",
+          "columns": [
+            "",
+            "Who can change what it points to",
+            "When it changes",
+            "Pin it by"
+          ],
+          "rows": [
+            [
+              "Moving alias, such as a \"latest\" name",
+              "The provider",
+              "On the provider's release schedule",
+              "Using the dated ID instead"
+            ],
+            [
+              "Dated snapshot ID",
+              "Nobody",
+              "Never; it is deprecated, then retired",
+              "Recording it and watching the deprecation page"
+            ],
+            [
+              "Hub repository name",
+              "The repository owner",
+              "Whenever new files are pushed",
+              "Loading a specific commit revision"
+            ],
+            [
+              "Gateway model name",
+              "Whoever edits the gateway config",
+              "On a config deploy",
+              "Code review on the config and logging the served model"
+            ]
+          ],
+          "verdict": "For each production path, write down which identifier you call and who can move it. Anything a third party can move needs an eval before it moves."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Relay reply calls around 02:00, no deploy that night",
+          "code": "ts                    prompt_version  model_requested    model_served             out_tok\n2026-11-18T01:52:04Z  agent-v22       frontier-latest    frontier-2026-06-12      412\n2026-11-18T01:57:40Z  agent-v22       frontier-latest    frontier-2026-06-12      388\n2026-11-18T02:03:11Z  agent-v22       frontier-latest    frontier-2026-11-17      231\n2026-11-18T02:09:56Z  agent-v22       frontier-latest    frontier-2026-11-17      204",
+          "notes": [
+            "`prompt_version` is constant, so nobody shipped a prompt.",
+            "`model_served` changes between 01:57 and 02:03 while `model_requested` stays the same alias. The provider moved it.",
+            "Output tokens drop by about half at the same moment. Shorter replies are the first visible symptom, before any complaint."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Behavior changed overnight with no deploy",
+          "text": "Line up `model_requested`, `model_served` and `prompt_version` across the change point. If only the served model changed, an alias moved. Pin the previous dated ID in the gateway, then run the nightly eval on both versions to see what you would have to port."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "The license forbids what you planned",
+          "text": "Some open-weight licenses are research-only or non-commercial, some cap the number of users before a separate agreement, and some forbid using outputs to train other models. Read the license file before the bake-off, not after the launch, and record it next to the model in your registry."
+        },
+        {
+          "t": "check",
+          "q": "Relay's team wants the triage model's behavior to change only when they choose. They load it from a Hugging Face repository by name. What makes that true?",
+          "options": [
+            "Pinning the repository's commit revision when loading",
+            "Choosing a model with an Apache-style license",
+            "Calling the model through a gateway alias",
+            "Downloading the files again on every deploy"
+          ],
+          "answer": 0,
+          "explain": "A repository name points at whatever the owner pushed last. A commit revision names exact files. A license says what you may do, not what changes, and re-downloading by name is how silent changes arrive."
+        }
+      ]
+    },
+    {
+      "id": "d34-l3",
+      "title": "Smaller on purpose: quantization and distillation",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Two ways make a model cheaper to run. **Quantization** stores the same weights in fewer bits, so the model needs less memory and moves less data per token. **Distillation** trains a smaller student model to copy a larger teacher on one task. Reach for them when a model is good enough but too large, too slow or too expensive for the volume you serve."
+        },
+        {
+          "t": "compare",
+          "caption": "Weight precisions you will be asked to choose between (8B model, weights only, rough)",
+          "columns": [
+            "",
+            "Bytes per weight",
+            "8B weights",
+            "Where you meet it"
+          ],
+          "rows": [
+            [
+              "BF16 or FP16",
+              "2",
+              "About 16 GB",
+              "The default release; the quality reference"
+            ],
+            [
+              "FP8 or INT8",
+              "1",
+              "About 8 GB",
+              "Data-center serving with vLLM or similar engines"
+            ],
+            [
+              "4-bit (GPTQ, AWQ and similar)",
+              "About 0.5 plus scales",
+              "About 4 to 5 GB",
+              "GPU serving when memory is tight"
+            ],
+            [
+              "GGUF Q4_K and neighbors",
+              "About 0.56 (4.5 bits)",
+              "About 4.5 GB",
+              "llama.cpp, Ollama, laptops and CPUs"
+            ]
+          ],
+          "verdict": "Start at 16 or 8 bits for production GPU serving. Go to 4 bits when memory forces it, and only after the category-level eval passes."
+        },
+        {
+          "t": "p",
+          "text": "Read a quantized file's name for two things: the bit width and the method. GGUF is the single-file format used by llama.cpp; names such as `Q4_K_M` encode a 4-bit scheme that keeps a per-block scale, which is why it averages about 4.5 bits per weight. GPU engines load other formats, so check that your engine supports the method before you download a checkpoint."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Quantized or full precision for Relay's triage model",
+          "options": [
+            {
+              "name": "Full precision (16-bit)",
+              "gain": [
+                "The quality the publisher measured",
+                "No new failure modes to test"
+              ],
+              "cost": [
+                "Twice the weight memory of 8-bit",
+                "Less room for KV cache, so fewer concurrent tickets"
+              ],
+              "choose": "Choose this when the model fits with room for your concurrency and quality is the binding constraint."
+            },
+            {
+              "name": "8-bit",
+              "gain": [
+                "Half the weight memory",
+                "Usually a small, measurable quality change"
+              ],
+              "cost": [
+                "Needs hardware and kernels that support it",
+                "Still needs a category-level eval"
+              ],
+              "choose": "Choose this as the first step down when memory or throughput is short."
+            },
+            {
+              "name": "4-bit",
+              "gain": [
+                "A quarter of the weight memory",
+                "Fits larger models on one GPU"
+              ],
+              "cost": [
+                "Quality loss concentrates in rare cases",
+                "Method and calibration data matter"
+              ],
+              "choose": "Choose this when the alternative is a much smaller model, and your eval covers rare languages and long inputs."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Quantization damage is uneven. Averages barely move while rare cases fall: languages with little training data, long inputs, exact copying of numbers and IDs, and strict output formats. Calibration-based methods tune the rounding on sample text, so a calibration set of English chat makes non-English the most likely casualty."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Triage eval, 16-bit against 4-bit, same prompt, 400 tickets",
+          "code": "category        n    bf16_correct  int4_correct  delta\nenglish        260       239           236         -3\nspanish         60        54            53         -1\ngerman          40        36            35         -1\nthai            20        17             9         -8\nvietnamese      20        16             8         -8\noverall        400       362           341        -21\noverall_pct            90.5%         85.3%",
+          "notes": [
+            "Overall accuracy falls about five points, which a dashboard might accept.",
+            "Thai and Vietnamese lose 16 of the 21 errors, roughly half their correct answers, from 10 percent of the traffic.",
+            "Run this table per category every time you change precision. An overall number would have shipped this."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Quality drop on rare languages after 4-bit",
+          "text": "Split the eval by language and input length first. If losses concentrate there, try 8-bit, a different 4-bit method, or calibration data that includes those languages. If none recover, route those languages to the full-precision model."
+        },
+        {
+          "t": "h",
+          "text": "Distillation: a teacher for one narrow job"
+        },
+        {
+          "t": "p",
+          "text": "For Relay, distillation means the frontier model labels tens of thousands of past tickets with a triage class and a short reason, and the 8B model is fine-tuned on those labels. The student becomes good at this one task and no better at anything else. Day 44 covers the tuning itself; the selection question is whether a narrow student beats a general model on your eval at your cost."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Large general model or small specialized model",
+          "options": [
+            {
+              "name": "Large general model",
+              "gain": [
+                "Handles new categories without retraining",
+                "One prompt change fixes many behaviors"
+              ],
+              "cost": [
+                "Highest cost and latency per call",
+                "Data leaves the network on a hosted API"
+              ],
+              "choose": "Choose this when the task is broad, changes often, or volume is low."
+            },
+            {
+              "name": "Small specialized model",
+              "gain": [
+                "Fast and cheap at high volume",
+                "Can run inside your network"
+              ],
+              "cost": [
+                "Breaks on inputs unlike its training data",
+                "A retraining pipeline to own",
+                "Teacher terms and data rights to check"
+              ],
+              "choose": "Choose this when the task is narrow and stable, volume is high, and you have labeled data or a teacher you may use."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A student tested on the teacher's own labels",
+          "text": "If the test set was labeled by the teacher, you measured agreement with the teacher, mistakes included. Keep a human-labeled test set for the student, and check the provider's terms on training with its outputs."
+        },
+        {
+          "t": "check",
+          "q": "After moving to a 4-bit checkpoint, Relay's triage accuracy falls from 90.5 to 85.3 percent, with most of the loss in Thai and Vietnamese. What is the best next step?",
+          "options": [
+            "Ship it, since five points is within normal variation",
+            "Test 8-bit and multilingual calibration on those categories",
+            "Add more English tickets to the eval set",
+            "Raise sampling temperature to recover diversity"
+          ],
+          "answer": 1,
+          "explain": "The loss is concentrated in under-trained languages, the usual casualty of 4-bit rounding with English calibration. Testing a gentler precision or better calibration targets that cause. Calling it noise ignores where the errors are, and more English cases would hide the problem further."
+        }
+      ]
+    },
+    {
+      "id": "d34-l4",
+      "title": "Selecting with your own eval",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Public leaderboards tell you which models are worth testing. Your own eval tells you which one to ship. The gap exists because your tickets, prompts, tools and output format are not in anyone's benchmark, and a few points of general skill rarely predict a few points on your task."
+        },
+        {
+          "t": "compare",
+          "caption": "Public comparisons against your own eval",
+          "columns": [
+            "",
+            "What it measures",
+            "Good for",
+            "Blind spot"
+          ],
+          "rows": [
+            [
+              "LMArena",
+              "Human preference votes between paired chat answers",
+              "A rough sense of general chat quality",
+              "Style and length win votes; not your task"
+            ],
+            [
+              "Artificial Analysis",
+              "Independent quality indexes, speed and price across providers",
+              "Shortlisting on cost and latency",
+              "Generic prompts; one host may differ from another"
+            ],
+            [
+              "Publisher-reported benchmarks",
+              "Scores the lab ran itself",
+              "Spotting a model's claimed strengths",
+              "Prompt format and settings chosen by the publisher"
+            ],
+            [
+              "Your eval",
+              "Pass rate on your tickets, prompts and tools",
+              "The decision",
+              "Only as good as its cases and grader"
+            ]
+          ],
+          "verdict": "Use public tables to pick three candidates. Use your own cases to pick one."
+        },
+        {
+          "t": "h",
+          "text": "A fifty-case bake-off you can run next week"
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Pull fifty real cases from logs: about thirty typical, ten from your rarest important categories, ten known failures. Freeze them as a dataset with expected outcomes.",
+            "Write down the bar before running: minimum pass rate, zero malformed tool calls, p95 latency and cost per 1,000 tasks you can accept.",
+            "Port the prompt to each candidate's documented format, then run every candidate on the same cases through the gateway with temperature and output caps fixed.",
+            "Grade with the same grader you use nightly, and record pass, tool-call validity, output tokens, latency and cost for each case.",
+            "Compare per category and per case. Read every case where candidates disagree.",
+            "Promote the survivors to the full nightly set before deciding, because fifty cases only separate large differences."
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Reply-agent bake-off, 50 cases (cost figures illustrative)",
+          "code": "candidate    pass  rate   tool_calls_valid  p95_latency_s  cost_per_1k_tasks\ncurrent       41   82%       50/50              6.1              $18.40\ncand-B        44   88%       47/50              7.9              $31.00\ncand-C        40   80%       50/50              2.3               $4.10\n\nbar: rate >= current - noise, tool_calls_valid = 50/50, p95 <= 8.0 s",
+          "notes": [
+            "With fifty cases, one case is two points. Differences under about ten points can be noise unless the same cases flip.",
+            "cand-B scores highest and fails the bar on tool calls. Three malformed calls in fifty is a production incident at scale.",
+            "cand-C ties the current model within noise at a fraction of cost and latency. It earns a run on the full nightly set before any switch."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Plot the survivors on quality against cost, and against latency. An option is dominated if another is at least as good on every axis. Drop dominated options and the frontier is usually two or three models; the choice between them is a business decision you can now state in numbers."
+        },
+        {
+          "t": "flow",
+          "title": "From candidate to full traffic",
+          "steps": [
+            {
+              "actor": "Engineer",
+              "label": "Bake-off on fifty frozen cases",
+              "detail": "Removes clear losers and anything that fails the written bar.",
+              "fail": "A candidate passes on a handful of lucky cases and nobody reads the disagreements."
+            },
+            {
+              "actor": "Eval harness",
+              "label": "Full nightly set, ported prompt",
+              "detail": "Hundreds of cases separate small differences and show per-category losses.",
+              "fail": "The prompt was not ported, so the challenger looks worse than it is."
+            },
+            {
+              "actor": "Gateway",
+              "label": "Canary on a small share of traffic",
+              "detail": "A weighted route sends a few percent of calls to the new dated ID.",
+              "fail": "Tool-call errors or refusals rise only at production volume."
+            },
+            {
+              "actor": "Gateway",
+              "label": "Full rollout, old ID kept for rollback",
+              "detail": "The config change is reviewed and the served model is logged on every call.",
+              "fail": "Rollback is impossible because the old version was retired or removed from the config."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Higher on the leaderboard, lower on your tickets",
+          "text": "A newer model can win public votes with longer, warmer answers while it ignores your output format or over-refuses refunds. When public rank and your eval disagree, trust the eval, then check that the prompt was ported and the grader is not biased toward the old model's style."
+        },
+        {
+          "t": "h",
+          "text": "Migration checklist for a model swap"
+        },
+        {
+          "t": "list",
+          "items": [
+            "Prompts: system prompt placement, instruction style and examples tuned to the old model.",
+            "Tool-call format: schema support, parallel calls, how arguments are escaped, and for open weights the chat template and the engine's tool parser.",
+            "Tokenization: the same text can be more or fewer tokens, which moves cost, context limits and `max_tokens` truncation.",
+            "Refusals: rerun the policy-edge cases; a stricter model can refuse legitimate refunds.",
+            "Output length and stop behavior: shorter or longer replies change cost, latency and truncation rates.",
+            "Operations: rate limits, regions, retirement date and how the gateway logs the served model."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Tool calls malformed after a model swap",
+          "text": "Read one raw response. If the tool call appears as text in the content, the serving side did not parse the new model's tool format: for open weights, check the chat template and tool parser flags. If arguments are invalid JSON, check the schema features the model supports."
+        },
+        {
+          "t": "reveal",
+          "prompt": "cand-C passed the full nightly set at 80 percent against the current 82 percent, at about a fifth of the cost. What would you need to know before switching the reply agent?",
+          "answer": "Which cases it lost and whether they matter: if the two points are refund or policy cases, the savings may not be worth it; if they are tone issues, a prompt port may close the gap. Also check refusal rates, output length and tool-call validity at production volume during a canary, and confirm its retirement date."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Replies got shorter or refusals rose overnight, and nobody deployed",
+      "causes": [
+        "A moving alias now points at a new model version",
+        "The provider changed a safety setting on the same version"
+      ],
+      "look": "Gateway logs: `model_requested`, `model_served` and `prompt_version` around the change point.",
+      "confirm": "The served model ID changes at the same minute the behavior does, with prompt version constant.",
+      "fix": "Pin the previous dated ID in the gateway, then run the eval on both and port the prompt before moving. Pinning means you must schedule upgrades."
+    },
+    {
+      "symptom": "Tool calls fail to parse right after switching models",
+      "causes": [
+        "The new model emits a different tool-call format",
+        "The engine is not using the model's chat template or tool parser",
+        "The schema uses features the model does not support"
+      ],
+      "look": "One raw response body, before your parsing code touches it.",
+      "confirm": "The tool call appears as plain text in the content, or the arguments break the schema in the same way across cases.",
+      "fix": "Configure the matching template and parser, or simplify the schema, then rerun the tool-call cases in the bake-off."
+    },
+    {
+      "symptom": "Accuracy on Thai and Vietnamese tickets fell after moving to a 4-bit checkpoint",
+      "causes": [
+        "Rounding hurts under-trained languages most",
+        "Calibration data was English only"
+      ],
+      "look": "The eval split by language and by input length.",
+      "confirm": "Losses concentrate in a few categories while the overall score moves only a few points.",
+      "fix": "Try 8-bit or multilingual calibration; otherwise route those languages to the full-precision model, at the cost of a second deployment."
+    },
+    {
+      "symptom": "Legal flags the model after launch: its license forbids the commercial use you planned",
+      "causes": [
+        "Research-only or non-commercial license",
+        "User threshold or field-of-use clause in a community license"
+      ],
+      "look": "The license file in the model repository and the license field in your registry.",
+      "confirm": "The clause names your use: commercial service, user count, or training other models on outputs.",
+      "fix": "Swap to the best candidate whose license fits and rerun the bake-off. Check licenses before testing, not after."
+    },
+    {
+      "symptom": "A newer model ranks higher on public leaderboards and scores lower on your tickets",
+      "causes": [
+        "Prompt not ported to the new model",
+        "Leaderboard rewards style your task does not need",
+        "Grader biased toward the old model's style"
+      ],
+      "look": "Per-category results and the cases where the two models disagree.",
+      "confirm": "Losses cluster in format, tool use or policy cases rather than general reasoning.",
+      "fix": "Port the prompt and rerun. If it still loses, keep the current model; your eval is the decision."
+    },
+    {
+      "symptom": "The serving engine runs out of memory while loading an MoE model sized from its active parameters",
+      "causes": [
+        "Memory was planned from the active count",
+        "No room left for KV cache after weights"
+      ],
+      "look": "The model card's total parameter count and the precision you load.",
+      "confirm": "Total parameters times bytes per weight exceeds or nearly fills the accelerator.",
+      "fix": "Plan memory from the total, quantize, or split across GPUs as Day 36 shows."
+    },
+    {
+      "symptom": "Cost per ticket rose after switching to a model with a lower per-token price",
+      "causes": [
+        "Its tokenizer produces more tokens for the same text",
+        "It writes longer answers or reasons at length"
+      ],
+      "look": "Input and output tokens per call, old against new, on the same cases.",
+      "confirm": "Token counts per case rose enough to outweigh the price difference.",
+      "fix": "Compare cost per task in the bake-off, never price per token. Set output caps and ask for concise answers."
+    },
+    {
+      "symptom": "`404 model not found` from the provider for a model ID that worked last month",
+      "causes": [
+        "The dated version was retired",
+        "A cloud platform retired it on its own schedule"
+      ],
+      "look": "The provider's deprecation page and the platform's model lifecycle page.",
+      "confirm": "The ID is listed as retired on the date the errors began.",
+      "fix": "Move to the named replacement after an eval. Subscribe to deprecation notices and keep a calendar of retirement dates."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Model card",
+      "def": "The documentation published with a model: intended use, training notes, evaluation results, limitations and license terms."
+    },
+    {
+      "term": "Open weights",
+      "def": "A release whose weight files you may download and run yourself under its license. It does not imply open training data or a permissive license."
+    },
+    {
+      "term": "Closed API model",
+      "def": "A model you can use only by calling its provider's service. You never hold the weights."
+    },
+    {
+      "term": "Parameter",
+      "def": "One learned number in a model. Parameter count times bytes per parameter gives the memory the weights need."
+    },
+    {
+      "term": "Mixture of experts (MoE)",
+      "def": "An architecture where a router sends each token to a few expert sub-networks, so only part of the model computes per token while all of it stays in memory."
+    },
+    {
+      "term": "Active parameters",
+      "def": "The parameters one token passes through in an MoE model. They set compute per token, not memory."
+    },
+    {
+      "term": "Knowledge cutoff",
+      "def": "The date after which the training data has little or no information. Facts after it must come from context."
+    },
+    {
+      "term": "Model alias",
+      "def": "A name, such as a \"latest\" ID, that the provider can repoint to a newer version without notice to your code."
+    },
+    {
+      "term": "Deprecation and retirement",
+      "def": "Deprecation announces that a version will stop working; retirement is the date requests to it start failing."
+    },
+    {
+      "term": "Quantization",
+      "def": "Storing weights, and sometimes activations or cache, in fewer bits to save memory and data movement, at some cost in quality."
+    },
+    {
+      "term": "GGUF",
+      "def": "A single-file model format used by llama.cpp and tools built on it, holding tensors, metadata and often a quantized precision such as Q4_K."
+    },
+    {
+      "term": "Distillation",
+      "def": "Training a student model on a teacher model's outputs so the student copies the teacher on a task at lower cost."
+    },
+    {
+      "term": "Bake-off",
+      "def": "Running several candidate models on the same frozen cases, prompts and grader to choose between them."
+    },
+    {
+      "term": "Dominated option",
+      "def": "A candidate that another candidate matches or beats on every axis you care about, such as quality, cost and latency."
+    }
+  ],
+  "apply": {
+    "title": "Run a ten-case bake-off between your model and one alternative",
+    "minutes": 20,
+    "steps": [
+      "Open the model page or model card for the model your project calls. Write down its exact ID, whether it is an alias, its context length, its output cap and its retirement date or license.",
+      "Log the model name returned in each response next to the one you requested, and check whether they differ.",
+      "Pull ten real inputs from your logs, including two from your rarest category, and freeze them with the outcome you expect.",
+      "Run them against your current model and one cheaper or newer alternative with the same prompt and settings. Record pass or fail, output tokens and latency per case.",
+      "Read every case where the two disagree, and write one line on whether the difference is the model, the prompt or the grader."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d34-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "moe",
+        "memory-sizing"
+      ],
+      "diagnostic": true,
+      "q": "A mixture-of-experts model has 47 billion total parameters and 13 billion active per token. Which count decides how much accelerator memory the weights need?",
+      "options": [
+        "The total count, because every expert must stay loaded",
+        "The active count, because only those weights run per token",
+        "The average of the two, because experts are swapped in and out",
+        "Neither, because MoE weights are streamed from disk on demand"
+      ],
+      "answer": 0,
+      "explain": "The router can send any token to any expert, so all experts must be resident and memory follows the total. Active parameters set arithmetic per token, which is the tempting confusion. Standard serving does not page experts from disk per token.",
+      "why": [
+        "",
+        "Active parameters set compute per token, not what must be resident.",
+        "Standard serving keeps all experts resident; there is no averaging.",
+        "Streaming experts from disk per token would be far too slow for serving."
+      ]
+    },
+    {
+      "id": "d34-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "aliases",
+        "versioning"
+      ],
+      "context": "Relay's support leads report that since early this morning replies are terse and several refund requests were declined. The last deploy was two days ago.",
+      "artifact": {
+        "lang": "log",
+        "title": "gateway call log",
+        "code": "ts        prompt_version  model_requested   model_served          refusals/100\n01:40     agent-v22       frontier-latest   frontier-2026-06-12   2\n02:20     agent-v22       frontier-latest   frontier-2026-11-17   9\n03:00     agent-v22       frontier-latest   frontier-2026-11-17   8"
+      },
+      "q": "What is the most likely cause?",
+      "options": [
+        "A prompt change shipped with the last deploy",
+        "The provider repointed the alias to a new version",
+        "The gateway started falling back to a cheaper model",
+        "Retrieval stopped returning the refund policy article"
+      ],
+      "answer": 1,
+      "explain": "The prompt version is constant and the requested name is unchanged, while the served model ID changed between 01:40 and 02:20, exactly when refusals jumped. That is an alias moving. A fallback would show a different model family in the served column, and retrieval problems would not change the served ID.",
+      "why": [
+        "`prompt_version` is the same before and after the change.",
+        "",
+        "A fallback would serve a different model family, and the served ID here is the same family with a new date.",
+        "A retrieval failure would not change the served model ID at the same minute."
+      ]
+    },
+    {
+      "id": "d34-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "quantization",
+        "eval-by-category"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "triage eval, 400 tickets",
+        "code": "category     n    bf16  int4\nenglish     260    239   236\nspanish      60     54    53\nthai         20     17     9\nvietnamese   20     16     8\nother        40     36    35"
+      },
+      "q": "The 4-bit model is four times smaller and only five points worse overall. What does the table tell you to do?",
+      "options": [
+        "Ship it, because the overall loss is small and the savings are large",
+        "Fine-tune the 4-bit model on more English tickets",
+        "Check Thai and Vietnamese with 8-bit or better calibration before shipping",
+        "Replace the grader, because the drop must be a grading artifact"
+      ],
+      "answer": 2,
+      "explain": "Sixteen of the 21 lost answers come from the two smallest categories, which lose about half their correct answers. That pattern is typical of 4-bit rounding with English-heavy calibration. The overall number hides it, and English data would not help languages the model already handles worst.",
+      "why": [
+        "The overall figure hides that two languages lost about half their correct answers.",
+        "English examples do not address losses concentrated in Thai and Vietnamese.",
+        "",
+        "The same grader scored both columns; the loss is concentrated, not uniform noise."
+      ]
+    },
+    {
+      "id": "d34-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "open-weights",
+        "model-selection"
+      ],
+      "context": "A clinic-booking product must classify about 40,000 patient messages a day into eight routing classes. Messages may not leave the company's network. The team already runs Kubernetes with two GPU nodes.",
+      "q": "Which approach fits best?",
+      "options": [
+        "A hosted frontier model through a moving alias",
+        "A small open-weight model, self-hosted and pinned",
+        "A hosted open-weight model on an aggregator",
+        "A large open-weight model on CPU servers"
+      ],
+      "answer": 1,
+      "explain": "The constraint that data stays inside rules out every hosted option, and a narrow, steady, high-volume task is where a small self-hosted model is cheapest. The aggregator option is tempting because the weights are open, but the messages would still leave the network.",
+      "why": [
+        "Data would leave the network, and a moving alias makes behavior change without your consent.",
+        "",
+        "Open weights on someone else's servers still send messages outside the network.",
+        "A large model on CPUs would be far too slow for 40,000 messages a day."
+      ]
+    },
+    {
+      "id": "d34-q05",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "licenses",
+        "open-weights"
+      ],
+      "context": "The best candidate in Relay's triage bake-off is an open-weight model whose license file grants use \"for research and non-commercial purposes only\". Relay is a paid product.",
+      "q": "What is the right next step?",
+      "options": [
+        "Move to the best candidate whose license permits commercial use",
+        "Use it internally only, since triage is not customer-facing",
+        "Use it, because open weights may be used however you like",
+        "Quantize it, since a derived checkpoint is not covered"
+      ],
+      "answer": 0,
+      "explain": "Triage runs inside a paid service, so it is commercial use whether or not customers see it. Open weights describes access to files; the license grants permission. A quantized checkpoint is a derivative of the same weights and inherits the license.",
+      "why": [
+        "",
+        "Internal processing in a paid service is still commercial use.",
+        "Open weights grants access to files; the license sets what you may do with them.",
+        "A quantized model is derived from the same weights and carries the same license."
+      ]
+    },
+    {
+      "id": "d34-q06",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "tool-calls",
+        "migration"
+      ],
+      "context": "Relay swapped its self-hosted triage model for a newer open-weight model on the same vLLM deployment. The `route_ticket` tool call now fails on every request.",
+      "artifact": {
+        "lang": "json",
+        "title": "one raw response",
+        "code": "{\"choices\": [{\"finish_reason\": \"stop\",\n  \"message\": {\"role\": \"assistant\", \"tool_calls\": [],\n   \"content\":\n     \"<tool_call>{\\\"name\\\": \\\"route_ticket\\\",\n      \\\"arguments\\\": {\\\"queue\\\": \\\"billing\\\"}}</tool_call>\"}}]}"
+      },
+      "q": "What is the most likely cause?",
+      "options": [
+        "The model cannot call tools and should be replaced",
+        "The tool schema is too complex for a small model",
+        "The output cap truncated the tool call",
+        "The engine is not parsing this model's tool-call format"
+      ],
+      "answer": 3,
+      "explain": "The model produced a correct tool call, but as text in the content, and `tool_calls` is empty. The engine needs the chat template and tool parser that match this model. The finish reason is a normal stop, so truncation is ruled out, and the arguments are well formed.",
+      "why": [
+        "The model did call the tool correctly; it is only in the wrong field.",
+        "The arguments shown are valid and match a simple schema.",
+        "A truncated call would end with a length finish reason and unclosed JSON.",
+        ""
+      ]
+    },
+    {
+      "id": "d34-q07",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "leaderboards",
+        "own-eval"
+      ],
+      "context": "A newer hosted model leads a public preference leaderboard. On Relay's 300-ticket nightly eval it passes 79 percent against the current model's 85 percent, with the current prompt.",
+      "q": "How should the team treat these results?",
+      "options": [
+        "Trust the leaderboard, since it has far more votes",
+        "Trust the ticket eval, after porting the prompt and rerunning",
+        "Average the two signals into one score",
+        "Switch now and let customer feedback decide"
+      ],
+      "answer": 1,
+      "explain": "The ticket eval measures the actual task, so it decides. A fair comparison first ports the prompt to the new model, because a prompt tuned to the old one handicaps the challenger. Vote counts measure general chat preference, which is a different question.",
+      "why": [
+        "More votes on a different task do not make it relevant to Relay's tickets.",
+        "",
+        "Averaging mixes a general signal with a task signal and answers neither question.",
+        "Shipping a model that scores six points lower turns customers into the test set."
+      ]
+    },
+    {
+      "id": "d34-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "migration",
+        "tokenization"
+      ],
+      "q": "Which of these belong on the checklist before swapping Relay's hosted reply model? Select all that apply.",
+      "options": [
+        "Tool-call format and schema support",
+        "Token counts for the same text under the new tokenizer",
+        "Refusal rate on policy-edge cases",
+        "Typical output length and truncation rate",
+        "The new model's rank on a public leaderboard",
+        "The GPU type the provider runs it on"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "explain": "Tool format, tokenization, refusals and output length are the four changes that most often break a working agent after a swap. Leaderboard rank was used to shortlist and says nothing about these behaviors. The provider's hardware is not visible or relevant to a hosted API caller."
+    },
+    {
+      "id": "d34-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "bake-off",
+        "own-eval"
+      ],
+      "q": "Put the steps of a model bake-off in order.",
+      "items": [
+        "Pull and freeze fifty real cases with expected outcomes",
+        "Write the pass bar for quality, tool calls, latency and cost",
+        "Port the prompt to each candidate's format",
+        "Run all candidates on the same cases with fixed settings",
+        "Compare per category and read the disagreements",
+        "Promote survivors to the full nightly eval"
+      ],
+      "explain": "The bar is written before results exist so nobody moves it to fit a favorite. Porting comes before running so no candidate is handicapped by a prompt tuned for another. Fifty cases only separate large gaps, so survivors go to the full set before a decision."
+    },
+    {
+      "id": "d34-q10",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "versioning",
+        "aliases"
+      ],
+      "q": "Match each model identifier to what can change what it points to.",
+      "pairs": [
+        [
+          "A \"latest\" alias at a provider",
+          "The provider, on its release schedule"
+        ],
+        [
+          "A dated snapshot ID",
+          "Nothing; it is deprecated, then retired"
+        ],
+        [
+          "A Hub repository name with no revision",
+          "The repository owner, on any new push"
+        ],
+        [
+          "A model name in your gateway config",
+          "Whoever deploys a change to that config"
+        ]
+      ],
+      "explain": "Each identifier has a different owner of change. Writing down who can move each one tells you where a no-deploy behavior change could come from and what to pin."
+    },
+    {
+      "id": "d34-q11",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "distillation",
+        "model-selection"
+      ],
+      "context": "Relay pays a hosted frontier model to triage 50,000 tickets a day. A teammate proposes distilling it into the self-hosted 8B model to cut cost. The frontier model's labels on past tickets are available.",
+      "q": "How would you decide whether to do it, and what would you check before switching?",
+      "rubric": [
+        "Builds a human-labeled test set rather than testing against the teacher's own labels",
+        "Checks the provider's terms on training with its outputs",
+        "Compares cost per ticket including GPU time and the retraining pipeline",
+        "Evaluates per category, especially rare languages and new ticket types",
+        "Plans a fallback or routing path for cases the student handles badly"
+      ],
+      "model": "First check the provider's terms allow training on its outputs. Then build a human-labeled test set, because testing against teacher labels only measures agreement. Train the student, compare per category, and price it fully, including GPUs and retraining. If rare categories fail, route them to the frontier model, and canary before switching."
+    },
+    {
+      "id": "d34-q12",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "bake-off",
+        "frontier"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "reply-agent bake-off, 50 cases (illustrative costs)",
+        "code": "candidate  pass  rate  tool_valid  p95_s  cost_per_1k\ncurrent     41   82%    50/50       6.1    $18.40\ncand-B      44   88%    47/50       7.9    $31.00\ncand-C      40   80%    50/50       2.3     $4.10\nbar: tool_valid 50/50, p95 <= 8.0 s"
+      },
+      "q": "What should the team do next?",
+      "options": [
+        "Switch to cand-B, because it has the highest pass rate",
+        "Switch to cand-C now, because it is far cheaper and faster",
+        "Keep the current model, because nothing beat it clearly",
+        "Run cand-C on the full nightly set before deciding"
+      ],
+      "answer": 3,
+      "explain": "cand-B fails the tool-call bar. cand-C is within noise of the current model on fifty cases, where one case is two points, and is much cheaper and faster, so it deserves a larger test before any switch. Keeping the current model ignores a candidate that may dominate it.",
+      "why": [
+        "cand-B fails the bar with three malformed tool calls.",
+        "Fifty cases cannot tell 80 from 82 percent; switching now skips the confirming test.",
+        "cand-C may dominate the current model; stopping here leaves that untested.",
+        ""
+      ]
+    }
+  ],
+  "drills": [
+    {
+      "id": "d34-x1",
+      "title": "Refunds declined since 2 a.m.",
+      "brief": "At 9:30 the support lead reports that Relay declined eleven legitimate refund requests overnight and replies \"sound clipped\". Yesterday at 16:00 a teammate merged prompt `agent-v22`, which tightened refund wording. Everyone suspects that change. Relay calls the reply model through LiteLLM using a \"latest\" alias.",
+      "artifact": {
+        "lang": "text",
+        "title": "refund decisions per hour",
+        "code": "hour   approved  declined\n17:00     14         1\n21:00     11         1\n01:00      6         0\n02:00      3         4\n03:00      2         3"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Revert `agent-v22` and watch whether declines fall",
+            "Compare served model and prompt version across the change point",
+            "Read twenty declined transcripts to find a pattern",
+            "Raise the reply model's temperature"
+          ],
+          "answer": 1,
+          "explain": "Declines stayed normal for nine hours after `agent-v22` shipped, then jumped around 02:00. One query over the gateway log tells you what changed at 02:00. Reverting the prompt acts on the suspect before testing it, and transcripts are slower and cannot show the model ID.",
+          "reveal": "The prompt version is `agent-v22` throughout. `model_served` changes from `frontier-2026-06-12` to `frontier-2026-11-17` at 02:03."
+        },
+        {
+          "q": "How do you confirm the new version causes the declines?",
+          "options": [
+            "Wait another night and see if it continues",
+            "Ask the provider what changed in the new version",
+            "Rerun the refund eval cases on both versions, same prompt",
+            "Compare token prices of the two versions"
+          ],
+          "answer": 2,
+          "explain": "Holding the prompt fixed and changing only the model isolates the cause, and the old dated version is still available. The provider's release notes help explain, but your own refund cases show the effect on your task.",
+          "reveal": "On the 40 refund cases, the June version approves 33 correctly; the November version approves 24 and declines nine it should approve, citing a policy clause it reads more strictly."
+        },
+        {
+          "q": "What do you change right now?",
+          "options": [
+            "Pin the June dated ID in the gateway config",
+            "Revert `agent-v22` to the previous prompt",
+            "Add a fallback from the new version to the old one",
+            "Route all refund tickets to human agents"
+          ],
+          "answer": 0,
+          "explain": "Pinning restores the tested behavior in minutes and stops the alias moving again. Reverting the prompt targets something that was not the cause. A fallback triggers on errors, not on wrong decisions, and routing everything to humans is a heavier stopgap than needed.",
+          "reveal": "After the config deploy at 10:05, approvals return to the usual ratio within the hour."
+        },
+        {
+          "q": "What keeps this from recurring?",
+          "options": [
+            "Pin dated IDs, alert on served-model changes, gate upgrades on the eval",
+            "Keep following the alias and review refund approval rates every week",
+            "Move to a provider that promises never to change its models",
+            "Freeze all prompt changes and model settings until next quarter"
+          ],
+          "answer": 0,
+          "explain": "Pinning means the model changes only when you decide, the alert catches any path that still uses an alias, and the eval gate turns each upgrade into a measured change. Every provider retires versions, so avoiding change is not available."
+        }
+      ],
+      "debrief": "Root cause: the reply agent called a moving alias, and the provider repointed it to a version that reads the refund policy more strictly. The prompt merged the day before was innocent; the timeline ruled it out once the served model was logged. The fix was pinning the previous dated ID, then porting the prompt to the new version under the eval before upgrading. The general lesson: log requested and served model on every call, and treat a model version as a dependency you upgrade on purpose."
+    },
+    {
+      "id": "d34-x2",
+      "title": "Design review: picking the triage model",
+      "brief": "Relay's triage moves fully in-house. Constraints: tickets in English, Spanish, German, Thai and Vietnamese; about 30,000 a day; replicas with one 48 GB accelerator each; customer text must not leave the network; a paid commercial product. A shortlist of four open-weight models came from public comparison sites.",
+      "steps": [
+        {
+          "q": "What do you do before running any candidate?",
+          "options": [
+            "Read each candidate's license and drop those that forbid commercial use",
+            "Pick the shortlist leader on the public quality index",
+            "Quantize all four to 4-bit so they run fast",
+            "Ask the vendors for their own benchmark results"
+          ],
+          "answer": 0,
+          "explain": "A license check is a few minutes of reading and can remove candidates outright, so it comes before any compute is spent. Public rank and vendor numbers are already what produced the shortlist, and quantizing first would blur which losses come from the model.",
+          "reveal": "One candidate is licensed for research and non-commercial use only. Three remain."
+        },
+        {
+          "q": "How do you build the eval set?",
+          "options": [
+            "Use the publisher's multilingual benchmark",
+            "Sample 400 recent tickets, labeled by agents, with each language as its own category",
+            "Have the frontier model label 400 tickets and test against those labels",
+            "Use 400 English tickets, since English is most of the traffic"
+          ],
+          "answer": 1,
+          "explain": "Human-labeled recent tickets measure the real task, and per-language categories keep rare languages visible. Frontier labels measure agreement with another model, and an English-only set hides exactly the categories most likely to fail.",
+          "reveal": "All three run at 16-bit on one 48 GB card. Candidate P scores 91 percent overall and 84 and 82 percent on Thai and Vietnamese. Candidate Q scores 92 percent overall and 70 and 68 percent on Thai and Vietnamese."
+        },
+        {
+          "q": "A teammate wants Q, the top overall scorer, quantized to 4-bit to fit more concurrent tickets. What do you say?",
+          "options": [
+            "Agree, since it has the best overall score",
+            "Prefer Q at 16-bit and drop Thai and Vietnamese support",
+            "Prefer P, then test whether 8-bit P keeps its Thai and Vietnamese results",
+            "Reject quantization entirely for any production model"
+          ],
+          "answer": 2,
+          "explain": "Q is already weakest on the rare languages, and 4-bit rounding usually hurts those first. P is one point lower overall and much stronger where it matters. If memory is tight, 8-bit P is the gentler step, judged on the same categories. Dropping languages is a product decision that a model choice should not make.",
+          "reveal": "At 8-bit, P keeps 90 percent overall and 83 and 81 percent on Thai and Vietnamese, and the 8 GB it frees goes to the KV cache, about a third more room for concurrent tickets."
+        },
+        {
+          "q": "What do you record before rollout?",
+          "options": [
+            "The model name and the date the team made the decision",
+            "The GPU driver, CUDA version and engine build used in the test",
+            "The public leaderboard rank and quality index at the time of choice",
+            "Commit revision, precision, license, per-category results and the bar"
+          ],
+          "answer": 3,
+          "explain": "Revision and precision identify the exact artifact, the license entry prevents a later surprise, and the per-category results are the baseline the next candidate must beat. Leaderboard rank goes stale and was never the basis for the decision."
+        }
+      ],
+      "debrief": "The decision came from constraints first and evidence second: license, then a human-labeled multilingual eval, then the gentlest precision that met memory needs. The top overall scorer was the wrong pick because its weakness sat in the categories quantization hurts most. The general lesson: filter by hard constraints, test per category on your own data, and record the exact artifact you chose and why."
+    }
+  ],
+  "uses": [
+    {
+      "when": "You are choosing a model for a new feature and the team is quoting leaderboard positions at each other.",
+      "reach": "Shortlist three from public comparisons, then run a fifty-case bake-off on your own frozen cases with a bar written in advance.",
+      "why": "Your prompts, tools and categories are not in any public benchmark, and fifty cases are enough to remove clear losers in a day.",
+      "skip": "Throwaway prototypes, where any capable model will do and the choice can be revisited."
+    },
+    {
+      "when": "Behavior changed in production and nobody deployed anything.",
+      "reach": "Compare requested and served model IDs across the change point in the gateway log, then pin the dated ID.",
+      "why": "A moving alias lets the provider change your dependency on its schedule; the served ID shows when it happened.",
+      "skip": "Paths already pinned to a dated ID, where the cause is more likely prompt, data or retrieval."
+    },
+    {
+      "when": "A narrow task like ticket triage runs tens of thousands of times a day on a hosted frontier model.",
+      "reach": "Distill into a small open-weight model you serve, tested on a human-labeled set, with routing back to the large model for rare cases.",
+      "why": "A student trained for one task can match the teacher there at a fraction of the cost per call.",
+      "skip": "Tasks that change monthly, low volumes, or providers whose terms forbid training on outputs."
+    },
+    {
+      "when": "A model you want is a little too large for the GPUs you have.",
+      "reach": "Try 8-bit weights first, then 4-bit, and compare each to 16-bit per category on your eval.",
+      "why": "Fewer bits per weight shrink memory and data movement, and losses tend to concentrate in categories you can test.",
+      "skip": "Models that already fit with room for your concurrency; quantizing them adds risk for no gain."
+    },
+    {
+      "when": "Customer data may not leave your network, and the volume is steady.",
+      "reach": "An open-weight model under a commercial-friendly license, pinned by revision and self-hosted with an engine such as vLLM.",
+      "why": "You control the files, the data path and the upgrade schedule, and steady volume keeps GPUs busy.",
+      "skip": "Spiky or low volume, or tasks needing the strongest models, where a hosted API with suitable data terms is cheaper."
+    },
+    {
+      "when": "You are about to swap the model behind a tool-using agent.",
+      "reach": "Walk the migration checklist: tool format, tokenization, refusals, output length, then canary with tool-call validity and refusal rate on a dashboard.",
+      "why": "These four behaviors change between models even when general quality improves, and each breaks agents in a different way.",
+      "skip": "Changes between two dated versions you have already compared on the full eval with the same prompt."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Model Cards",
+      "by": "Hugging Face Hub documentation",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/hub/model-cards",
+      "why": "What a model card contains and what the metadata fields mean, including license and base model. Ten minutes, then read three real cards with it open."
+    },
+    {
+      "title": "Model deprecations",
+      "by": "Claude Platform documentation",
+      "kind": "docs",
+      "url": "https://docs.claude.com/en/docs/about-claude/model-deprecations",
+      "why": "A provider deprecation page in full: lifecycle states, retirement dates, and the note that partner clouds set their own schedules. Use it as the model for what to track for any provider."
+    },
+    {
+      "title": "Overview",
+      "by": "Hugging Face Transformers documentation, Quantization section",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/transformers/quantization/overview",
+      "why": "The quantization methods side by side, with memory figures for an 8B model at each bit width and a guide to choosing a method. Read the overview and the \"choose a method\" page."
+    },
+    {
+      "title": "GGUF",
+      "by": "Hugging Face Hub documentation",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/hub/gguf",
+      "why": "What the GGUF format holds and a table of its quantization types with bits per weight. Keep it open when reading file names like Q4_K_M."
+    },
+    {
+      "title": "Mixture of Experts Explained",
+      "by": "Hugging Face blog",
+      "kind": "guide",
+      "url": "https://huggingface.co/blog/moe",
+      "why": "A readable explanation of experts, routing, and why memory follows total parameters. Read the introduction and the serving sections; skip training details."
+    },
+    {
+      "title": "Your AI Product Needs Evals",
+      "by": "Hamel Husain",
+      "kind": "guide",
+      "url": "https://hamel.dev/blog/posts/evals/",
+      "why": "A practitioner's case for task-specific evals over generic benchmarks, with the habits that make a bake-off trustworthy. Twenty minutes."
+    },
+    {
+      "title": "AI Model & API Providers Analysis",
+      "by": "Artificial Analysis",
+      "kind": "guide",
+      "url": "https://artificialanalysis.ai",
+      "why": "Independent comparison of models and hosts on quality indexes, speed and price. Use it to shortlist, and read its methodology before quoting a number."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-model",
+      "note": "You separated weights, API and application in this entry; this day turns that split into the first question of every model choice."
+    },
+    {
+      "id": "concept-llm",
+      "note": "Your entry warns against treating every model as an LLM; here you check modality and tool support on the card before testing anything."
+    },
+    {
+      "id": "concept-dense-moe",
+      "note": "This day adds the operational consequence: an MoE model needs memory for its total size while computing like its active size."
+    },
+    {
+      "id": "concept-model-parameters",
+      "note": "You use the total count to size memory and the active count to estimate speed, and you leave undisclosed counts unknown."
+    },
+    {
+      "id": "concept-quantization",
+      "note": "Your entry says to test intended tasks; this day shows which categories to split out, because 4-bit losses concentrate there."
+    },
+    {
+      "id": "concept-distillation",
+      "note": "You now treat distillation as a selection decision: a teacher for one narrow task, a human-labeled test set, and the teacher's terms checked first."
+    },
+    {
+      "id": "concept-ai-application",
+      "note": "Relay is the application here; this day is about the model dependency inside it and how to change that dependency safely."
+    },
+    {
+      "id": "foundation-models",
+      "note": "Your sector note says to compare on the actual workload; the fifty-case bake-off is the procedure for doing exactly that."
+    },
+    {
+      "id": "concept-model-api",
+      "note": "Aliases, retirement dates and data terms live at the API layer, so this day reads the provider page as carefully as the model card."
+    }
+  ]
+}

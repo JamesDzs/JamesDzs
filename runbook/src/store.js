@@ -9,9 +9,9 @@ function freshState(resetAt) {
     lessons: {},   // lessonId -> ts completed
     apply: {},     // dayId -> {done, ts}
     quiz: {},      // dayId -> {best, last, attempts, ts}
-    tests: {},     // c1..final, custom -> {best, last, attempts, ts}
+    tests: {},     // checkpoint id from the plan (c1..c8, final, final2), custom -> {best, last, attempts, ts}
     drills: {},    // drillId -> {best, last, attempts, ts}
-    placement: null, // {ts, score, total, byDay: {d01: 1|0}}
+    placement: null, // {ts, score, total, scope, byDay: {d01: 1|0}}; byDay merges across scoped runs
     activity: {},  // 'YYYY-MM-DD' -> ts
     review: {}     // questionId -> {box, due, seen, right, last}
   };
