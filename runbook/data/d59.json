@@ -338,7 +338,7 @@
         {
           "t": "code",
           "lang": "text",
-          "title": "Listing-sync rollout: 8 locations treated, 4 matched locations held back",
+          "title": "A listing-sync pilot at another restaurant group: 8 locations treated, 4 held back",
           "code": "direct orders per week     4 weeks before   4 weeks after   change\ntreated (8 locations)          2,400            2,760        +360  (+15%)\nholdout (4 locations)          1,200            1,320        +120  (+10%)\n\nbefore-and-after claim:   +360 orders per week\n\nexpected treated without the change:  2,400 x 1.10 = 2,640\nincremental orders per week:          2,760 - 2,640 =   120\n\npre-period check (weekly change, 8 weeks before):\ntreated  +1%  -2%  +3%  +0%  +2%  -1%  +1%  +0%\nholdout  +2%  -1%  +2%  +1%  +1%  -2%  +1%  +1%",
           "notes": [
             "Both groups rose; the holdout rose 10 percent with no change, likely season. Before and after alone would credit all 360 orders to the rollout.",

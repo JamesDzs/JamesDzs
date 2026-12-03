@@ -107,7 +107,7 @@
               ],
               "cost": [
                 "Longer, stiffer replies",
-                "Some features exclude strict structured output"
+                "Anthropic's citations cannot be combined with structured outputs"
               ],
               "choose": "Choose this when a wrong claim costs money, safety or trust, such as policy, allergens or prices."
             }
@@ -349,12 +349,13 @@
         {
           "t": "code",
           "lang": "yaml",
-          "title": "A metric contract in the shape of a dbt semantic model (abridged)",
-          "code": "models:\n  - name: fct_orders\n    semantic_model:\n      enabled: true\n    agg_time_dimension: ordered_at_local\n    columns:\n      - name: order_id\n        entity: { type: primary, name: order }\n      - name: location_id\n        entity: { type: foreign, name: location }\n      - name: ordered_at_local\n        granularity: day\n        dimension: { type: time }\n      - name: channel\n        dimension: { type: categorical }\n    metrics:\n      - name: net_sales\n        description: \"Order total less tax, tips and refunds. Excludes voids and tests.\"\n        type: simple\n        agg: sum\n        expr: net_amount\n        filter: \"{{ Dimension('order__is_countable') }} = true\"",
+          "title": "A metric contract in dbt's current semantic model YAML (abridged)",
+          "code": "models:\n  - name: fct_orders\n    semantic_model:\n      enabled: true\n    agg_time_dimension: ordered_at_local\n    columns:\n      - name: order_id\n        entity: { type: primary, name: order }\n      - name: location_id\n        entity: { type: foreign, name: location }\n      - name: ordered_at_local\n        granularity: day\n        dimension: { type: time }\n      - name: channel\n        dimension: { type: categorical }\n      - name: is_countable\n        dimension: { type: categorical }\n    metrics:\n      - name: net_sales\n        description: \"Order total less tax, tips and refunds. Excludes voids and tests.\"\n        type: simple\n        agg: sum\n        expr: net_amount\n        filter: \"{{ Dimension('order__is_countable') }} = true\"",
           "notes": [
             "The grain is one row per order, so no item join can multiply totals.",
             "The time dimension is local, which matches how each restaurant closes its books.",
-            "Exclusions live in one flag, written once in dbt, instead of in every prompt."
+            "Exclusions live in one flag, written once in dbt, instead of in every prompt.",
+            "This follows dbt's latest YAML spec, where simple metrics replace measures. Older projects declare a separate `semantic_models:` block with `measures:`."
           ]
         },
         {
@@ -651,11 +652,11 @@
     {
       "symptom": "Citations stop appearing after a switch to strict JSON output",
       "causes": [
-        "The provider does not combine citations with structured output",
+        "Anthropic's API rejects citations combined with structured outputs, at the time of writing",
         "The request now fails and a fallback path runs"
       ],
       "look": "Error logs for 400 responses on the citation-enabled route, and the gateway's fallback log.",
-      "confirm": "Requests with both settings return a 400 that names the conflict.",
+      "confirm": "Requests with both settings return a 400 error on that route.",
       "fix": "Keep the cited answer as text and extract structure in a second call, or drop strict output on that route."
     }
   ],
@@ -1277,7 +1278,7 @@
     },
     {
       "id": "product-thoughtspot-spotter",
-      "note": "An example of conversational analytics grounded in a semantic model, the third column of the comparison in lesson three."
+      "note": "An example of conversational analytics grounded in a semantic model, named in the semantic layer column of lesson three's comparison."
     }
   ]
 }
