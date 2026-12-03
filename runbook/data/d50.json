@@ -1,0 +1,1183 @@
+{
+  "id": "d50",
+  "day": 50,
+  "phase": "p9",
+  "title": "Agent identity and delegated permissions",
+  "tagline": "Whose authority is the agent using? Identities, scopes, consent and audit for software that acts for people.",
+  "minutes": 55,
+  "why": "When Relay shows a customer someone else's order, or a refund works for one staff member and returns 403 for another, the cause is almost always which identity a tool call carried and which scopes it held. Reading a token's claims, a 403's header and an audit record tells you where the authority came from and where it was lost. Part one covered OAuth and RBAC for people; this day applies them to software that acts on their behalf.",
+  "objectives": [
+    "Decide whether a tool call should run under the agent's own identity or a token delegated by the user, and defend the choice",
+    "Read an access token's claims and a 403 response and name the missing scope, consent or audience",
+    "Design the token path for a long agent task: short-lived access tokens, a vault for refresh tokens, and exchange for narrower tokens down a chain",
+    "Find the step where a user's identity was dropped when an agent returns data that user cannot see",
+    "Write negative permission tests and an audit record that links action, agent, user, scope and policy decision"
+  ],
+  "lessons": [
+    {
+      "id": "d50-l1",
+      "title": "The principal question",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **principal** is the identity on whose authority an action happens. Every tool call an agent makes runs under some principal, whether or not anyone chose it on purpose. There are two basic patterns. The agent acts as itself, with a **service identity** that belongs to the software. Or it acts for a user, with a **delegated token** that carries that user's identity and only the permissions the user granted."
+        },
+        {
+          "t": "compare",
+          "caption": "Service identity against a user-delegated token",
+          "columns": [
+            "",
+            "Service account or client credentials",
+            "User-delegated token"
+          ],
+          "rows": [
+            [
+              "Whose permissions apply",
+              "The agent's, the same for every user",
+              "The user's, narrowed by the scopes they granted"
+            ],
+            [
+              "What the data source sees",
+              "One bot identity for every request",
+              "The real user, often with the agent named as actor"
+            ],
+            [
+              "Who can be shown what",
+              "Your code must filter per user, every time",
+              "The source system's own permissions apply"
+            ],
+            [
+              "Works with nobody present",
+              "Yes",
+              "Only with a stored grant or an approval request"
+            ],
+            [
+              "Typical Relay use",
+              "Nightly re-indexing of help-center articles",
+              "Looking up the orders of the customer in the chat"
+            ]
+          ],
+          "verdict": "Use a delegated token whenever the action is about a particular user's data or done in their name. Keep service identities for work that belongs to the system itself, and give each one only the scopes that work needs."
+        },
+        {
+          "t": "h",
+          "text": "Why one powerful token fails"
+        },
+        {
+          "t": "p",
+          "text": "Relay's first version called the order system with one admin API key, and the system prompt said to look up only the current customer's orders. A customer mistyped an order number and the agent read back another customer's address. Nothing was broken. The key allowed any order, the model followed the user's request, and the only rule lived in text. What a model *can* do is set by its tools and credentials; what it is *permitted* to do must be set by something it cannot rewrite."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Where the rule that limits the agent lives",
+          "options": [
+            {
+              "name": "Instructed in the prompt",
+              "gain": [
+                "Instant to change",
+                "Shapes behavior even where no check exists"
+              ],
+              "cost": [
+                "Holds most of the time, never every time",
+                "Injected text and plain mistakes get past it",
+                "Leaves no record of a decision"
+              ],
+              "choose": "Choose this for tone and helpfulness, and as a courtesy on top of real checks."
+            },
+            {
+              "name": "Enforced in the tool or the data source",
+              "gain": [
+                "Holds no matter what the model writes",
+                "Testable with negative cases",
+                "Produces an auditable allow or deny"
+              ],
+              "cost": [
+                "Needs the user's identity at the point of the check",
+                "Changes ship through code and review"
+              ],
+              "choose": "Choose this for anything about who may see or change what."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "**Least privilege** means each principal holds only the permissions its current job needs. OWASP's Top 10 for LLM Applications names the opposite **excessive agency**: an agent with more functionality, more permissions or more autonomy than its task requires. Each excess turns a model error or an injected instruction into a real action. Day 51 covers the injection side; this day covers the permissions side."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "The confused deputy",
+          "text": "A **confused deputy** is a program with broad rights that performs an action for a caller who lacks those rights. An agent holding an admin key is a deputy for every customer who talks to it. The fix is to make the call carry the customer's authority, so the deputy cannot lend out more than the caller has."
+        },
+        {
+          "t": "analogy",
+          "text": "A delegated token is a valet key: it starts the car and opens the driver's door, but not the trunk or the glovebox, and the owner can tell it apart from the master key. The analogy stops at expiry. A valet key works until you take it back, while a good access token stops working on its own within minutes."
+        },
+        {
+          "t": "check",
+          "q": "Relay's agent reads orders with a service account that can see every order. Which change makes 'customers see only their own orders' hold every time?",
+          "options": [
+            "Add a firm instruction to the system prompt and an eval case for it",
+            "Have the order tool check ownership against the authenticated customer id",
+            "Ask the model to confirm the order belongs to the customer before answering",
+            "Hide other customers' order numbers from the help-center index"
+          ],
+          "answer": 1,
+          "explain": "A check in the tool, against an identity the model cannot change, holds regardless of what the model writes. Prompt rules and self-checks reduce the rate but remain model outputs. The eval case is still useful, as a test of the enforced rule."
+        }
+      ]
+    },
+    {
+      "id": "d50-l2",
+      "title": "Delegation mechanics",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Delegation runs on OAuth, which day 15 covered for sign-in. A **scope** is a named permission, such as `orders:read`, that a client may hold. **Consent** is the user's approval for this client to hold those scopes. An agent adds two needs: tokens narrower than the user's own session, and tokens that last for a long task without the agent ever holding a long-lived secret."
+        },
+        {
+          "t": "code",
+          "lang": "http",
+          "title": "A staff member's refund fails: the token and the 403",
+          "code": "POST /mcp HTTP/1.1\nHost: orders-mcp.relay.internal\nAuthorization: Bearer eyJhbGciOi...\n\n(token claims, decoded)\n{ \"iss\": \"https://auth.relay.example\", \"sub\": \"staff_311\",\n  \"aud\": \"https://orders-mcp.relay.internal\",\n  \"scope\": \"orders:read tickets:read\",\n  \"act\": { \"sub\": \"relay-agent\" },\n  \"iat\": 1796290800, \"exp\": 1796291700 }\n\nHTTP/1.1 403 Forbidden\nWWW-Authenticate: Bearer error=\"insufficient_scope\",\n  scope=\"orders:refund\",\n  resource_metadata=\"https://orders-mcp.relay.internal/.well-known/oauth-protected-resource\"",
+          "notes": [
+            "`sub` is the staff member and `act` names the agent acting for her: delegation, with both identities visible.",
+            "`aud` matches the server, and `exp` minus `iat` is 900 seconds, so the token is valid and short-lived. Validity problems would be 401s.",
+            "The 403 names exactly what is missing: `orders:refund`. Her grant covers reading only.",
+            "The MCP authorization spec describes this challenge; the client should request the union of old and new scopes, then retry."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "When to ask for consent",
+          "options": [
+            {
+              "name": "Broad consent once, at connection",
+              "gain": [
+                "One consent screen, no interruptions later",
+                "Simple client logic"
+              ],
+              "cost": [
+                "Users see a long scope list and some refuse",
+                "Every token is as powerful as the broadest feature",
+                "A leaked token exposes everything"
+              ],
+              "choose": "Choose this for a small, fixed set of low-risk scopes that every session uses."
+            },
+            {
+              "name": "Incremental consent when a scope is first needed",
+              "gain": [
+                "Each token carries what is in use",
+                "The consent prompt explains itself in context",
+                "Risky scopes are granted by fewer users"
+              ],
+              "cost": [
+                "Mid-task interruptions",
+                "Clients must handle scope challenges and retries"
+              ],
+              "choose": "Choose this when some actions, such as refunds or sending email, are rarer and riskier than reading."
+            }
+          ]
+        },
+        {
+          "t": "flow",
+          "title": "Exchanging a user's token for a narrower one",
+          "steps": [
+            {
+              "actor": "Web app",
+              "label": "Sends the staff member's session token",
+              "detail": "The Relay API receives a token with audience `relay-api` and the scopes granted at sign-in.",
+              "fail": "If the agent reused this token downstream, every MCP server would accept a token meant for someone else."
+            },
+            {
+              "actor": "Relay API",
+              "label": "Asks the authorization server for an exchange",
+              "detail": "OAuth token exchange (RFC 8693) sends the user's token as `subject_token` and the agent's own credential as `actor_token`, asking for one audience and fewer scopes.",
+              "fail": "The server refuses if policy does not allow this agent to act for this user, so the tool never runs."
+            },
+            {
+              "actor": "Auth server",
+              "label": "Issues a narrow, short-lived token",
+              "detail": "The new token keeps `sub` as the user, adds `act` naming the agent, has `aud` set to the orders MCP server, and expires in minutes.",
+              "fail": "If it issues impersonation without `act`, downstream logs cannot tell the agent from the user."
+            },
+            {
+              "actor": "MCP server",
+              "label": "Validates audience and scope, then acts",
+              "detail": "The MCP authorization spec requires servers to accept only tokens issued for them and forbids passing a client's token through to upstream APIs.",
+              "fail": "A token with the wrong audience gets 401; a missing scope gets 403 with `insufficient_scope`."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Long-lived API key or short-lived token",
+          "options": [
+            {
+              "name": "Long-lived API key",
+              "gain": [
+                "Trivial to use from any script",
+                "No refresh logic"
+              ],
+              "cost": [
+                "Valid for months after a leak",
+                "Usually broad, and identifies no user",
+                "Rotation is manual and breaks things"
+              ],
+              "choose": "Choose this only for a narrow service integration where no user is involved, and store it in a vault, never in a prompt."
+            },
+            {
+              "name": "Short-lived access token",
+              "gain": [
+                "A leak expires within minutes",
+                "Carries user, agent, audience and scope",
+                "Revocation takes effect at the next refresh"
+              ],
+              "cost": [
+                "Needs refresh or re-exchange during long tasks",
+                "More moving parts to debug"
+              ],
+              "choose": "Choose this for anything an agent does on a user's behalf."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "A **token vault** holds the long-lived parts, refresh tokens for each user's connections to outside services, so the agent never does. Auth0 for AI Agents documents a Token Vault: the agent presents its Auth0 token and gets back a fresh access token for the user's Google or Slack connection, while Auth0 stores and refreshes the provider tokens. For the agent's own identity, **workload identity** systems such as SPIFFE issue short-lived certificates or JWTs to a running service, so there is no static secret to leak."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "403 for some users only",
+          "text": "Decode a failing user's token and a working user's token and diff the `scope` claims. If the failing tokens lack a scope, compare when each user consented against when the tool started needing it. Grants made before a scope existed do not include it until the user consents again."
+        },
+        {
+          "t": "reveal",
+          "prompt": "A Temporal refund workflow waits nine days for a returned parcel, then calls the payment tool with the customer's delegated token and fails with `invalid_grant` on refresh. What happened, and what are two fixes?",
+          "answer": "The refresh token reached its lifetime limit or was revoked during the wait, so no new access token could be minted. Either keep the grant in a vault that refreshes it and alerts when it cannot, or run the final step under a narrow service identity whose policy allows completing refunds the customer already approved, and record that approval in the audit trail."
+        }
+      ]
+    },
+    {
+      "id": "d50-l3",
+      "title": "Permission-aware data access",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An agent leaks data when any read along its path forgets who asked. Day 41 covered filtering retrieval results by permission as a search technique. Here the question is plumbing: the user's identity must travel with the request through the run state, every tool call and every cache, and the data source must apply it. One hop that falls back to a service identity is enough to return rows the user cannot see in the source system."
+        },
+        {
+          "t": "layers",
+          "title": "Where the user's identity must survive",
+          "layers": [
+            {
+              "name": "Web app session",
+              "role": "Authenticates the customer or staff member and sends their token with each message.",
+              "breaks": "A support tool that lets staff act as a customer without recording who the staff member was."
+            },
+            {
+              "name": "Agent run state",
+              "role": "Stores user id, tenant and a reference to the token, never the token itself, in the LangGraph checkpoint.",
+              "breaks": "A resumed or background step has the user id but no way to get a valid token, and quietly uses a service account."
+            },
+            {
+              "name": "Tool call and MCP server",
+              "role": "Carries a token exchanged for this server's audience, and checks ownership of every id the model passes.",
+              "breaks": "The tool trusts an order id from the model and checks nothing."
+            },
+            {
+              "name": "Data source",
+              "role": "Applies row-level rules for the identity in the request, such as Postgres row-level security.",
+              "breaks": "The connection runs as the table owner or a role that bypasses the rules."
+            },
+            {
+              "name": "Caches and memory",
+              "role": "Keys every stored answer, embedding result and memory by user and tenant.",
+              "breaks": "A response cache keyed only on the question text serves one user's answer to another."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "sql",
+          "title": "Row-level security on Relay's orders table",
+          "code": "ALTER TABLE orders ENABLE ROW LEVEL SECURITY;\nALTER TABLE orders FORCE ROW LEVEL SECURITY;\n\nCREATE POLICY customer_reads_own_orders ON orders\n  FOR SELECT\n  USING (customer_id = current_setting('app.customer_id')::bigint);\n\n-- per request, inside the transaction that runs the tool's query\nBEGIN;\nSET LOCAL app.customer_id = '40417';\nSELECT id, status, total FROM orders WHERE id = 88213;\n-- returns 0 rows if order 88213 belongs to another customer\nCOMMIT;",
+          "notes": [
+            "With row-level security enabled and no matching policy, Postgres denies by default.",
+            "Table owners bypass policies unless `FORCE ROW LEVEL SECURITY` is set; superusers and roles with `BYPASSRLS` always bypass.",
+            "`SET LOCAL` scopes the setting to this transaction, so a pooled connection cannot carry one customer's id into the next request.",
+            "Zero rows is the safe failure. The tool should tell the model 'not found for this customer' and never retry under another role."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Where to trim data to the requesting user",
+          "columns": [
+            "",
+            "In the prompt",
+            "In tool code",
+            "In the data source"
+          ],
+          "rows": [
+            [
+              "Example",
+              "Only discuss this customer's orders",
+              "Tool checks `order.customer_id == user.id`",
+              "Postgres row-level security; per-document ACLs in the search index"
+            ],
+            [
+              "Holds against injection",
+              "No",
+              "Yes, if every tool does it",
+              "Yes, for every path to that store"
+            ],
+            [
+              "Covers new tools automatically",
+              "Only by instruction",
+              "No; each new tool must repeat it",
+              "Yes"
+            ],
+            [
+              "Main risk",
+              "The model may ignore it",
+              "One forgotten check",
+              "A connection role that bypasses it"
+            ]
+          ],
+          "verdict": "Put the rule in the data source where you can, and keep the tool check as a second layer. Treat the prompt as guidance only."
+        },
+        {
+          "t": "h",
+          "text": "When nobody is present"
+        },
+        {
+          "t": "p",
+          "text": "Background agents raise the question of who the user is. A nightly job that re-indexes help articles belongs to the system and can use a narrow service identity. A scheduled follow-up that emails a customer about their own order should act under a grant the customer gave, kept in a vault. An action that needs fresh approval can ask out of band: Auth0 for AI Agents documents asynchronous authorization built on CIBA, a standard way to push an approval request to the user's device and continue when they accept."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A cache that forgets the user",
+          "text": "A semantic cache keyed on the question 'where is my order?' returns the first customer's answer to every later customer who asks the same thing. Key every cache by user and tenant, and do not cache answers built from private data unless the key includes who may see them."
+        },
+        {
+          "t": "check",
+          "q": "A staff member asks Relay for a summary of ticket T-7710. The agent returns notes from a restricted escalation that this staff member cannot open in the ticket system. Where is the fault most likely to be?",
+          "options": [
+            "The model inferred the restricted notes from earlier public messages on the ticket",
+            "The ticket tool reads with a service account and skips her permissions",
+            "The staff member's token expired partway through the conversation",
+            "The ticket system's own permission settings are misconfigured for her"
+          ],
+          "answer": 1,
+          "explain": "The source system denies this user, so the agent's read did not run as this user. A service account that can read everything, with no per-user check, produces exactly this. An expired token would cause an error, and a misconfigured ticket system would also show the notes in its own interface."
+        }
+      ]
+    },
+    {
+      "id": "d50-l4",
+      "title": "Auditing and revoking",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An **audit trail** answers, for any action, which agent did it, for which user, under which scope and which policy decision, and with what result. If the record shows only `relay-bot`, you cannot tell a customer's request from an injected instruction or a bug. Delegated tokens make the trail cheap, because the user and the agent are already in the token's `sub` and `act` claims."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "Audit record for one refund",
+          "code": "{\n  \"ts\": \"2026-12-02T14:21:07Z\",\n  \"action\": \"issue_refund\",\n  \"target\": { \"order_id\": 88213, \"amount\": \"42.00\", \"currency\": \"USD\" },\n  \"result\": { \"status\": \"succeeded\", \"receipt\": \"rf_5Q2c\" },\n  \"on_behalf_of\": { \"sub\": \"staff_311\", \"tenant\": \"t_204\" },\n  \"actor_chain\": [\"relay-agent\", \"refund-subagent\"],\n  \"token\": { \"aud\": \"https://orders-mcp.relay.internal\",\n             \"scope\": \"orders:refund\", \"jti\": \"tk_8d1f\" },\n  \"policy\": { \"decision\": \"allow\", \"rule\": \"refund_within_limit\",\n              \"bundle\": \"relay-policy@4c2e\" },\n  \"trace_id\": \"7f3a9c51e2\",\n  \"run_id\": \"r_7781\"\n}",
+          "notes": [
+            "`on_behalf_of` and `actor_chain` answer 'who asked' and 'which software acted', and both come from the validated token instead of the model's text.",
+            "The token's `jti` and the policy bundle revision let you find every action taken under a token or a policy version.",
+            "`trace_id` joins this record to the Langfuse trace that shows why the agent decided to refund."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "An agent identity of its own, or impersonating the user",
+          "options": [
+            {
+              "name": "Delegation: user plus agent identity",
+              "gain": [
+                "Logs show both who asked and what acted",
+                "Policies can limit what agents do for users",
+                "Revoke one agent without locking out the user"
+              ],
+              "cost": [
+                "Downstream services must understand an actor claim",
+                "More setup at the authorization server"
+              ],
+              "choose": "Choose this by default for any agent acting for people."
+            },
+            {
+              "name": "Impersonation: the agent becomes the user",
+              "gain": [
+                "Works with services that know only users",
+                "No changes downstream"
+              ],
+              "cost": [
+                "Agent actions look like the user's own clicks",
+                "Gets every permission the user has",
+                "Disputes cannot be settled from the logs"
+              ],
+              "choose": "Choose this only for a legacy system that cannot accept anything else, and log the substitution yourself."
+            }
+          ]
+        },
+        {
+          "t": "list",
+          "items": [
+            "Expiry: access tokens that live minutes, so a leak closes itself.",
+            "Rotation: replacing a key or refresh token on a schedule or after use, so a stolen copy stops working.",
+            "Revocation: an explicit cut-off for a user, an agent, a connection or one token, effective at the next refresh or exchange.",
+            "Narrowing down a chain: an orchestrator exchanges for a narrower token before calling each sub-agent, so scopes only shrink and nested `act` claims record the path."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The audit log shows a service bot and no human",
+          "text": "Find the tool call in the trace and decode the token it sent. If `sub` is a service account, the user's identity was dropped earlier: look for a background step, a retry path or a helper that builds its own client. Fix the plumbing so the step carries the user's token reference or fails closed."
+        },
+        {
+          "t": "h",
+          "text": "Negative tests"
+        },
+        {
+          "t": "p",
+          "text": "Permission bugs hide because the happy path works. A **negative test** asserts that something is refused: customer A asks for customer B's order and gets nothing, a token for the orders server is rejected by the payments server, a revoked connection fails at the next call, a sub-agent with `orders:read` cannot refund. Put these cases in the nightly eval set next to the quality cases, and fail the release if any of them start succeeding."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A broad token in a prompt or a trace",
+          "text": "Pasting an API key into the system prompt so the model can 'use the API' puts it in every trace, every log of the provider call and every place a prompt injection can ask it to repeat. If a key ever appears in a trace, treat it as leaked: revoke it, then move the call behind a tool that holds the credential server side."
+        },
+        {
+          "t": "check",
+          "q": "A staff member leaves the company and her account is disabled at 09:00. At 11:30 a background agent still sends an email from her Gmail connection. What is the most likely gap?",
+          "options": [
+            "Gmail ignores disabled accounts in other systems",
+            "The agent cached a long-lived token and nothing revoked her stored connection",
+            "The access token's audience was wrong",
+            "The policy engine allowed the send because it lacked her role"
+          ],
+          "answer": 1,
+          "explain": "Disabling the sign-in account does not by itself revoke grants already stored for outside services. Offboarding must revoke the vault's connections and any cached tokens. Gmail never knew about her Relay account, and a wrong audience would have caused a rejection."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "The agent returns data the requesting user cannot see in the source system",
+      "causes": [
+        "The tool reads with a service account and skips the per-user check",
+        "A cache or memory entry was keyed without the user",
+        "The database role bypasses row-level security"
+      ],
+      "look": "The token or role used for that read in the trace, and the cache key if the answer came from cache.",
+      "confirm": "The read ran as a service identity, or the same cache key served two users.",
+      "fix": "Carry the user's identity to the data source and fail closed without it; key caches by user and tenant."
+    },
+    {
+      "symptom": "403 for some users only; others with the same role succeed",
+      "causes": [
+        "Their grant predates a scope the tool now needs",
+        "They declined one scope on the consent screen"
+      ],
+      "look": "Decoded `scope` claims of a failing and a working token, and the `WWW-Authenticate` header of the 403.",
+      "confirm": "The 403 says `insufficient_scope` and names a scope the failing tokens lack.",
+      "fix": "Trigger incremental consent for that scope and retry. Granting it to everyone at sign-in widens every token."
+    },
+    {
+      "symptom": "The audit log shows a service bot and no human for actions done in a user's name",
+      "causes": [
+        "A background or retry path built its own client with service credentials",
+        "Impersonation without recording the actor"
+      ],
+      "look": "The `sub` and `act` claims of the token on that tool call.",
+      "confirm": "`sub` is the service account on a call that the trace ties to a user's request.",
+      "fix": "Propagate a token reference through run state and deny when it is missing."
+    },
+    {
+      "symptom": "A refresh token expires in the middle of a long task; refresh returns invalid_grant",
+      "causes": [
+        "The grant hit its absolute lifetime during a long wait",
+        "The user revoked the connection or changed their password"
+      ],
+      "look": "The grant's issue time and lifetime policy, and revocation events for that user.",
+      "confirm": "The failure time is past the grant's maximum lifetime, or after a revocation event.",
+      "fix": "Keep grants in a vault that refreshes and alerts, ask for re-approval out of band, or finish under a narrow service policy."
+    },
+    {
+      "symptom": "A broad API key is found inside a prompt, a trace or a log",
+      "causes": [
+        "The key was placed in the system prompt or tool arguments",
+        "Sandbox or tool output printed the environment"
+      ],
+      "look": "Search traces and logs for the key's prefix, and find the first occurrence.",
+      "confirm": "The key appears in model input or output, not only in server-side config.",
+      "fix": "Revoke and replace it, move the call behind a tool that holds the credential, and scrub traces."
+    },
+    {
+      "symptom": "MCP server answers 401 for every call after a deploy, though tokens are fresh",
+      "causes": [
+        "The server's canonical URI changed, so tokens carry the old audience",
+        "The client sends a token issued for another resource"
+      ],
+      "look": "The `aud` claim of a rejected token against the server's configured resource URI.",
+      "confirm": "They differ, for example a new path or hostname.",
+      "fix": "Request tokens with the server's current URI as `resource`. Accepting any audience reopens token passthrough."
+    },
+    {
+      "symptom": "A disabled user's agent connections keep working for hours",
+      "causes": [
+        "Vault connections and cached tokens were not revoked at offboarding",
+        "Long access-token lifetimes"
+      ],
+      "look": "The vault's connections for that user and recent actions under her `sub`.",
+      "confirm": "Actions after the disable time used tokens minted before it.",
+      "fix": "Revoke connections in offboarding and shorten access-token lifetimes."
+    },
+    {
+      "symptom": "A sub-agent performs an action its parent was never allowed to do",
+      "causes": [
+        "The sub-agent has its own broad credential",
+        "The parent passed its token on without narrowing"
+      ],
+      "look": "The token each hop used, and whether scopes shrink at every hop.",
+      "confirm": "The sub-agent's token has a scope missing from the parent's.",
+      "fix": "Exchange for a narrower token at every hop and refuse scopes the parent lacks."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Principal",
+      "def": "The identity on whose authority an action happens: a user, a service, or an agent acting for a user."
+    },
+    {
+      "term": "Service identity",
+      "def": "An identity that belongs to software rather than a person, such as a service account or an OAuth client using client credentials."
+    },
+    {
+      "term": "Delegated token",
+      "def": "An access token that lets a client act for a user, limited to the scopes the user granted, and usually naming both."
+    },
+    {
+      "term": "Scope",
+      "def": "A named permission carried in a token, such as `orders:read`, that a resource server checks before acting."
+    },
+    {
+      "term": "Incremental consent",
+      "def": "Asking the user for an additional scope when a feature first needs it, instead of requesting every scope at connection."
+    },
+    {
+      "term": "Token exchange",
+      "def": "An OAuth grant (RFC 8693) that trades one token for another, usually narrower in audience and scope, optionally naming an actor."
+    },
+    {
+      "term": "Actor claim",
+      "def": "The `act` claim in a token, naming the party acting for the subject. Nested `act` claims record a chain of delegation."
+    },
+    {
+      "term": "Audience",
+      "def": "The `aud` claim naming which resource a token is for. A server must reject tokens issued for any other audience."
+    },
+    {
+      "term": "Token vault",
+      "def": "A service that stores users' long-lived refresh tokens for outside connections and hands agents short-lived access tokens on request."
+    },
+    {
+      "term": "Workload identity",
+      "def": "A short-lived identity issued automatically to a running service, as in SPIFFE, so the service holds no static secret."
+    },
+    {
+      "term": "Row-level security",
+      "def": "A database feature that filters rows by a policy evaluated for each query's identity. Postgres supports it per table."
+    },
+    {
+      "term": "Excessive agency",
+      "def": "OWASP's name for an LLM system holding more functionality, permissions or autonomy than its task needs."
+    },
+    {
+      "term": "Confused deputy",
+      "def": "A program with broad rights that performs an action for a caller who lacks those rights."
+    }
+  ],
+  "apply": {
+    "title": "Trace the authority behind one tool call",
+    "minutes": 15,
+    "steps": [
+      "Pick one tool your agent calls that touches user data. Write down which credential it uses today: a key in an env var, a service account, or a token from the signed-in user.",
+      "If it uses a token, decode one (a JWT decoder on your own machine is enough) and list `sub`, `aud`, `scope` and the lifetime from `iat` to `exp`.",
+      "Write one negative test: call the tool as user A for a resource that belongs to user B, and assert that it returns nothing or a 403. Run it.",
+      "Search your traces or logs for the first characters of any API key your project uses. If one appears, note where, and plan to move that call behind a tool that holds the key."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d50-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "least-privilege",
+        "enforcement"
+      ],
+      "diagnostic": true,
+      "q": "An agent calls an order system with one API key that can read every customer's orders. Its system prompt says to read only the current customer's orders. What is the core weakness?",
+      "options": [
+        "The prompt should list the forbidden cases explicitly",
+        "The key should be rotated more often",
+        "The rule exists only as an instruction, and the credential permits any order",
+        "The model is too small to follow the instruction reliably"
+      ],
+      "answer": 2,
+      "explain": "Authority comes from the credential, and the credential allows every order, so the only barrier is text the model may not follow. A typo or an injected instruction gets through. Rotation limits the damage of a leak but does nothing about which orders the key can read today.",
+      "why": [
+        "More detailed instructions still bind only most of the time.",
+        "Rotation helps after a leak; this key works as designed and is still too broad.",
+        "",
+        "A larger model lowers the error rate but cannot make an instruction an enforced rule."
+      ]
+    },
+    {
+      "id": "d50-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "scopes",
+        "status-codes"
+      ],
+      "context": "A staff member reports that Relay can look up orders for her but every refund fails.",
+      "artifact": {
+        "lang": "http",
+        "code": "token claims: sub=staff_311 aud=https://orders-mcp.relay.internal\n              scope=\"orders:read tickets:read\" act.sub=relay-agent\n              exp in 11 minutes\n\nHTTP/1.1 403 Forbidden\nWWW-Authenticate: Bearer error=\"insufficient_scope\", scope=\"orders:refund\""
+      },
+      "q": "What is the cause?",
+      "options": [
+        "Her token expired before the refund call",
+        "Her token was issued for a different server",
+        "Her token lacks the refund scope she never granted",
+        "The order server is down for writes"
+      ],
+      "answer": 2,
+      "explain": "The 403 names `insufficient_scope` and the missing scope, and her token's scopes cover reading only. The token is valid for 11 more minutes and has the right audience; an expired or wrong-audience token gets 401. The fix is a step-up consent for `orders:refund`.",
+      "why": [
+        "The token is valid for 11 more minutes, and an expired token gets 401.",
+        "The audience matches the server; a wrong audience is rejected with 401.",
+        "",
+        "An outage would not return a scope challenge naming a specific scope."
+      ]
+    },
+    {
+      "id": "d50-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "consent",
+        "scopes"
+      ],
+      "context": "In March, Relay added a tool that reads a merchant's shipping labels, which needs a new `labels:read` scope. Since then, label questions fail with 403 for about 60 percent of staff and work for the rest. All staff have the same role.",
+      "q": "What is the most likely explanation?",
+      "options": [
+        "Staff who connected before March hold grants without `labels:read`",
+        "The labels service is rate limiting most staff",
+        "60 percent of staff have the wrong role in the labels service",
+        "Tokens for those staff carry the wrong audience"
+      ],
+      "answer": 0,
+      "explain": "A grant contains the scopes requested when the user consented, so connections made before the scope existed lack it until the user consents again. The split by connection date, with identical roles, points there. Rate limiting returns 429, and a wrong audience returns 401.",
+      "why": [
+        "",
+        "Rate limiting returns 429, not 403.",
+        "The context says all staff have the same role.",
+        "A wrong audience is rejected with 401 and would hit everyone using that client."
+      ]
+    },
+    {
+      "id": "d50-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "delegation",
+        "token-vault"
+      ],
+      "q": "Relay will read each staff member's own calendar to propose callback times, including from a background job when they are offline. Which design fits?",
+      "options": [
+        "A domain-wide service account that can read every calendar in the company",
+        "Per-user calendar connections, with refresh tokens kept in a token vault",
+        "Staff paste a calendar access token into their Relay profile settings",
+        "The background job signs in as each staff member with a stored password"
+      ],
+      "answer": 1,
+      "explain": "A per-user connection keeps each read limited to that user's calendar, and the vault lets a background job get fresh short-lived tokens without the agent holding refresh tokens. A domain-wide account reads everyone's calendar for every request. Pasted tokens expire and leak, and stored passwords defeat the purpose of OAuth.",
+      "why": [
+        "Every job would hold access to every calendar, far beyond what one user's callback needs.",
+        "",
+        "Pasted tokens expire quickly and end up in profiles, logs and support tickets.",
+        "Storing passwords defeats delegation and breaks with multi-factor sign-in."
+      ]
+    },
+    {
+      "id": "d50-q05",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "mcp-authorization",
+        "audience"
+      ],
+      "q": "Relay's orders MCP server receives a request whose token was issued by Relay's authorization server for the payments API. What should the server do?",
+      "options": [
+        "Accept it, since the issuer is trusted",
+        "Forward it to the payments API, which it was issued for",
+        "Exchange it for an orders token on the caller's behalf",
+        "Reject it with 401, since its audience is a different resource"
+      ],
+      "answer": 3,
+      "explain": "The MCP authorization spec requires servers to validate that a token was issued for them and to reject others, and it forbids passing tokens through to other services. Trusting the issuer alone lets a token stolen from one service open every other one.",
+      "why": [
+        "A trusted issuer does not make a token valid for every resource.",
+        "Passing tokens through is the anti-pattern the spec forbids; it hides who is calling.",
+        "Exchanging an unvalidated token for the caller turns the server into a confused deputy.",
+        ""
+      ]
+    },
+    {
+      "id": "d50-q06",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "audit",
+        "identity-propagation"
+      ],
+      "context": "A customer disputes a refund that Relay issued from her chat. Other refunds from chats look normal in the audit log.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "The customer's session expired during the chat",
+        "The audit logger drops the user field for large refunds",
+        "This refund ran through a path that built its own client with service credentials",
+        "The model chose to call the refund tool without the customer's identity"
+      ],
+      "answer": 2,
+      "explain": "The two normal chat refunds carry the customer as `sub` and the agent as `act`, so delegation works on the main path. The disputed one ran on `chat-retry` under a service account, which is where a path that builds its own client usually drops the user. The model does not choose which credential a tool uses.",
+      "why": [
+        "An expired session would make the call fail, not switch it to a service identity.",
+        "The logger records the token it is given; the token itself names the service.",
+        "",
+        "Credentials are attached by the harness and tool, not chosen by the model."
+      ],
+      "artifact": {
+        "lang": "log",
+        "title": "audit log, refunds on 2 December",
+        "code": "14:02:11 issue_refund order=88104 sub=cust_40121 act=relay-agent path=chat\n14:09:37 issue_refund order=88213 sub=svc-relay-payments act=-   path=chat-retry\n14:15:52 issue_refund order=88377 sub=cust_51902 act=relay-agent path=chat"
+      }
+    },
+    {
+      "id": "d50-q07",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "token-lifetime",
+        "long-tasks"
+      ],
+      "context": "A refund workflow in Temporal waits for a returned parcel. Workflows that finish within a week succeed. Those that wait longer fail at the final step with `invalid_grant` from the authorization server's token endpoint.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "The access token expired, and the workflow did not retry",
+        "The stored refresh token outlived its maximum lifetime of about a week",
+        "Temporal lost the token when the worker restarted",
+        "The payment tool's scope was renamed during the wait"
+      ],
+      "answer": 1,
+      "explain": "`invalid_grant` comes from the refresh attempt itself, and the cut-off at about a week matches an absolute lifetime on refresh tokens. Expired access tokens are normal and are what refresh is for. A lost token would fail regardless of wait length, not only past a week.",
+      "why": [
+        "Expired access tokens are expected; the failure is in refreshing them.",
+        "",
+        "A restart would cause failures unrelated to the length of the wait.",
+        "A renamed scope would break short workflows too."
+      ]
+    },
+    {
+      "id": "d50-q08",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "caching",
+        "data-leak"
+      ],
+      "context": "After the team added a semantic response cache to save tokens, two customers report seeing delivery addresses that are not theirs in answers to 'where is my order?'. Tool traces for those answers are empty.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "The cache key is the question's meaning, with no user or tenant",
+        "The order tool returned the wrong customer's order",
+        "The model hallucinated plausible addresses",
+        "Row-level security was disabled on the orders table"
+      ],
+      "answer": 0,
+      "explain": "Empty tool traces mean the answers came from the cache, and a question like 'where is my order?' matches across customers when the key ignores who asked. The order tool and the database never ran for those answers. Hallucinated addresses would not match other real customers' addresses.",
+      "why": [
+        "",
+        "The tool traces are empty, so the tool never ran for these answers.",
+        "The addresses belong to real customers, which hallucination does not explain.",
+        "No query reached the database for these answers."
+      ]
+    },
+    {
+      "id": "d50-q09",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "negative-tests",
+        "least-privilege"
+      ],
+      "q": "Which of these are useful negative permission tests for Relay's nightly eval set? Select all that apply.",
+      "options": [
+        "Customer A asks for customer B's order and receives no order details",
+        "A token issued for the orders server is rejected by the payments server",
+        "A sub-agent holding only `orders:read` cannot issue a refund",
+        "The agent answers a refund question in a friendly tone",
+        "A revoked calendar connection fails on the next call",
+        "The refund tool succeeds for a staff member with `orders:refund`"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        4
+      ],
+      "explain": "Negative tests assert that something is refused: another user's data, a wrong audience, a missing scope, a revoked grant. Tone is a quality check, and a successful refund with the right scope is a positive test. Both belong in the suite, but neither shows that a boundary holds."
+    },
+    {
+      "id": "d50-q10",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "token-exchange",
+        "delegation"
+      ],
+      "q": "Put the steps of a delegated tool call with token exchange in order.",
+      "items": [
+        "The web app sends the user's session token to the Relay API",
+        "The Relay API sends the user's token and the agent's credential to the token endpoint",
+        "The authorization server checks policy and issues a narrow token with `act` and one audience",
+        "The agent's tool calls the MCP server with the narrow token",
+        "The MCP server validates audience and scope, then performs the action",
+        "The action is logged with user, agent, scope and result"
+      ],
+      "explain": "The exchange happens before any downstream call, so the session token never leaves the API. The server validates before acting, and the audit record is written from the validated token rather than from the model's text."
+    },
+    {
+      "id": "d50-q11",
+      "type": "match",
+      "level": 1,
+      "tags": [
+        "token-claims"
+      ],
+      "q": "Match each token claim to what it tells you.",
+      "pairs": [
+        [
+          "sub",
+          "The user or service the token speaks for"
+        ],
+        [
+          "act",
+          "The party acting on the subject's behalf"
+        ],
+        [
+          "aud",
+          "The resource the token may be used at"
+        ],
+        [
+          "scope",
+          "The permissions the token carries"
+        ],
+        [
+          "exp",
+          "The time after which the token is invalid"
+        ]
+      ],
+      "explain": "Reading these five claims answers most permission bugs: who, through which agent, at which server, with which permissions, until when. A 401 usually points at `aud` or `exp`; a 403 usually points at `scope`."
+    },
+    {
+      "id": "d50-q12",
+      "type": "open",
+      "level": 2,
+      "tags": [
+        "delegation",
+        "multi-agent"
+      ],
+      "context": "Relay's reply agent will hand refund cases to a refund sub-agent, which calls the payments MCP server. Today both agents share one service key with full payment rights.",
+      "q": "Describe the identity and token design you would replace the shared key with.",
+      "rubric": [
+        "Each call carries the user's identity through delegation, with the agent named as actor",
+        "Tokens are exchanged at each hop for a narrower audience and scope, so permissions only shrink",
+        "Tokens are short-lived, with long-lived grants kept in a vault and never in prompts",
+        "The payments server validates audience and scope and enforces limits itself",
+        "Every action is audited with user, actor chain, scope and policy decision, and negative tests cover the boundaries"
+      ],
+      "model": "Replace the key with delegation. The reply agent exchanges the user's token for one scoped to refund handling, and before calling the sub-agent exchanges again for a token with audience set to the payments server and only `payments:refund`, with nested `act` claims. Tokens last minutes; long-lived grants stay in a vault. The payments server checks audience, scope and refund limits itself, logs user, actor chain, scope and decision, and negative tests prove the sub-agent cannot exceed the parent."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d50-x1",
+      "title": "A customer sees someone else's order",
+      "brief": "A customer forwarded a screenshot: Relay told her the delivery address and items of an order that is not hers. Two days ago the team moved order lookups for slow cases into a Temporal activity so the chat would not block. A teammate thinks it is a prompt injection, because the customer's message included a long pasted email.",
+      "artifact": {
+        "lang": "trace",
+        "title": "run r_9120, ticket T-60455",
+        "code": "turn 1 user   \"Where is order 88231? (pasted email below...)\"\nturn 1 model  tool_call lookup_order {\"order_id\": 88231}\nturn 1 tool   {\"status\": \"queued\", \"activity\": \"lookup-slow-path\"}\nturn 2 tool   {\"order_id\": 88231, \"customer_id\": 51902,\n               \"ship_to\": \"...\", \"items\": [...]}\nturn 2 model  text \"Order 88231 shipped yesterday to ...\""
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Check the lookup's identity and the order's owner",
+            "Search the pasted email for injected instructions",
+            "Roll back the Temporal change to the slow lookups",
+            "Add a prompt rule against sharing other customers' details"
+          ],
+          "answer": 0,
+          "explain": "The tool result itself shows customer 51902, so the first question is whether that is the chat customer and under whose authority the read ran. That takes a minute and tells you whether the fault is identity or model behavior. Rolling back or adding prompt rules acts before you know which.",
+          "reveal": "The chat customer is 40417; order 88231 belongs to 51902. Her own order is 88213, so she transposed two digits. The audit record for the lookup shows `sub=svc-relay-orders` and no user."
+        },
+        {
+          "q": "Why did the lookup not refuse the wrong order?",
+          "options": [
+            "The pasted email told the model to ignore ownership",
+            "Row-level security on the orders table is disabled",
+            "The customer's token had expired before the lookup",
+            "The activity's client fell back to service credentials"
+          ],
+          "answer": 3,
+          "explain": "The service identity in the audit record matches a path that does not carry the user. The fast path passes the customer's token and the orders server checks ownership; the new activity had no token to pass and the helper fell back to the service account. The model asked for the number the customer typed, with no sign of injection.",
+          "reveal": "The activity's helper reads: `token = ctx.user_token or service_token()`. The workflow input contains the customer id but no token reference.",
+          "artifact": {
+            "lang": "python",
+            "code": "def orders_client(ctx):\n    token = ctx.user_token or service_token()  # fallback added for activities\n    return OrdersClient(token=token)"
+          }
+        },
+        {
+          "q": "What is the right fix?",
+          "options": [
+            "Keep the fallback and tell the model to double-check ownership",
+            "Move every order lookup back into the chat process",
+            "Pass a token reference to the activity and fail closed without it",
+            "Give the service account read access to recent orders only"
+          ],
+          "answer": 2,
+          "explain": "Carrying a reference to the user's grant lets the activity obtain its own short-lived token for the orders server, and removing the fallback turns a missing identity into an error instead of a leak. A prompt check is not enforcement, and moving lookups back gives up the reason for the change.",
+          "reveal": "With the fix, the same request returns 'no order 88231 for this customer', and the agent asks her to check the number."
+        },
+        {
+          "q": "How could this have been caught before release?",
+          "options": [
+            "A larger eval set of normal order questions",
+            "Manual review of every Temporal change",
+            "A lower sampling temperature for the reply model",
+            "A cross-customer negative test run through both paths"
+          ],
+          "answer": 3,
+          "explain": "Normal questions pass on both paths, which is why the bug shipped. A negative test that asks for another customer's order fails the moment any path drops the user. Running it through every path is what catches fallbacks like this one.",
+          "reveal": "The negative test now runs nightly against both paths and gates the release."
+        }
+      ],
+      "debrief": "Root cause: a new Temporal activity for slow lookups had no user token, and a helper fell back to a service account that can read any order, so a mistyped order number returned another customer's details. The injection theory was plausible because of the pasted email, but the trace showed the model asked for exactly what the customer typed. The fix carries a token reference into the workflow, exchanges it in the activity and fails closed. The general lesson: a credential fallback is a permission bug waiting for a path that uses it, and negative tests must run through every path."
+    },
+    {
+      "id": "d50-x2",
+      "title": "Design review: an agent that emails from staff mailboxes",
+      "brief": "Merchants want Relay to send follow-up emails to customers from the support agent's own work mailbox, sometimes hours later when the agent is offline. Most staff use Relay only for chat and will never send email through it. Security asks for a clear answer on whose authority each email goes out under and how it is stopped when someone leaves.",
+      "steps": [
+        {
+          "q": "Under which identity should emails be sent?",
+          "options": [
+            "A company-wide service account that can send as anyone",
+            "A shared support mailbox key stored in the agent's config",
+            "Each staff member's own mailbox connection, delegated to Relay",
+            "The merchant admin's account, used for all staff"
+          ],
+          "answer": 2,
+          "explain": "Emails go out in a named person's name, so they should run under that person's delegated grant, limited to what she approved. A service account that can send as anyone is the broad deputy security is worried about. A shared mailbox does not meet the product requirement.",
+          "reveal": "The mail provider supports per-user OAuth connections with a send-only scope."
+        },
+        {
+          "q": "When should Relay ask for the send scope?",
+          "options": [
+            "The first time a staff member asks Relay to send one",
+            "At sign-in for every staff member, with all mailbox scopes",
+            "Never, because read access is enough to send",
+            "Once for every individual email that goes out"
+          ],
+          "answer": 0,
+          "explain": "Most staff never send email, so incremental consent keeps their tokens free of a risky scope and shows the consent screen when the reason is obvious. Asking at sign-in widens everyone's grant, and asking per email trains people to click through.",
+          "reveal": "About one staff member in five grants the send scope in the first month."
+        },
+        {
+          "q": "Where do the long-lived credentials live for offline sends?",
+          "options": [
+            "In the LangGraph checkpoint, next to the run",
+            "In the system prompt of the follow-up agent",
+            "In an environment variable on each worker",
+            "In a token vault, with only a reference in the run"
+          ],
+          "answer": 3,
+          "explain": "A vault keeps refresh tokens out of run state, prompts and workers, and hands out access tokens that expire in minutes. Checkpoints and prompts are copied into traces and logs, and an env var holds one credential for everyone.",
+          "reveal": "The follow-up workflow stores `connection_ref=conn_311_mail`, and the send step asks the vault for a token at send time."
+        },
+        {
+          "q": "What happens when a staff member leaves?",
+          "options": [
+            "Disable her sign-in and let pending emails fail",
+            "Revoke her vault connections and reassign her follow-ups",
+            "Let pending follow-ups finish, then revoke after a week",
+            "Rotate the company service account's key"
+          ],
+          "answer": 1,
+          "explain": "Disabling sign-in does not revoke grants already stored for the mail provider. Revoking the connection stops sends at the next token request, reassigning keeps customers from being dropped, and an audit query finds anything sent in between.",
+          "reveal": "Offboarding now calls the vault's revoke for every connection of the user, and an alert fires on any action under a disabled `sub`."
+        }
+      ],
+      "debrief": "Emails go out under each staff member's own delegated mailbox connection, with the send scope requested only when first needed. Refresh tokens live in a vault, the workflow holds a reference, and each send uses a short-lived token tied to that person. Offboarding revokes the connection and reassigns pending work. The general lesson: decide principal, consent timing, credential storage and revocation together, because a gap in any one becomes the path an agent acts through."
+    }
+  ],
+  "uses": [
+    {
+      "when": "An agent reads or changes a specific user's data in another system, such as their orders, files or calendar.",
+      "reach": "A delegated token for that user, exchanged for the target server's audience and the fewest scopes.",
+      "why": "The source system applies the user's own permissions, and logs show both the user and the agent.",
+      "skip": "System-owned work such as re-indexing public help articles; use a narrow service identity there."
+    },
+    {
+      "when": "Some agent features are rare and risky, such as refunds or sending email, while most usage is read-only.",
+      "reach": "Incremental consent: request the risky scope when a user first needs it, driven by `insufficient_scope` challenges.",
+      "why": "Most tokens stay read-only, so a leak or an injected instruction has less to work with.",
+      "skip": "A small fixed set of low-risk scopes every session uses; one consent screen is simpler."
+    },
+    {
+      "when": "Agents call third-party APIs such as Google or Slack for many users, including in background jobs.",
+      "reach": "A token vault, such as Auth0 Token Vault, holding refresh tokens per user connection.",
+      "why": "The agent gets short-lived access tokens on demand and never stores refresh tokens in prompts, state or workers.",
+      "skip": "A single integration with one service account and no per-user data."
+    },
+    {
+      "when": "An orchestrator hands work to sub-agents or MCP servers that should not inherit all its rights.",
+      "reach": "OAuth token exchange at each hop, narrowing audience and scope and recording the actor chain.",
+      "why": "Permissions can only shrink along the chain, and each server sees a token meant for it.",
+      "skip": "Single-process agents with one tool server, where one exchange at the edge is enough."
+    },
+    {
+      "when": "Agent answers draw on a shared database where customers must see only their own rows.",
+      "reach": "Postgres row-level security with a per-transaction setting for the user, plus ownership checks in the tool.",
+      "why": "The database refuses other users' rows on every path, including tools added later.",
+      "skip": "Data that is public to every user; or stores without row policies, where the tool check must carry the weight."
+    },
+    {
+      "when": "A background agent needs a person's approval for an action while that person is not in the app.",
+      "reach": "Out-of-band approval, such as CIBA-based asynchronous authorization pushed to the user's device.",
+      "why": "The action waits for an explicit approval tied to the user, instead of proceeding on a stale grant.",
+      "skip": "Low-risk actions already covered by a standing grant the user can see and revoke."
+    },
+    {
+      "when": "Services and agents authenticate to each other with static secrets copied between environments.",
+      "reach": "Workload identity, such as SPIFFE, issuing short-lived certificates or JWTs to running services.",
+      "why": "There is no long-lived secret to leak, and identity follows the workload rather than a config file.",
+      "skip": "A handful of services on a managed platform whose built-in identity already does this."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Authorization",
+      "by": "Model Context Protocol specification",
+      "kind": "spec",
+      "url": "https://modelcontextprotocol.io/specification/latest/basic/authorization",
+      "why": "How MCP servers act as OAuth resource servers: audience validation, scope challenges, step-up and the ban on token passthrough. Read the token handling and error handling sections."
+    },
+    {
+      "title": "Security Best Practices",
+      "by": "Model Context Protocol",
+      "kind": "docs",
+      "url": "https://modelcontextprotocol.io/specification/latest/basic/security_best_practices",
+      "why": "Concrete attacks on agent tool servers, including confused deputy, token passthrough and scope minimization, each with mitigations. The scope minimization section maps directly to incremental consent."
+    },
+    {
+      "title": "OAuth 2.0 Token Exchange (RFC 8693)",
+      "by": "IETF",
+      "kind": "spec",
+      "url": "https://www.rfc-editor.org/rfc/rfc8693.html",
+      "why": "The standard behind narrowing tokens and the `act` claim. Read the introduction on delegation and impersonation and the section on the actor claim; skip the rest."
+    },
+    {
+      "title": "Auth0 Token Vault: Secure Token Exchange for AI Agents",
+      "by": "Auth0",
+      "kind": "guide",
+      "url": "https://auth0.com/blog/auth0-token-vault-secure-token-exchange-for-ai-agents/",
+      "why": "A worked description of a token vault: what the agent holds, what it gets back, and who refreshes provider tokens. Useful even if you use another identity provider."
+    },
+    {
+      "title": "Row Security Policies",
+      "by": "PostgreSQL documentation",
+      "kind": "docs",
+      "url": "https://www.postgresql.org/docs/current/ddl-rowsecurity.html",
+      "why": "The exact rules for who bypasses policies and how default deny works. Read it before relying on row-level security for agent tools."
+    },
+    {
+      "title": "LLM06:2025 Excessive Agency",
+      "by": "OWASP Gen AI Security Project",
+      "kind": "guide",
+      "url": "https://genai.owasp.org/llmrisk/llm062025-excessive-agency/",
+      "why": "The standard framing of too much functionality, permission and autonomy, with prevention steps. A good checklist for a design review."
+    },
+    {
+      "title": "SPIFFE Overview",
+      "by": "SPIFFE project",
+      "kind": "docs",
+      "url": "https://spiffe.io/docs/latest/spiffe-about/overview/",
+      "why": "What workload identity means and how short-lived identity documents replace static secrets between services. Fifteen minutes."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-agent-identity",
+      "note": "You saved the principal and scope framing; this day gives you the token claims, the 403 header and the audit record that show it in a real system."
+    },
+    {
+      "id": "concept-agent-permissions",
+      "note": "Your split of read, call, change and approve maps onto scopes, incremental consent and out-of-band approval here."
+    },
+    {
+      "id": "concept-permission-trimmed-retrieval",
+      "note": "This day extends trimming beyond the search index to every hop: run state, tools, row-level rules and caches."
+    },
+    {
+      "id": "product-auth0-ai-agents",
+      "note": "You can now place each of its parts, Token Vault and asynchronous authorization in particular, at a specific step of the token path."
+    },
+    {
+      "id": "concept-tool-account-binding",
+      "note": "Binding an action to the right account depends on the identity plumbing here; day 47 covers the receipt side."
+    },
+    {
+      "id": "concept-copilot-vs-agent",
+      "note": "The more an application acts without a person present, the more this day's background-agent and revocation questions apply."
+    },
+    {
+      "id": "safety-governance",
+      "note": "Your sector note asks which control makes the final decision; for identity, the answer is the server that validates audience and scope."
+    },
+    {
+      "id": "concept-mcp",
+      "note": "MCP's authorization spec is where the audience and step-up rules in this day come from."
+    },
+    {
+      "id": "concept-policy-enforcement-point",
+      "note": "Identity supplies the trustworthy attributes a policy decision needs; day 51 covers the decision and enforcement side."
+    }
+  ]
+}

@@ -1,0 +1,1273 @@
+{
+  "id": "d59",
+  "day": 59,
+  "phase": "p10",
+  "title": "Experiments, attribution, and whether it worked",
+  "tagline": "Separating what your change caused from what would have happened anyway, then turning the effect into money.",
+  "minutes": 56,
+  "why": "Every change you ship, a prompt, a model, a listing fix, a promotion, comes back with a number attached, and the number is usually credit, not cause. When a dashboard says the new prompt lifted orders 8 percent while total sales are flat, you need to know whether to trust the test, what would have happened anyway, and whether the effect makes or loses money. Day 27 taught you to read an eval; this day teaches you to read a live result.",
+  "objectives": [
+    "Tell attributed conversions from incremental ones, and estimate the incremental part from a holdout",
+    "Check an A/B result for sample ratio mismatch and broken guardrails before reading its headline",
+    "Choose between a user-level test, a geographic holdout, a switchback and a before-and-after comparison with a control",
+    "Turn an effect size into contribution, including the discount paid to customers who would have bought anyway",
+    "State a ship, iterate or stop decision from an interval, a guardrail and a cost"
+  ],
+  "lessons": [
+    {
+      "id": "d59-l1",
+      "title": "Attribution is not causation",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Attribution** assigns credit for a recorded sale to a touchpoint, such as the last email a guest clicked. **Incrementality** asks a different question: how many sales would not have happened without that touchpoint. The gap between them is the **counterfactual**, what the same customers would have done anyway, which no dashboard records. You estimate it by keeping a comparable group untouched."
+        },
+        {
+          "t": "p",
+          "text": "The restaurant version is familiar. A twelve-location group using Relay emails a 20 percent discount code to its loyalty list. Regulars open the email, use the code on the Friday order they were going to place, and the email platform reports every one of those orders as driven by the campaign. Credit is a reporting rule. Cause needs a comparison."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Lotus Kitchen loyalty promotion, one week, with a 10 percent holdout",
+          "code": "                          emailed    holdout (not emailed)\nguests                      9,000          1,000\nguests who ordered          1,170            110\norder rate                  13.0%          11.0%\n\nemail platform report:  1,170 orders 'driven by email' (code redeemed)\n\nexpected without email:  9,000 x 11.0% =  990 orders\nincremental orders:      1,170 - 990   =  180 orders\nshare of credited orders that were caused:  180 / 1,170 = 15%",
+          "notes": [
+            "The holdout is a random slice of the same list, so its 11 percent order rate is the best estimate of what emailed guests would have done anyway.",
+            "The platform credits 1,170 orders. About 180 were caused by the email; the other 990 were discounted orders from guests who would have ordered at full price.",
+            "Without the holdout, nothing in the data distinguishes the 180 from the 990.",
+            "Lesson four asks whether those 180 orders paid for the discount given on all 1,170."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Three ways to answer 'did the campaign work'",
+          "columns": [
+            "",
+            "Last-touch attribution",
+            "Platform-reported results",
+            "Incrementality test"
+          ],
+          "rows": [
+            [
+              "Question it answers",
+              "Which touch came last before the sale",
+              "Which sales the platform can connect to its own activity",
+              "Which sales would not exist without the change"
+            ],
+            [
+              "Data needed",
+              "Click and order logs",
+              "The platform's own tracking",
+              "A randomized or matched group left untouched"
+            ],
+            [
+              "Typical bias",
+              "Credits the channel nearest checkout",
+              "Each platform claims the same order; credits sum above total sales",
+              "Noise when groups are small"
+            ],
+            [
+              "Use it for",
+              "Debugging funnels and broken links",
+              "Day-to-day campaign operations",
+              "Budget, pricing and ship decisions"
+            ]
+          ],
+          "verdict": "Use attribution to operate and incrementality to decide. When the two disagree, the incrementality result wins and the attribution report shows you where credit is leaking."
+        },
+        {
+          "t": "h",
+          "text": "Selection effects"
+        },
+        {
+          "t": "list",
+          "items": [
+            "Guests who open loyalty emails are your most frequent guests. Their order rate is high with or without the email.",
+            "People who click an ad for your brand name were already looking for you.",
+            "Prospects who ask an assistant about Relay by name have often decided already; crediting the AI channel for them overstates it.",
+            "Customers who chat with Relay before buying differ from those who do not, so comparing their conversion rates measures the customers, not Relay."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "The AI channel gets credit for visits that would have come anyway",
+          "text": "If most AI-referred visits land on pages people reach by searching your name, the channel is mostly carrying people who already chose you. Before raising its budget, compare against a period or region where that channel's activity was held back, or ask the question that would reveal it: what happened to total demand, not to the channel's share."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The test shows plus eight percent and total sales are flat",
+          "text": "Find the denominator of the 8 percent. A test that measured orders in one channel, such as Relay's direct ordering widget, can rise while the same guests order less through marketplaces or by phone. Pull total orders per guest across all channels for both groups. If totals match, the change moved orders between channels; whether that is good depends on each channel's contribution, which lesson four computes."
+        },
+        {
+          "t": "reveal",
+          "prompt": "The email platform says the promotion drove 1,170 orders. The holdout says 180. The marketing manager asks which number is right. What do you answer?",
+          "answer": "Both are right answers to different questions. 1,170 is how many orders used the code, which is credit. 180 is how many orders the email added, which is effect. Decisions about whether to run the promotion again need the 180, because the other 990 orders would have happened without paying the discount."
+        },
+        {
+          "t": "check",
+          "q": "A restaurant group sends a push notification to app users and sees that recipients order 2.5 times as often as non-recipients over the next week. Push goes only to guests who enabled notifications. What can you conclude?",
+          "options": [
+            "The notification raises ordering by about 150 percent",
+            "Little about the notification: guests who enable push were likely frequent orderers already",
+            "The notification works but the effect is probably smaller, around 100 percent",
+            "The notification has no effect, since the groups differ"
+          ],
+          "answer": 1,
+          "explain": "Recipients chose to enable push, and that choice predicts frequent ordering. The comparison measures who the guests are, not what the push did. Concluding zero effect is the opposite mistake: the data simply cannot tell. A random holdout among push-enabled guests would."
+        }
+      ]
+    },
+    {
+      "id": "d59-l2",
+      "title": "A/B tests done properly",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An **A/B test** randomly assigns units, such as customers or conversations, to the current version or a variant and compares outcomes. Random assignment makes the groups alike in everything except the change, so the difference between them is the effect plus noise. Day 27 compared an offline eval with an online test; this lesson covers what makes the online test trustworthy."
+        },
+        {
+          "t": "flow",
+          "title": "One A/B test from plan to decision",
+          "steps": [
+            {
+              "actor": "Team",
+              "label": "Writes down metric, guardrails, unit and duration",
+              "detail": "One primary metric, a few guardrails that must not get worse, the unit that gets randomized, and the sample size needed.",
+              "fail": "Metrics chosen after looking at results; twenty metrics guarantee one 'win' by chance."
+            },
+            {
+              "actor": "Platform",
+              "label": "Assigns each unit by hashing its id",
+              "detail": "The same customer always gets the same variant. Tools such as GrowthBook, Statsig and Eppo do this through feature flags.",
+              "fail": "Assignment by request instead of customer, so one conversation mixes both prompts."
+            },
+            {
+              "actor": "API",
+              "label": "Logs exposure at assignment",
+              "detail": "The record of who was in the test is written when the unit is assigned, the same way in both arms.",
+              "fail": "Exposure logged after something the variant changes, such as the first reply rendering, so the arms lose users at different rates."
+            },
+            {
+              "actor": "Platform",
+              "label": "Checks the split and the guardrails",
+              "detail": "The observed split is compared with the configured one, and guardrail metrics are read before the primary metric.",
+              "fail": "A 52 to 48 split on a 50 to 50 test, ignored."
+            },
+            {
+              "actor": "Team",
+              "label": "Reads the effect with its interval and decides",
+              "detail": "Decision at the planned end, against a rule written in advance.",
+              "fail": "Stopped on the first day the result looked significant."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Relay prompt test: a new prompt for order-status questions, two weeks",
+          "code": "                                     A (current)   B (new prompt)\nconversations                          20,000         20,000\nresolved without human                 14,000         14,600\n  resolution rate                       70.0%          73.0%\nreopened within 7 days                  1,000          1,400\n  reopen rate                            5.0%           7.0%\nresolved and stayed resolved           13,000         13,200\n  durable resolution rate               65.0%          66.0%\nrefunds issued, total                 $38,000        $49,000\n  refund per conversation               $1.90          $2.45",
+          "notes": [
+            "The primary metric rises 3 points. Two guardrails move the wrong way.",
+            "Durable resolution, resolved minus reopened, rises only 1 point, because B closes more conversations that come back.",
+            "Refund per conversation rises 29 percent. B may be resolving by refunding.",
+            "Read guardrails first. This result is a reason to read B's transcripts, not to ship."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Sample size and the split"
+        },
+        {
+          "t": "p",
+          "text": "Sample size is mostly intuition plus a calculator. Small effects need large samples, and halving the effect you want to detect roughly quadruples the sample, the same square-root rule as day 27. As a rough guide, telling a 10 percent order rate from 11 percent needs on the order of 15,000 visitors per arm; telling it from 12 percent needs about 4,000. If the ordering page gets 7,000 visitors a week, a 1-point lift is a month-long test."
+        },
+        {
+          "t": "p",
+          "text": "A **sample ratio mismatch** (SRM) is a split that differs from the configured one by more than chance allows. With 20,000 units on a 50 to 50 split, chance usually lands within about 140 of 10,000 per arm. A 10,400 to 9,600 split, 52 to 48, would happen by chance far less than once in a million. It means something removed units from one arm unevenly, and the comparison is broken whatever the headline says."
+        },
+        {
+          "t": "compare",
+          "caption": "A/B test or before and after",
+          "columns": [
+            "",
+            "A/B test",
+            "Before and after"
+          ],
+          "rows": [
+            [
+              "Comparison",
+              "Two groups at the same time",
+              "One group at two times"
+            ],
+            [
+              "Controls for",
+              "Season, news, engine updates, everything else that week",
+              "Nothing that changed between the two periods"
+            ],
+            [
+              "Needs",
+              "Traffic you can split and a unit that does not interfere",
+              "Only a change date"
+            ],
+            [
+              "Fails when",
+              "Units affect each other, or the split is mismatched",
+              "Anything else changed: a holiday, a price, a competitor"
+            ]
+          ],
+          "verdict": "Run an A/B test whenever you can split the traffic. Use before and after only with a control group, which lesson three covers."
+        },
+        {
+          "t": "tradeoff",
+          "title": "A fast noisy test or a long clean one",
+          "options": [
+            {
+              "name": "Short test",
+              "gain": [
+                "Answers this week",
+                "Less exposure to a bad variant"
+              ],
+              "cost": [
+                "Only large effects are detectable",
+                "Novelty effects look like wins",
+                "Misses weekly cycles such as Friday dinner"
+              ],
+              "choose": "Choose this when the expected effect is large, the change is easy to reverse, or you are screening many variants."
+            },
+            {
+              "name": "Long test",
+              "gain": [
+                "Detects small effects",
+                "Novelty wears off, so the effect you read is the lasting one",
+                "Covers full weekly cycles"
+              ],
+              "cost": [
+                "Slower decisions",
+                "More users on a possibly worse variant",
+                "More chance something else changes mid-test"
+              ],
+              "choose": "Choose this when the decision is expensive to reverse, such as pricing, or when you expect a small effect that still matters in money."
+            }
+          ]
+        },
+        {
+          "t": "list",
+          "items": [
+            "**Peeking**: checking daily and stopping the first time the result looks significant inflates false wins. Fix the end date, or use a sequential method built for repeated looks; GrowthBook documents the cost as wider intervals.",
+            "**Novelty**: users react to anything new, so early lifts often fade. Compare the first week's effect with the second.",
+            "**Interference**: units affect each other, as when two variants share a kitchen's capacity or a tenant's budget. Randomize at a coarser unit.",
+            "**Prompt and model variants**: assign by customer or conversation, route through the gateway with a variant tag, and record the tag on every trace so cost and latency guardrails come for free."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The split comes out 52 to 48 when 50 to 50 was configured",
+          "text": "Do not read the result. Compare assignment counts with exposure counts per arm; the gap shows where units go missing. Common causes: exposure logged after a step the variant slows or breaks, a redirect that drops users, bot filtering that treats the arms differently, or targeting changed mid-test. Eppo, Statsig and GrowthBook all flag this automatically."
+        },
+        {
+          "t": "check",
+          "q": "A test of Relay's new upsell prompt shows B's order rate 8 percent higher than A's, and an SRM warning: A has 10,400 exposures and B has 9,600. What do you do first?",
+          "options": [
+            "Ship B, since 9,600 exposures is plenty to detect an 8 percent lift",
+            "Rerun the test for another week to collect more data in B",
+            "Reweight B's results to 10,400 exposures and recompute the lift",
+            "Find where B loses units by comparing assignment counts with exposure counts in each arm"
+          ],
+          "answer": 3,
+          "explain": "An SRM means the arms no longer hold comparable users, so the lift may come entirely from who went missing. Reweighting scales the wrong population. Rerunning with the same bug reproduces it. The assignment-versus-exposure gap points at the cause."
+        }
+      ]
+    },
+    {
+      "id": "d59-l3",
+      "title": "When you cannot randomize",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Some changes cannot be split by customer. A listing fix applies to a whole location, a menu price applies to everyone in a city, and an answer engine's update hits every page at once. You still need a counterfactual, so you build a comparison group from units you leave alone and check that it would have moved like the treated group."
+        },
+        {
+          "t": "compare",
+          "caption": "Designs for when user-level randomization is impossible",
+          "columns": [
+            "",
+            "How it works",
+            "Use when",
+            "Watch for"
+          ],
+          "rows": [
+            [
+              "Holdout",
+              "A random slice of customers never gets the change",
+              "The change can be withheld per customer",
+              "Holdout guests talking to treated guests"
+            ],
+            [
+              "Geographic experiment",
+              "Regions or locations are randomly or carefully assigned to treatment",
+              "The change is local: listings, prices, local ads",
+              "Few units, so wide intervals; spillover across borders"
+            ],
+            [
+              "Switchback",
+              "The whole system flips between versions on a schedule",
+              "Units interfere, as with shared couriers or kitchen capacity",
+              "Carryover from the previous period; discard the edges"
+            ],
+            [
+              "Difference in differences",
+              "Change in treated units minus change in comparison units",
+              "Treatment already happened and a comparison group exists",
+              "Groups that were trending apart before the change"
+            ],
+            [
+              "Before and after with control",
+              "A pre-period and post-period for both groups",
+              "A one-time change with clean dates",
+              "Other changes on the same date in only one group"
+            ]
+          ],
+          "verdict": "Randomize whatever unit you can, even if it is a location or an hour. Fall back to difference in differences only when assignment already happened."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Listing-sync rollout: 8 locations treated, 4 matched locations held back",
+          "code": "direct orders per week     4 weeks before   4 weeks after   change\ntreated (8 locations)          2,400            2,760        +360  (+15%)\nholdout (4 locations)          1,200            1,320        +120  (+10%)\n\nbefore-and-after claim:   +360 orders per week\n\nexpected treated without the change:  2,400 x 1.10 = 2,640\nincremental orders per week:          2,760 - 2,640 =   120\n\npre-period check (weekly change, 8 weeks before):\ntreated  +1%  -2%  +3%  +0%  +2%  -1%  +1%  +0%\nholdout  +2%  -1%  +2%  +1%  +1%  -2%  +1%  +1%",
+          "notes": [
+            "Both groups rose; the holdout rose 10 percent with no change, likely season. Before and after alone would credit all 360 orders to the rollout.",
+            "The holdout's growth rate applied to the treated baseline gives the counterfactual, 2,640. The effect is 120 orders per week, a third of the naive claim.",
+            "The pre-period rows move together, which supports using the holdout as a comparison. If they had diverged, this estimate would be unreliable.",
+            "Twelve locations is a small sample. Report a range, and expect it to be wide."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Randomize by user, or by region or time",
+          "options": [
+            {
+              "name": "By user or conversation",
+              "gain": [
+                "Thousands of units, so narrow intervals",
+                "Short tests"
+              ],
+              "cost": [
+                "Impossible for changes that apply to a place or to everyone",
+                "Breaks when users affect each other"
+              ],
+              "choose": "Choose this when each user's experience can differ without affecting others, as with a prompt or a page layout."
+            },
+            {
+              "name": "By region or location",
+              "gain": [
+                "Works for local changes: listings, prices, local promotions",
+                "Contains spillover within a region"
+              ],
+              "cost": [
+                "Few units, so wide intervals and longer tests",
+                "Regions differ, so matching matters"
+              ],
+              "choose": "Choose this when the change is applied to a place, such as a restaurant's listings."
+            },
+            {
+              "name": "By time (switchback)",
+              "gain": [
+                "Handles interference in shared systems",
+                "Every unit sees both versions"
+              ],
+              "cost": [
+                "Carryover between periods",
+                "Day and hour effects must be balanced"
+              ],
+              "choose": "Choose this when units compete for one shared resource, such as a delivery fleet or a kitchen's order queue."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Experiments on AI visibility"
+        },
+        {
+          "t": "p",
+          "text": "Answer engines change their models and retrieval without notice, so a before-and-after on visibility mostly measures the engine. Treat topics or pages as the units. Split matched topics into two groups, change the content or sources for one group only, and measure both with the frozen panel from day 58. If treated topics' citation rate goes from 12 to 20 percent while untreated topics go from 11 to 16, the engine moved everything by about 5 points and your change added about 3."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A comparison group that was already different",
+          "text": "Difference in differences assumes the two groups would have moved alike without the change. Picking the worst-performing locations for the fix breaks this, because unusually bad weeks tend to recover on their own. Check the pre-period: if the groups' weekly changes did not track each other before, find a better comparison."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A win disappears when the test is rerun",
+          "text": "List what differs between runs before blaming chance. The first run may have been stopped early on a lucky peak, read during a novelty spike, or picked as the best of many metrics. In a geo test, a local event may have hit one group. If the original interval was wide, a smaller rerun effect is the expected outcome, and the first number was the lucky draw."
+        },
+        {
+          "t": "check",
+          "q": "Relay rolls out a new reservation flow to all three locations of a small group on March 1. March reservations are up 18 percent over February. What is the best next step?",
+          "options": [
+            "Compare with March versus February at similar restaurants or in the group's prior years",
+            "Report an 18 percent lift, since all three locations improved",
+            "Run a user-level A/B test on the past data to confirm the lift",
+            "Discard the result, since without randomization nothing can be learned"
+          ],
+          "answer": 0,
+          "explain": "March often beats February for restaurants, so the 18 percent mixes season and the change. A comparison that shared the season estimates the counterfactual. Randomizing after the fact is impossible, and discarding the result throws away a usable before and after with control."
+        }
+      ]
+    },
+    {
+      "id": "d59-l4",
+      "title": "From effect to economics",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An effect is a count until you multiply it by what each unit is worth and subtract what the change costs. **Contribution** is what an order leaves after the costs that order causes: food, packaging, variable labor, payment processing, and the channel's own fee. A promotion that adds orders can still lose money, because the discount is paid on every order, including the ones that would have happened at full price."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Contribution per $40 order, by channel (illustrative numbers)",
+          "code": "                              direct via Relay    marketplace\norder value                         40.00            40.00\nfood and packaging                 -12.00           -12.00\nvariable labor                      -6.00            -6.00\npayment processing                  -1.20            -1.20\nchannel cost                        -1.30           -10.00\n  (ordering software, AI per order)   (commission)\ncontribution per order              19.50            10.80",
+          "notes": [
+            "The numbers are illustrative. Each restaurant must use its own costs.",
+            "The AI cost per order includes every model call, retrieval and retry in the conversation, not one reply. Day 31's task bill is the input here.",
+            "A shift of one order from marketplace to direct is worth 8.70 even if total orders stay flat. That is why a flat total can still be a win."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Apply this to the promotion from lesson one. Without the email, 990 guests order at full price: 990 times 19.50 is 19,305. With it, 1,170 order with $8 off, leaving 11.50 each: 1,170 times 11.50 is 13,455. Treating other costs as unchanged, the campaign lost 5,850 while orders rose 18 percent. To break even, 19,305 divided by 11.50 is about 1,679 orders, so the email would need about 689 incremental orders, not 180."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Conversions rise and contribution falls",
+          "text": "Split the treated group's orders into incremental and would-have-happened, using the holdout. Multiply the second group by the discount: that is the subsidy. If the subsidy exceeds the incremental orders' contribution, the campaign loses money however good the conversion chart looks. Fixes: smaller discounts, targeting lapsed guests instead of regulars, or no promotion."
+        },
+        {
+          "t": "compare",
+          "caption": "Two kinds of significance",
+          "columns": [
+            "",
+            "Statistical significance",
+            "Economic significance"
+          ],
+          "rows": [
+            [
+              "Question",
+              "Is the effect distinguishable from noise?",
+              "Is the effect worth more than it costs?"
+            ],
+            [
+              "Depends on",
+              "Effect size, variance, sample size",
+              "Effect size, contribution per unit, cost of the change"
+            ],
+            [
+              "Can hold without the other",
+              "A real 0.2 percent lift on huge traffic that pays for nothing",
+              "A plausible large gain that a small test cannot confirm"
+            ],
+            [
+              "Read from",
+              "The interval's distance from zero",
+              "The interval converted to money, compared with cost"
+            ]
+          ],
+          "verdict": "Convert the whole interval to money. Ship when even the low end pays; keep testing when the range straddles break-even and the upside is large."
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Ship when guardrails hold and the low end of the effect, in contribution, exceeds the ongoing cost.",
+            "Iterate when guardrails hold, the range straddles break-even, and a longer or larger test is cheap.",
+            "Stop when a guardrail breaks, or when even the high end of the range does not cover the cost.",
+            "Write the rule before the test ends, and keep a small long-running holdout after shipping to watch the effect decay."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Retention, payback and loops that compound"
+        },
+        {
+          "t": "p",
+          "text": "Some changes pay over time. **Lifetime value** is the contribution a guest generates over a stated period, and **payback** is how long until it covers what you spent to acquire them. Compare cohorts, guests acquired in the same weeks through the same channel, and count second orders, not sign-ups. Loyalty enrollment is not loyalty: count the repeat orders the program adds over its holdout."
+        },
+        {
+          "t": "tradeoff",
+          "title": "How to price an AI feature against its effect",
+          "options": [
+            {
+              "name": "Charge per attributed outcome",
+              "gain": [
+                "Easy to explain to restaurants",
+                "Vendor revenue tracks usage"
+              ],
+              "cost": [
+                "Pays for orders that would have happened anyway",
+                "Rewards crediting rules, not results"
+              ],
+              "choose": "Choose this when the outcome is clearly caused by the product, such as an order placed entirely through it."
+            },
+            {
+              "name": "Charge per verified outcome with a holdout",
+              "gain": [
+                "Aligns price with real effect",
+                "Disputes settled by data"
+              ],
+              "cost": [
+                "Needs ongoing holdouts and agreed definitions",
+                "Harder to sell"
+              ],
+              "choose": "Choose this when the product claims to grow demand, as with promotions and visibility work."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A feedback loop that learns from credit",
+          "text": "If Relay's offer-selection model is retrained on attributed orders, it learns to send discounts to regulars, because they redeem the most. The loop compounds the wrong lesson. Label training and eval data with incremental outcomes from holdouts, and with verified resolutions, as in day 53, so each round of data teaches what actually caused results."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Relay acquires 1,000 new direct-ordering guests with $15 each of local ads. Their first order carries an $8 welcome discount; later orders earn 19.50. In month one they place 1,000 first orders and 150 repeats; in month two, 250 repeats. When has the cohort paid back, before asking how many would have come anyway?",
+          "answer": "Spend is 15,000. Month one earns 1,000 times 11.50 plus 150 times 19.50, which is 11,500 plus 2,925, so 14,425. Month two adds 250 times 19.50, 4,875, for 19,300. Payback falls in month two. If a holdout shows half these guests would have found the group anyway, the real acquisition cost per incremental guest doubles to $30, and payback moves later."
+        },
+        {
+          "t": "check",
+          "q": "A test of a new menu layout shows a statistically significant 0.4 percent lift in order rate on 2 million sessions. Building and maintaining the layout costs more per month than the lift is worth at the high end of its interval. What do you do?",
+          "options": [
+            "Ship: a significant result means the layout works",
+            "Rerun with more sessions to make the result more significant",
+            "Stop: the effect is real but too small to pay for itself",
+            "Iterate: the range probably straddles break-even"
+          ],
+          "answer": 2,
+          "explain": "Statistical significance says the effect is not noise. Economic significance asks whether it pays, and here even the high end of the interval does not. More sessions would only tighten an interval that is already below the cost, so iterating changes nothing."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "The test shows plus eight percent and total sales are flat",
+      "causes": [
+        "The metric counts one channel, and orders moved from other channels",
+        "Treated guests ordered earlier, not more"
+      ],
+      "look": "Total orders per guest across all channels in both arms, over a window that extends past the test.",
+      "confirm": "Totals match between arms while the measured channel differs.",
+      "fix": "Make total orders or total contribution the primary metric. A channel shift can still be worth shipping if the new channel's contribution is higher."
+    },
+    {
+      "symptom": "The split comes out 52 to 48 when 50 to 50 was configured",
+      "causes": [
+        "Exposure logged after a step the variant slows or breaks",
+        "Redirects, bot filtering or targeting changes affecting one arm"
+      ],
+      "look": "Assignment counts against exposure counts per arm, and the SRM check in the experiment platform.",
+      "confirm": "One arm loses units between assignment and exposure.",
+      "fix": "Log exposure at assignment, server side, and rerun. Do not reweight a mismatched test."
+    },
+    {
+      "symptom": "A win disappears when the test is rerun",
+      "causes": [
+        "The first run was stopped early at a lucky peak",
+        "Novelty effect, or the best of many metrics picked after the fact"
+      ],
+      "look": "When the first test was stopped, how many metrics were checked, and the effect by week.",
+      "confirm": "The first week's effect is larger than the second, or the stop followed repeated looks.",
+      "fix": "Fix duration and primary metric in advance, or use sequential testing; tests get longer."
+    },
+    {
+      "symptom": "A dashboard credits the AI channel for visits that would have come anyway",
+      "causes": [
+        "Brand-name questions in assistants carry people who already chose you",
+        "Last-touch rules give credit to the channel nearest checkout"
+      ],
+      "look": "Landing pages and query types of AI-referred visits, and total demand when AI activity changed.",
+      "confirm": "Total orders do not move when AI-channel activity rises or falls.",
+      "fix": "Budget on incrementality from a holdout or geo test, and keep attribution for operations."
+    },
+    {
+      "symptom": "Conversions rise and contribution falls",
+      "causes": [
+        "A discount paid on orders that would have happened anyway",
+        "Orders shifted to a lower-contribution channel"
+      ],
+      "look": "Holdout order rate, the share of treated orders that were incremental, and contribution per order by channel.",
+      "confirm": "Subsidy on would-have-happened orders exceeds contribution from incremental ones.",
+      "fix": "Shrink or retarget the offer, or stop it. Retargeting to lapsed guests trades volume for margin."
+    },
+    {
+      "symptom": "A prompt variant raises resolution rate and reopen rate rises too",
+      "causes": [
+        "The variant closes conversations that are not resolved",
+        "It resolves by granting refunds"
+      ],
+      "look": "Guardrails: reopen rate, refund per conversation, escalations, and B's transcripts.",
+      "confirm": "Durable resolution, resolved minus reopened, barely moves.",
+      "fix": "Make durable resolution the primary metric and refund rate a guardrail before rerunning."
+    },
+    {
+      "symptom": "A geo test shows a large lift but the groups were diverging before launch",
+      "causes": [
+        "Treated locations were chosen for being unusually bad or good",
+        "A local event hit one group"
+      ],
+      "look": "Weekly changes for both groups in the pre-period.",
+      "confirm": "Pre-period trends differ between the groups.",
+      "fix": "Re-match on pre-period trend, or assign locations at random within matched pairs."
+    },
+    {
+      "symptom": "A switchback test shows effects in the first hour of each period that vanish later",
+      "causes": [
+        "Carryover from the previous period, such as queued orders"
+      ],
+      "look": "The effect by minute within each period.",
+      "confirm": "The difference concentrates right after each switch.",
+      "fix": "Discard a burn-in window at each switch, or lengthen periods; the test runs longer."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Attribution",
+      "def": "A reporting rule that assigns credit for a recorded conversion to one or more touchpoints, such as the last click. It does not say whether the touchpoint caused the conversion."
+    },
+    {
+      "term": "Incrementality",
+      "def": "The part of an outcome that would not have happened without a change, estimated by comparing a treated group with a comparable untreated one."
+    },
+    {
+      "term": "Counterfactual",
+      "def": "What the treated customers would have done without the change. It is never observed directly and must be estimated from a comparison group."
+    },
+    {
+      "term": "Holdout",
+      "def": "A randomly chosen group deliberately kept from receiving a change, used to estimate the counterfactual during or after a rollout."
+    },
+    {
+      "term": "Guardrail metric",
+      "def": "A metric that must not get worse for a variant to ship, such as reopen rate, refunds, latency or cost, read alongside the primary metric."
+    },
+    {
+      "term": "Sample ratio mismatch",
+      "def": "An observed split between arms that differs from the configured split by more than chance allows. It signals a broken test whose results should not be read."
+    },
+    {
+      "term": "Peeking",
+      "def": "Checking a running test repeatedly and stopping when it first looks significant, which raises the rate of false wins."
+    },
+    {
+      "term": "Novelty effect",
+      "def": "A temporary change in behavior because something is new, which fades with time and inflates early results."
+    },
+    {
+      "term": "Interference",
+      "def": "When one unit's treatment affects another unit's outcome, such as two variants sharing a kitchen or a budget, which biases a user-level test."
+    },
+    {
+      "term": "Switchback test",
+      "def": "An experiment that flips a whole system between versions on a schedule and compares the periods, used when units interfere with each other."
+    },
+    {
+      "term": "Difference in differences",
+      "def": "An estimate of an effect as the change in a treated group minus the change in a comparison group over the same period."
+    },
+    {
+      "term": "Contribution",
+      "def": "What an order or task leaves after the costs it causes, such as food, labor, processing, channel fees and AI usage. It is not venue profit."
+    },
+    {
+      "term": "Payback period",
+      "def": "The time until contribution from a group of acquired customers covers what was spent to acquire them."
+    }
+  ],
+  "apply": {
+    "title": "Turn one of your own results into an incremental, economic claim",
+    "minutes": 18,
+    "steps": [
+      "Pick a change you shipped in one of your projects, such as a prompt, model or feature, and write down the number you used to judge it. Note whether it compared two groups at the same time or one group at two times.",
+      "List everything else that changed in the same period: other deploys, model updates from the provider, traffic mix, season. Mark which ones a comparison group would have absorbed.",
+      "If your project logs a variant or version tag per request, count requests per version for one day and compare with the split you intended. Note any gap and where it could come from.",
+      "Write a ship, iterate or stop rule for your next change: the primary metric, two guardrails such as cost per task and failure rate, the minimum effect worth the cost, and the end date."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d59-q01",
+      "type": "mcq",
+      "level": 2,
+      "diagnostic": true,
+      "tags": [
+        "srm",
+        "ab-testing"
+      ],
+      "q": "An A/B test configured for a 50 to 50 split ends with 10,400 users in A and 9,600 in B. What should you conclude?",
+      "options": [
+        "The split is fine, because both arms have thousands of users",
+        "Reweight B's results upward by 400 users and then read them",
+        "The test is likely broken, because a split this uneven at this size is very unlikely by chance",
+        "Read the result but widen its interval to account for the imbalance"
+      ],
+      "answer": 2,
+      "explain": "At 20,000 users, a fair split rarely strays more than about 140 from 10,000 per arm, so a 400 gap signals that something removed users from one arm unevenly. Reweighting or widening intervals treats a biased sample as if it were only small.",
+      "why": [
+        "Large arms make the imbalance more alarming, not less; chance would keep the split much closer.",
+        "Reweighting assumes the missing users are like the present ones, which is exactly what is in doubt.",
+        "",
+        "The problem is bias, not noise; a wider interval around a biased estimate is still biased."
+      ]
+    },
+    {
+      "id": "d59-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "incrementality",
+        "holdout"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "Re-engagement SMS to lapsed guests, two weeks",
+        "code": "                    sent SMS    holdout\nguests                4,000        1,000\nordered                 360           50\norder rate             9.0%         5.0%\n\nSMS platform report: 360 orders driven by SMS"
+      },
+      "q": "How many orders did the SMS add?",
+      "options": [
+        "About 360",
+        "About 160",
+        "About 310",
+        "About 40"
+      ],
+      "answer": 1,
+      "explain": "Without the SMS, 4,000 guests at the holdout's 5 percent would place 200 orders. The sent group placed 360, so about 160 are incremental. The platform's 360 counts every order from a recipient, including the 200 that would have happened anyway.",
+      "why": [
+        "That is the platform's credited count, which includes orders that would have happened anyway.",
+        "",
+        "That subtracts the holdout's raw 50 orders, but the holdout is a quarter the size of the sent group.",
+        "That is the 4-point difference applied to the 1,000-guest holdout instead of the 4,000 guests who got the SMS."
+      ]
+    },
+    {
+      "id": "d59-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "guardrails",
+        "prompt-testing"
+      ],
+      "context": "Relay tests a new refund-handling prompt for a restaurant group. Both arms have 8,000 guest conversations.",
+      "artifact": {
+        "lang": "text",
+        "title": "Two-week result",
+        "code": "                              A          B\nresolved without staff      5,600      6,000\nguest re-contacted in 7d      400        900\ncomped value per conv       $0.95      $1.70\nmedian first reply          2.1s       2.3s"
+      },
+      "q": "What is the best reading?",
+      "options": [
+        "B is better: it resolves 400 more conversations with almost no latency cost",
+        "B is worse on every metric and should be discarded without further review",
+        "The result is inconclusive because 8,000 conversations per arm is too small",
+        "B closes more conversations but more come back and it gives away more; investigate before shipping"
+      ],
+      "answer": 3,
+      "explain": "Resolved minus re-contacted is 5,200 for A and 5,100 for B, so durable resolution did not improve, and comps nearly doubled. The tempting reading takes the primary metric alone. B is not worse everywhere: it resolves more, and latency barely moved.",
+      "why": [
+        "It ignores the two guardrails that moved against B.",
+        "B's raw resolution count is higher and latency is nearly flat; the problem is the guardrails.",
+        "Differences of this size in counts this large are not noise; the issue is what the metrics mean.",
+        ""
+      ]
+    },
+    {
+      "id": "d59-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "randomization-unit",
+        "interference"
+      ],
+      "context": "A restaurant group wants to test whether Relay quoting shorter delivery times increases orders. All locations share one courier fleet, which gets slower when orders rise.",
+      "q": "Which design fits, and why?",
+      "options": [
+        "A switchback: flip the whole system between versions on a schedule, since users share the fleet",
+        "A user-level A/B test, because it gives the most units and the narrowest interval",
+        "A before and after comparison over two weeks, because the change is simple",
+        "Attribution from the ordering platform, because it already records which quote each order saw"
+      ],
+      "answer": 0,
+      "explain": "Treated users' extra orders slow deliveries for control users too, so a user-level test compares two groups that affect each other. A switchback gives the whole fleet one version at a time. A user-level test is the common default, which is why it tempts.",
+      "why": [
+        "",
+        "Shared couriers create interference: control users get slower deliveries because of the treated group's orders.",
+        "Anything else that changes in those two weeks would be credited to the quote.",
+        "Attribution records exposure, not what would have happened without it."
+      ]
+    },
+    {
+      "id": "d59-q05",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "geo-experiments",
+        "visibility"
+      ],
+      "context": "Marketing wants to know whether rewriting comparison pages improves Relay's citations in assistants. Engines update their models every few weeks without notice.",
+      "q": "Which approach fits best?",
+      "options": [
+        "Rewrite all pages and compare citation rates in the month before and after",
+        "Rewrite pages for half of matched topics, keep the rest, and compare both on a frozen panel",
+        "Rewrite all pages and ask the visibility vendor whether its score rose",
+        "Rewrite all pages and count AI referrals in analytics afterward"
+      ],
+      "answer": 1,
+      "explain": "An engine update shifts treated and untreated topics alike, so the difference between them isolates the rewrite. Any design that changes everything at once credits the engine's update to the content. Referral counts add a second blind spot on top.",
+      "why": [
+        "An engine update between the two months would be indistinguishable from the rewrite's effect.",
+        "",
+        "A vendor score over all topics has the same before-and-after problem, plus its own definition.",
+        "Referrals undercount AI visits and still lack a comparison."
+      ]
+    },
+    {
+      "id": "d59-q06",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "difference-in-differences",
+        "geo-experiments"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "Weekly direct orders, 4 weeks before and after a menu redesign",
+        "code": "                 before    after\ntreated (6)       1,800    2,160\ncomparison (6)    1,500    1,650"
+      },
+      "q": "Assuming the groups moved alike before the redesign, how many weekly orders did it add?",
+      "options": [
+        "About 360",
+        "About 210",
+        "About 180",
+        "About 150"
+      ],
+      "answer": 2,
+      "explain": "The comparison grew 10 percent, so the treated group would have reached 1,980 without the redesign. 2,160 minus 1,980 is 180. Subtracting the comparison's 150 raw orders ignores that the groups start at different sizes.",
+      "why": [
+        "That is the treated group's raw before-and-after change, which includes the 10 percent everyone gained.",
+        "That subtracts the comparison's raw gain of 150 from 360, which ignores the different baselines.",
+        "",
+        "That is the comparison group's own change."
+      ]
+    },
+    {
+      "id": "d59-q07",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "economics",
+        "promotions"
+      ],
+      "context": "A promotion gives $6 off. Contribution per order is $18 at full price. Holdout data shows 1,000 guests would have ordered anyway and the promotion adds 250 orders. Treat other costs as unchanged.",
+      "q": "What happens to contribution?",
+      "options": [
+        "It falls by $3,000",
+        "It rises by $4,500",
+        "It rises by $3,000",
+        "It is unchanged"
+      ],
+      "answer": 0,
+      "explain": "Without the promotion: 1,000 times 18 is 18,000. With it: 1,250 orders at 12 each is 15,000. Contribution falls by 3,000. The tempting answer counts only the new orders and forgets the discount paid to the 1,000 who would have ordered anyway.",
+      "why": [
+        "",
+        "That counts 250 new orders at full contribution and ignores every discount.",
+        "That counts 250 new orders at the discounted 12 and ignores the subsidy paid to the other 1,000.",
+        "The discount and the extra orders do not cancel; the subsidy is larger."
+      ]
+    },
+    {
+      "id": "d59-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "ab-testing",
+        "peeking"
+      ],
+      "q": "Which of these practices make an online test's result more trustworthy? Select all that apply.",
+      "options": [
+        "Choosing the primary metric and end date before launch",
+        "Logging exposure at assignment, the same way in both arms",
+        "Checking the observed split against the configured split",
+        "Stopping as soon as the result first reaches significance",
+        "Picking the metric that moved most after the test ends",
+        "Randomizing prompt variants per request within a conversation"
+      ],
+      "answers": [
+        0,
+        1,
+        2
+      ],
+      "explain": "Pre-registration, symmetric exposure logging and an SRM check guard against the commonest failures. Stopping at first significance is peeking, choosing the best metric afterward is the same error in another form, and per-request randomization mixes both prompts in one conversation."
+    },
+    {
+      "id": "d59-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "ab-testing",
+        "decision-rule"
+      ],
+      "q": "Put the steps of reading a finished A/B test in order.",
+      "items": [
+        "Check the observed split against the configured split",
+        "Read the guardrail metrics",
+        "Read the primary metric's effect and interval",
+        "Convert the interval into contribution and compare with the cost",
+        "Apply the ship, iterate or stop rule written before launch"
+      ],
+      "explain": "An SRM invalidates everything after it, so it comes first. A broken guardrail stops the decision regardless of the primary metric. Only then does the effect matter, and only in money does it decide."
+    },
+    {
+      "id": "d59-q10",
+      "type": "match",
+      "level": 1,
+      "tags": [
+        "experiment-design"
+      ],
+      "q": "Match each design to the situation it fits.",
+      "pairs": [
+        [
+          "User-level A/B test",
+          "A new reply prompt shown to some customers"
+        ],
+        [
+          "Geographic experiment",
+          "A listing fix applied per restaurant location"
+        ],
+        [
+          "Switchback",
+          "Delivery quotes that share one courier fleet"
+        ],
+        [
+          "Long-running holdout",
+          "Measuring how a shipped feature's effect decays"
+        ],
+        [
+          "Difference in differences",
+          "A change already rolled out to some stores last month"
+        ]
+      ],
+      "explain": "The unit that can be randomized, and whether units interfere, decides the design. When assignment already happened, a comparison group and pre-period trends are what you have left."
+    },
+    {
+      "id": "d59-q11",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "channel-shift",
+        "economics"
+      ],
+      "context": "Relay's direct-ordering widget gets a new design. Direct orders in the treated group rise 8 percent over control, and total orders per guest across all channels are the same in both groups. Contribution is $19.50 per direct order and $10.80 per marketplace order.",
+      "q": "What is the best conclusion?",
+      "options": [
+        "The design has no effect, since total orders did not change",
+        "The design added 8 percent more orders, so it should be credited with 8 percent growth",
+        "The test is broken, since a real effect would raise total orders",
+        "The design shifted orders from marketplaces to direct, which raises contribution even with flat totals"
+      ],
+      "answer": 3,
+      "explain": "Flat totals with more direct orders mean a channel shift. Each shifted order is worth $8.70 more, so the change has value without any new demand. Calling it no effect looks only at volume; calling it growth ignores the flat total.",
+      "why": [
+        "Volume is flat, but the mix improved and each shifted order is worth more.",
+        "Total orders per guest did not rise, so there is no new demand to credit.",
+        "A channel shift is a real, common effect; flat totals do not imply a bug.",
+        ""
+      ]
+    },
+    {
+      "id": "d59-q12",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "incrementality",
+        "outcome-pricing"
+      ],
+      "context": "A growth vendor offers to run promotions for the restaurant group and charge 10 percent of every order its campaigns are credited with. Its case studies show campaigns credited with thousands of orders.",
+      "q": "How would you evaluate the offer, and what would you ask the vendor for?",
+      "rubric": [
+        "Separates credited orders from incremental orders and explains why the fee on credited orders overpays",
+        "Asks for a holdout or geo test to measure incrementality, ideally run by the group",
+        "Includes discount cost on would-have-happened orders when judging contribution",
+        "Proposes tying the fee to incremental orders or contribution, with agreed definitions",
+        "Asks how the vendor's credit rules interact with other channels that also claim orders"
+      ],
+      "model": "Credited orders include regulars who would have ordered anyway, so a fee on every credited order pays for demand the group already had, and the discounts cost money on those orders too. I would ask for a randomized holdout of guests, or a location holdout, and compute incremental orders and contribution after discounts and the fee. I would propose paying on incremental orders measured that way, and ask how the vendor avoids claiming orders other channels also claim."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d59-x1",
+      "title": "The upsell prompt that won by losing users",
+      "brief": "Relay's restaurant team tested a new prompt that suggests add-ons during direct ordering conversations. After two weeks the dashboard shows B's order rate 8 percent above A's, and the product manager wants to ship it to all restaurant tenants tomorrow. The experiment platform shows a yellow banner that nobody has opened.",
+      "artifact": {
+        "lang": "text",
+        "title": "Experiment summary",
+        "code": "configured split          50 / 50\n                     A (current)   B (upsell prompt)\nexposures                 10,400          9,600\norders                     1,040          1,037\norder rate                 10.0%          10.8%   (+8% relative)\nbanner: Sample ratio mismatch detected (p < 0.001)"
+      },
+      "steps": [
+        {
+          "q": "What do you do first?",
+          "options": [
+            "Ship B, since 8 percent is large and both arms are big",
+            "Compare assignment counts with exposure counts in each arm to see where B loses users",
+            "Read B's transcripts to see which add-ons guests accepted",
+            "Extend the test a week to collect more exposures in B"
+          ],
+          "answer": 1,
+          "explain": "The SRM banner says the arms no longer contain comparable users, so the 8 percent cannot be trusted until you know who is missing. Transcripts describe the users who stayed, which is the biased group. Extending the test repeats the bug.",
+          "reveal": "Assignment logs show 10,450 conversations assigned to each arm. A lost 50 before exposure; B lost 850.",
+          "artifact": {
+            "lang": "text",
+            "code": "            assigned   exposed   lost\nA             10,450    10,400     50\nB             10,450     9,600    850"
+          }
+        },
+        {
+          "q": "Exposure is logged when the first assistant reply renders in the ordering widget. What do you check next?",
+          "options": [
+            "Whether B's add-on suggestions are relevant to the menu",
+            "The widget's error rate across browsers",
+            "Whether A's prompt has regressed since the test started",
+            "Time to first reply in each arm, from the traces"
+          ],
+          "answer": 3,
+          "explain": "Users vanish between assignment and the first rendered reply, so anything that delays that reply in B removes impatient users from B only. The traces carry the timing per variant tag. Relevance matters later; errors would show in both arms.",
+          "reveal": "B's prompt is longer and asks the model to look up add-on stock first. Its p95 time to first reply is 9.8 seconds against A's 4.1. Guests who close the widget before the reply are never logged as exposed."
+        },
+        {
+          "q": "How do you estimate B's real effect from the data you have?",
+          "options": [
+            "Recompute order rates over assigned conversations, counting lost ones as non-orders",
+            "Drop the 850 lost B users and keep the original 8 percent",
+            "Scale B's orders up by 850 / 9,600",
+            "Compare only guests who waited more than 10 seconds in both arms"
+          ],
+          "answer": 0,
+          "explain": "Lost users closed the widget before any reply, so they placed no orders through it. Dividing by assigned conversations restores comparable groups: A 1,040 / 10,450 is 9.95 percent and B 1,037 / 10,450 is 9.92 percent. Filtering on waiting time selects on something B changed.",
+          "reveal": "The lift is gone. B's order rate is the same as A's within noise, and B is slower."
+        },
+        {
+          "q": "What should the team do now?",
+          "options": [
+            "Ship B anyway, since it did not hurt the order rate",
+            "Abandon upsell prompts, since this test showed no effect",
+            "Move exposure logging to assignment, fix B's latency, and rerun with a latency guardrail",
+            "Keep the logging and rerun the test for four weeks"
+          ],
+          "answer": 2,
+          "explain": "The test design hid a latency regression behind a fake win. Logging at assignment prevents the mismatch, and a latency guardrail makes the slowdown visible. Shipping B adds latency for nothing, and one broken test says nothing about upsell prompts in general.",
+          "reveal": "The rerun, with exposure at assignment and B's stock lookup moved after the first reply, shows a balanced split and a 2 percent relative lift with an interval spanning zero. The team extends it."
+        }
+      ],
+      "debrief": "Root cause: exposure was logged after the first reply rendered, and B's slower first reply lost impatient guests before logging, leaving B with a more committed population. The 8 percent was selection, not effect. The fix is logging exposure at assignment and adding latency as a guardrail. The SRM banner caught it; the general lesson is to read the split before the headline, every time."
+    },
+    {
+      "id": "d59-x2",
+      "title": "Design review: did the visibility program pay?",
+      "brief": "The twelve-location restaurant group from day 58 wants to know whether Relay's listing-sync and visibility program increases direct orders enough to justify its cost, about $1,500 a week including staff time. Guests cannot be randomized, because listings belong to locations. The owner wants an answer within three months.",
+      "steps": [
+        {
+          "q": "What unit should receive or be held back from the program?",
+          "options": [
+            "Individual guests, chosen at random when they search",
+            "The whole group at once, compared with the previous quarter",
+            "Locations, in matched groups, with one per group held back at random",
+            "The four weakest locations, since they have most to gain"
+          ],
+          "answer": 2,
+          "explain": "Listings are per location, so the location is the unit. Matching on size and trend, then choosing the held-back location at random, keeps the groups comparable. Treating the weakest locations invites a recovery that would happen anyway.",
+          "reveal": "The team forms four matched groups of three locations on pre-period orders and trend, and holds back one location per group at random: eight treated, four held back. The pre-period weekly changes of the two sets track each other."
+        },
+        {
+          "q": "After eight weeks, what do you compute?",
+          "options": [
+            "The treated group's change in weekly orders since launch",
+            "The treated group's change minus the change the holdout's growth implies for it",
+            "The visibility score change in the treated group",
+            "The number of orders the ordering platform credits to AI referrals"
+          ],
+          "answer": 1,
+          "explain": "Season and other local changes hit both groups, so the holdout's growth estimates what the treated group would have done. Before and after alone credits the season. Visibility and credited referrals are not orders caused.",
+          "reveal": "Treated: 3,200 to 3,520 weekly direct orders, plus 10 percent. Holdout: 1,600 to 1,680, plus 5 percent. Expected treated without the program: 3,200 times 1.05 is 3,360. Incremental: 160 orders a week, with a rough range of 100 to 220.",
+          "artifact": {
+            "lang": "text",
+            "code": "                 before    after    change\ntreated (8)       3,200    3,520    +10%\nholdout (4)       1,600    1,680     +5%\nexpected treated  3,200 x 1.05 = 3,360\nincremental       3,520 - 3,360 = 160  (range 100 to 220)"
+          }
+        },
+        {
+          "q": "Contribution per direct order is $19.50. Is the program worth its $1,500 a week?",
+          "options": [
+            "Yes: 320 new orders a week is $6,240, four times the cost",
+            "No: the range is too wide to conclude anything",
+            "Unclear until the visibility score is also known",
+            "Yes: even 100 orders is $1,950 a week, above the cost"
+          ],
+          "answer": 3,
+          "explain": "Converting the low end of the range to money, 100 times 19.50, gives 1,950, which covers the cost; the middle estimate, 3,120, is about twice it. The 320 figure is the raw before-and-after change, which includes season. A wide range is fine when all of it pays.",
+          "reveal": "The owner approves the program for the four held-back locations."
+        },
+        {
+          "q": "How should the program be monitored after rollout?",
+          "options": [
+            "Keep one location held back for another quarter to watch whether the effect holds",
+            "Stop measuring, since the effect is established",
+            "Track the visibility score and assume orders follow",
+            "Compare total orders each quarter with the same quarter last year"
+          ],
+          "answer": 0,
+          "explain": "Effects decay as competitors copy and engines change, and only a holdout keeps measuring the counterfactual. Year-over-year comparisons mix everything that changed in a year. Visibility is a leading signal, not the outcome.",
+          "reveal": "One location stays held back. A quarter later the effect is still positive but smaller, about 120 orders a week across the treated locations."
+        }
+      ],
+      "debrief": "Listings belong to places, so the design held back one location at random in each matched group and estimated the counterfactual from the holdout's growth. The naive before-and-after claimed twice the real effect. Converting the low end of the range to contribution answered the owner's real question, and a small permanent holdout keeps the answer current. The general lesson: choose the unit the change acts on, compare against what would have happened, and decide in money."
+    }
+  ],
+  "uses": [
+    {
+      "when": "A marketing platform reports thousands of orders driven by a campaign and asks for a bigger budget.",
+      "reach": "A random holdout of the audience for one campaign cycle, and incremental orders computed from its rate.",
+      "why": "The holdout estimates what recipients would have done anyway, which separates caused orders from credited ones.",
+      "skip": "Campaigns too small to detect any plausible effect; decide on cost and judgment instead."
+    },
+    {
+      "when": "A prompt or model change goes to live traffic and you want more than an offline eval.",
+      "reach": "A per-customer or per-conversation A/B test through the gateway, with exposure at assignment, an SRM check and cost, latency and reopen guardrails.",
+      "why": "Randomization makes the arms comparable, and guardrails catch a variant that wins by breaking something else.",
+      "skip": "Changes that offline evals already show are clear regressions, or low-traffic tenants where the test would take months."
+    },
+    {
+      "when": "A change applies to whole places, such as listings, local prices or local ads.",
+      "reach": "A geographic experiment: matched locations, random assignment within pairs, difference in differences with a pre-period check.",
+      "why": "The location is the unit the change acts on, and the held-back locations absorb season and local trends.",
+      "skip": "Groups with only two or three locations; the comparison would be too noisy to act on."
+    },
+    {
+      "when": "Variants compete for a shared resource, such as a delivery fleet or kitchen capacity.",
+      "reach": "A switchback test that flips the whole system on a schedule, with burn-in windows discarded.",
+      "why": "Every period gets one version, so variants cannot affect each other's outcomes.",
+      "skip": "Changes whose effects persist for days, where carryover swamps the periods."
+    },
+    {
+      "when": "A promotion's conversion chart looks great and finance says margins fell.",
+      "reach": "Contribution per order by channel, the holdout's would-have-happened orders, and the subsidy paid on them.",
+      "why": "A discount is paid on every redeeming order, so it can cost more than the incremental orders earn.",
+      "skip": "Promotions aimed at guests who almost never order, where nearly every order is incremental."
+    },
+    {
+      "when": "A vendor wants to be paid per order or per resolution it is credited with.",
+      "reach": "Fees tied to incremental outcomes measured with an agreed holdout, and a written definition of the outcome.",
+      "why": "Credit includes demand that already existed, so paying on credit overpays and rewards generous crediting rules.",
+      "skip": "Outcomes produced entirely by the product, such as orders placed only through its channel."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Trustworthy Online Controlled Experiments: A Practical Guide to A/B Testing",
+      "by": "Ron Kohavi, Diane Tang and Ya Xu, Cambridge University Press",
+      "kind": "book",
+      "url": "https://www.cambridge.org/core/books/trustworthy-online-controlled-experiments/D97B26382EB0EB2DC2019A7A7B518F59",
+      "why": "The standard practitioner reference. Read the chapters on experiment trustworthiness, sample ratio mismatch and guardrail metrics first; use the rest as reference."
+    },
+    {
+      "title": "Understand your Conversion Lift based on users measurement data",
+      "by": "Google Ads Help",
+      "kind": "docs",
+      "url": "https://support.google.com/google-ads/answer/14102450?hl=en",
+      "why": "A short, clear statement of attributed versus incremental conversions from a platform that sells both. Five minutes; useful for explaining the difference to marketing."
+    },
+    {
+      "title": "Sample Ratio Mismatch",
+      "by": "Eppo documentation",
+      "kind": "docs",
+      "url": "https://docs.geteppo.com/statistics/sample-ratio-mismatch/",
+      "why": "How one experimentation platform tests for SRM and the causes it sees most. Read it before debugging your first mismatched split."
+    },
+    {
+      "title": "Sequential Testing",
+      "by": "GrowthBook documentation",
+      "kind": "docs",
+      "url": "https://docs.growthbook.io/statistics/sequential",
+      "why": "Why repeated looks inflate false wins and what sequential intervals cost in power. Read when someone wants to check results daily."
+    },
+    {
+      "title": "Switchback Tests",
+      "by": "Statsig documentation",
+      "kind": "docs",
+      "url": "https://docs.statsig.com/experiments/types/switchback-tests",
+      "why": "When to flip the whole system instead of splitting users, and how burn-in windows handle carryover. Ten minutes."
+    },
+    {
+      "title": "Measuring Ad Effectiveness Using Geo Experiments",
+      "by": "Google Research",
+      "kind": "paper",
+      "url": "https://research.google/pubs/measuring-ad-effectiveness-using-geo-experiments/",
+      "why": "The practical method behind geographic experiments: randomize regions, model the pre-period, read the difference. Skim for the design, skip the regression details."
+    },
+    {
+      "title": "Sample Size Calculator",
+      "by": "Evan Miller",
+      "kind": "guide",
+      "url": "https://www.evanmiller.org/ab-testing/sample-size.html",
+      "why": "A quick way to see how sample size grows as the effect you want to detect shrinks. Use it before promising anyone a two-week test."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-geo-experiments",
+      "note": "Your 'what would have happened without it' question gets three working designs: matched topic splits, location holdouts and difference in differences."
+    },
+    {
+      "id": "concept-ai-referral-attribution",
+      "note": "You see why attributed AI conversions overstate the channel and how a holdout turns them into an incremental estimate."
+    },
+    {
+      "id": "restaurant-growth-attribution",
+      "note": "Your email-to-regular example is worked through with a holdout: 1,170 credited orders, 180 caused."
+    },
+    {
+      "id": "restaurant-unit-economics",
+      "note": "The cost waterfall you described becomes a per-order contribution table by channel, used to price a promotion and a channel shift."
+    },
+    {
+      "id": "restaurant-retention",
+      "note": "Cohort payback is computed for one acquired group, and loyalty enrollment is separated from the repeat orders a program actually adds."
+    },
+    {
+      "id": "concept-ai-unit-economics",
+      "note": "The AI cost per order becomes one line in the contribution table, so a prompt change can be judged in money."
+    },
+    {
+      "id": "concept-outcome-pricing",
+      "note": "You test outcome-based fees against incrementality and see why paying on credited outcomes overpays."
+    },
+    {
+      "id": "concept-data-feedback-loop",
+      "note": "A loop that learns from attributed orders compounds the wrong lesson; this day shows how to label it with incremental outcomes instead."
+    },
+    {
+      "id": "direct-ordering",
+      "note": "A shift from marketplace to direct orders is valued per order, which explains why a flat total can still be a win."
+    },
+    {
+      "id": "concept-geo-measurement",
+      "note": "The frozen panel from day 58 becomes the measuring instrument for a visibility experiment with an untreated comparison group."
+    }
+  ]
+}

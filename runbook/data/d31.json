@@ -1,0 +1,1273 @@
+{
+  "id": "d31",
+  "day": 31,
+  "phase": "p7",
+  "title": "Tokens, context, and what an AI feature costs",
+  "tagline": "Every task has a token bill and a context budget. Learn to read both before you scale a feature.",
+  "minutes": 55,
+  "why": "Most surprises in an AI feature arrive as a bill or as a quietly worse answer, and both trace back to tokens. If you can read a usage record, add up what one finished task really costs, and see what is crowding the context window, you can tell a cache regression from a traffic spike and a truncation bug from a model problem in minutes.",
+  "objectives": [
+    "Read a provider usage record and split it into uncached, cache-written, cache-read and output tokens, each at its own rate",
+    "Compute cost per completed task, including retries, tool loops, judge calls and non-token costs",
+    "Draw a context budget for an agent and say which slot to cut when a conversation runs long",
+    "Lay out a prompt so its static prefix stays cacheable, and prove it with the usage fields",
+    "Compare seat, usage and outcome pricing for an AI feature by margin and by the incentive each creates"
+  ],
+  "lessons": [
+    {
+      "id": "d31-l1",
+      "title": "The token bill of one task",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Every model call returns a **usage record**: the counts of tokens it read and wrote, split by how each kind is billed. One call is rarely the unit that matters. A resolved Relay ticket costs the sum of every call it caused, plus the search, rerank and GPU time around them. Day 24 showed the arithmetic for one call; this lesson adds up a whole task."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "One Relay agent call, usage record (provider that reports cache reads and writes separately)",
+          "code": "{\n  \"id\": \"msg_01JD8F2KQ\",\n  \"model\": \"reply-model\",\n  \"stop_reason\": \"tool_use\",\n  \"usage\": {\n    \"input_tokens\": 1400,\n    \"cache_creation_input_tokens\": 0,\n    \"cache_read_input_tokens\": 7680,\n    \"output_tokens\": 160\n  }\n}",
+          "notes": [
+            "On this provider `input_tokens` is only the uncached remainder. The whole prompt is 1,400 + 0 + 7,680 = 9,080 tokens.",
+            "At Day 24's made-up rates: 1,400 x $2.00/M = $0.00280, 7,680 x $0.20/M = $0.00154, 160 x $10.00/M = $0.00160. Total about $0.00594.",
+            "Without the cache the same call costs 9,080 x $2.00/M + $0.00160 = $0.01976, about 3.3 times as much.",
+            "`stop_reason: tool_use` means this call ends in a tool request, so at least one more call follows for the same ticket."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Two providers, two meanings of input_tokens",
+          "text": "Some providers report cache reads beside `input_tokens`, as above. Others report `cached_tokens` as a subset inside the input count, for example `usage.input_tokens_details.cached_tokens`. A cost script written for one shape double counts or undercounts on the other. Check the provider's usage documentation once, and write the rule down next to the script."
+        },
+        {
+          "t": "h",
+          "text": "From one call to one resolved ticket"
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Cost of ticket 48213, resolved by Relay (made-up rates from Day 24)",
+          "code": "step                          calls  uncached  cached  output      cost\ntriage (self-hosted 8B)         1         -       -       -  $0.00030\nembed query + rerank 30         1         -       -       -  $0.00100\nagent turns (tool loop)         4     5,600  30,720     640  $0.02374\nretry: reply failed schema      1     1,400   7,680     160  $0.00594\njudge, 10% sample, amortized  0.1     6,000       0     300  $0.00150\n------------------------------------------------------------------------\nper ticket                                                   $0.03248\nper resolved ticket (80 percent resolve without a human)     $0.04060",
+          "notes": [
+            "Each agent turn is the call above: $0.00594. Four turns cost $0.02374, and the retry adds a fifth.",
+            "The judge call costs $0.01500 in full (6,000 input, 300 output). It runs on one ticket in ten, so it adds $0.00150 per ticket.",
+            "Triage cost is a share of the GPU pool's hourly cost divided by tickets triaged, an illustrative figure.",
+            "One agent call is $0.00594, yet the ticket is $0.03248, about 5.5 times as much. Dashboards that show cost per call hide this.",
+            "Dividing by resolved tickets, $0.03248 / 0.8 = $0.0406, charges the unresolved fifth to the tickets that succeeded."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Three denominators for the same spend",
+          "columns": [
+            "",
+            "Cost per call",
+            "Cost per task",
+            "Cost per successful outcome"
+          ],
+          "rows": [
+            [
+              "What it counts",
+              "One request and its usage record",
+              "All calls, retries and services a task caused",
+              "Task cost divided by tasks that actually succeeded"
+            ],
+            [
+              "What it hides",
+              "Loops, retries, judge and search costs",
+              "Failures that cost money and delivered nothing",
+              "Little, if success is defined honestly"
+            ],
+            [
+              "Moves when",
+              "Prompt length or output length changes",
+              "Calls per task change, or a step is added",
+              "Quality changes, even at flat spend"
+            ],
+            [
+              "Use it for",
+              "Tuning one prompt",
+              "Comparing two agent designs",
+              "Pricing and margin decisions"
+            ]
+          ],
+          "verdict": "Track all three, and alert on cost per successful outcome. A cheaper prompt that lowers the resolution rate can raise it."
+        },
+        {
+          "t": "p",
+          "text": "To get these numbers you need every call tagged with the task it belongs to. In Relay, every model call carries the trace ID from Day 7, and the LiteLLM proxy logs each call's usage and cost against it. Langfuse groups the LLM spans of one ticket under that trace, so cost per ticket is a group-by, not a guess."
+        },
+        {
+          "t": "p",
+          "text": "Some costs never appear in a token count. The reranker bills per search, the embedding of the query bills per token at a tiny rate, and the self-hosted triage model bills as GPU hours whether or not it is busy. Price these separately and add them to the task. Leaving them out makes self-hosted steps look free."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Spend rose but traffic did not",
+          "text": "Split the change into three factors: tasks, calls per task, and cost per call. Then split cost per call into uncached input, cache writes, cache reads and output. Whichever factor moved names the cause: a loop or retry storm raises calls per task, a broken cache shifts tokens from cache reads to uncached input or writes, and a longer answer raises output."
+        },
+        {
+          "t": "check",
+          "q": "Relay's cost per call fell 20 percent after a prompt rewrite, yet total spend rose with flat ticket volume. What is the most likely explanation?",
+          "options": [
+            "The provider changed its prices on the same day",
+            "The new prompt needs more calls per ticket to finish",
+            "Cache reads are billed at a higher rate than before",
+            "The dashboard counts tickets twice after the change"
+          ],
+          "answer": 1,
+          "explain": "Spend equals tickets times calls per ticket times cost per call. With tickets flat and cost per call down, calls per ticket must have risen, for example more tool loops or more retries. A price change would raise cost per call, which fell."
+        }
+      ]
+    },
+    {
+      "id": "d31-l2",
+      "title": "The context budget",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "The **context window** is the maximum number of tokens a model can take in one call, input and output together. A **context budget** is your own plan for how that space is shared. Everything you send competes for it: instructions, tool definitions, history, retrieved evidence, tool results, and the room you reserve for the answer."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Relay reply agent: working budget per call (the model's window is far larger)",
+          "code": "slot                        cap      how it is held to the cap\nsystem prompt + policies    6,200    reviewed in PRs, counted in CI\ntool schemas (3 tools)      1,480    fixed list, serialized in sorted order\ncustomer memory               400    ten most relevant facts\nconversation history        8,000    older turns summarized\nretrieved evidence          3,000    5 passages x 600 after rerank\ntool results                1,200    order JSON trimmed to 12 fields\nreserved for output         1,500    max_tokens\n-----------------------------------\ntotal of caps              21,780    of a 32,000 working budget\nheadroom                   10,220",
+          "notes": [
+            "The first two rows, 6,200 + 1,480 = 7,680 tokens, are the static prefix that the cache serves in the previous lesson.",
+            "A short ticket uses about 9,080 input tokens per call, well under the caps. The caps matter on the long tail of conversations.",
+            "The working budget is a team choice. It holds cost and latency per call steady, and keeps the model away from the region where it attends poorly.",
+            "The output reservation counts against the same window, so a prompt can fit and still leave no room to answer."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Quality usually degrades well before the hard limit. As input grows, models recall facts less reliably, an effect often called **context rot**, and facts in the middle of a long prompt are used less than facts at the start or end. Relay's symptom is concrete: after 40 turns the agent stops following a rule stated in turn 2, because that turn is now one small piece of a long, noisy history."
+        },
+        {
+          "t": "h",
+          "text": "What running out looks like from outside"
+        },
+        {
+          "t": "list",
+          "items": [
+            "A hard rejection: a 400 error saying the prompt is too long. Only long conversations fail, which is why it slips past short test cases.",
+            "An output cut short: `finish_reason: length` on one API or `stop_reason: max_tokens` on another, with the answer ending mid-sentence. The output cap or the room left in the window ran out.",
+            "Silent truncation by your own code: a framework drops the oldest messages to fit, and with them the customer's order number or an early instruction.",
+            "Quiet decay: no error, but the agent ignores an early instruction or picks a stale fact from deep in the history."
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Relay triage worker against the self-hosted 8B model (vLLM, max-model-len 16384; wording varies by version)",
+          "code": "11:42:07 ticket=90551 turns=31 route=triage model=relay-triage-8b\n11:42:07 POST /v1/chat/completions -> 400\n{\"error\": {\"message\": \"This model's maximum context length is 16384 tokens.\n  However, you requested 17012 tokens (16500 in the messages, 512 in the\n  completion). Please reduce the length of the messages or completion.\",\n  \"type\": \"BadRequestError\", \"code\": 400}}\n11:42:07 ticket=90551 triage_failed attempt=1 retry=yes",
+          "notes": [
+            "16,500 message tokens plus a 512-token completion reservation is 17,012, over the 16,384 limit by 628.",
+            "Only tickets with long histories fail. The triage step sends the whole conversation when it needs only the latest message and a short summary.",
+            "The worker retries a request that will fail identically every time. A 400 for length is not transient."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Before blaming the model, print what it saw",
+          "text": "For a bad answer late in a conversation, log the token count of each slot for that call: system, tools, memory, history, evidence, tool results. Then search the rendered prompt for the instruction or fact the agent missed. If it is absent, your trimming dropped it. If it is present but buried, the fix is placement or summarization, not a different model."
+        },
+        {
+          "t": "tradeoff",
+          "title": "When conversations outgrow the budget",
+          "options": [
+            {
+              "name": "Use a model with a bigger window",
+              "gain": [
+                "No code change",
+                "Nothing is dropped"
+              ],
+              "cost": [
+                "Every call pays for the whole history",
+                "Latency to first token grows with input",
+                "Recall still degrades as context grows"
+              ],
+              "choose": "Choose this when long inputs are rare and each one must be read whole, such as one long contract."
+            },
+            {
+              "name": "Retrieve instead of stuffing",
+              "gain": [
+                "Input stays small and stable",
+                "Fresh content without resending everything"
+              ],
+              "cost": [
+                "A retrieval miss means the fact is absent",
+                "Needs an index and an eval for recall"
+              ],
+              "choose": "Choose this when the material is large and each question needs only a small part of it, like Relay's help center."
+            },
+            {
+              "name": "Compact the history",
+              "gain": [
+                "Bounded cost per turn",
+                "Keeps the thread of a long conversation"
+              ],
+              "cost": [
+                "A summary can drop a constraint or a number",
+                "Summary calls cost tokens and add latency"
+              ],
+              "choose": "Choose this for long-running conversations or agent loops where old turns matter only in outline."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Tools help you measure before you cut. Token counting endpoints, such as Anthropic's `count_tokens` and OpenAI's input token count endpoint, return the input size of a request before you send it, so a worker can choose a cheaper path or trim instead of collecting a 400. For a self-hosted vLLM model, the server's `/tokenize` endpoint does the same job."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Relay's agent forgets a customer's \"please do not email me\" from turn 3, but only in conversations longer than about 40 turns. Before changing models, what two things do you check?",
+          "answer": "First, whether the instruction is still in the prompt at all, by searching the rendered prompt for that call: a trimming rule may have dropped it. Second, where it sits: if it survives only deep in a long history, move durable preferences into the customer memory slot near the top, or into the summary, so it stays short and prominent."
+        }
+      ]
+    },
+    {
+      "id": "d31-l3",
+      "title": "Shrinking context without losing the answer",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Every shrinking technique removes or rewrites tokens, and every one can remove the token that mattered. Pick the technique by which slot is large, then prove on complete tasks that answers did not get worse. Measuring tokens saved alone is how a team ships a cheaper agent that resolves fewer tickets."
+        },
+        {
+          "t": "compare",
+          "caption": "Ways to shrink context, what they save, and what they risk",
+          "columns": [
+            "",
+            "What it does",
+            "Main risk",
+            "How you tell it broke"
+          ],
+          "rows": [
+            [
+              "Prune",
+              "Drops old turns or old tool results",
+              "Drops a fact the next turn needs",
+              "Agent asks again for something the customer already gave"
+            ],
+            [
+              "Summarize or compact",
+              "Replaces old turns with a shorter account",
+              "Loses exceptions, numbers and promises",
+              "Eval cases about early commitments fail"
+            ],
+            [
+              "Trim tool results",
+              "Keeps only the fields the agent uses",
+              "Removes a field a rare question needs",
+              "Answers say \"not available\" for data the API returned"
+            ],
+            [
+              "Retrieve, do not stuff",
+              "Sends a few relevant passages, not the corpus",
+              "The right passage is not retrieved",
+              "Retrieval recall falls on the eval set"
+            ],
+            [
+              "Compress the prompt",
+              "Removes low-information tokens with a small model",
+              "Garbles exact values such as IDs",
+              "Order numbers or amounts come back wrong"
+            ]
+          ],
+          "verdict": "Trim tool results and retrieve first, because they remove noise you never needed. Compact history next. Use learned compression last, and never on text where exact values matter."
+        },
+        {
+          "t": "p",
+          "text": "Mature implementations exist for each. Anthropic's API offers **compaction**, which summarizes earlier context on the server, and **context editing**, which clears old tool results; both are beta features at the time of writing. OpenAI's API has its own context management and compaction options. LangGraph and LangChain ship message-trimming helpers. LLMLingua is a research-grade library for learned prompt compression."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Summarize history or keep it verbatim",
+          "options": [
+            {
+              "name": "Keep verbatim",
+              "gain": [
+                "Exact wording of every promise and number",
+                "Cache-friendly, since history only grows at the end"
+              ],
+              "cost": [
+                "Cost per turn grows with conversation length",
+                "Long histories bury early instructions"
+              ],
+              "choose": "Choose this for conversations that stay short, or for the last few turns of any conversation."
+            },
+            {
+              "name": "Summarize older turns",
+              "gain": [
+                "Bounded size per call",
+                "Early decisions restated in a short, prominent form"
+              ],
+              "cost": [
+                "A bad summary loses a constraint silently",
+                "Rewriting history changes the prefix and costs cache reuse"
+              ],
+              "choose": "Choose this past a turn threshold, keeping recent turns verbatim and commitments in a structured ledger."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Lay out the prompt so the prefix stays cacheable"
+        },
+        {
+          "t": "layers",
+          "title": "Relay's reply prompt, top to bottom",
+          "layers": [
+            {
+              "name": "Tool definitions",
+              "role": "The three MCP tools, serialized in a fixed, sorted order.",
+              "breaks": "A tool list built from an unordered set changes order between requests and misses the cache."
+            },
+            {
+              "name": "System prompt and policies",
+              "role": "Stable instructions and refund policy. The cache breakpoint sits at the end of this layer.",
+              "breaks": "Any per-request value placed here makes every prefix unique."
+            },
+            {
+              "name": "Customer memory",
+              "role": "Ten durable facts for this customer, such as \"no email\".",
+              "breaks": "Grows without a cap, or holds stale preferences the customer has changed."
+            },
+            {
+              "name": "History",
+              "role": "A summary of older turns, then recent turns verbatim.",
+              "breaks": "A summary rewritten every turn invalidates everything after it."
+            },
+            {
+              "name": "Evidence and the new message",
+              "role": "Reranked passages, trimmed tool results, the current message and the current time.",
+              "breaks": "Oversized tool results crowd out evidence and the output reservation."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Provider prompt caching matches an exact prefix from the first token, as Day 24 showed. The layout rule follows: stable content first, per-customer content next, per-request content last. Providers differ in the mechanics. OpenAI caches eligible prefixes automatically above a minimum length. Anthropic caches at breakpoints you mark, and also offers an automatic mode. Entries expire after minutes of inactivity unless you choose a longer retention."
+        },
+        {
+          "t": "code",
+          "lang": "diff",
+          "title": "The prompt edit that broke Relay's cache",
+          "code": "--- prompts/reply_system.txt   v31\n+++ prompts/reply_system.txt   v32\n@@ -1,3 +1,4 @@\n+Customer: {customer_name} (tier: {tier}). Local time: {now}.\n You are Relay, the support assistant for the store.\n Follow the refund policy below exactly.\n Never promise delivery dates the order system does not show.",
+          "notes": [
+            "The new first line differs for every customer and every second, so no two requests share a prefix.",
+            "The template still renders, tests pass, and answers look the same. Only the usage fields and the bill change.",
+            "Moving the line into the final user turn keeps the personalization and restores the shared prefix."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Static cacheable prefix or personalization at the top",
+          "options": [
+            {
+              "name": "Static prefix, details last",
+              "gain": [
+                "Cache reads on every request after the first",
+                "Lower time to first token"
+              ],
+              "cost": [
+                "Per-customer details sit far from the instructions",
+                "Needs discipline in template reviews"
+              ],
+              "choose": "Choose this for any high-volume route with a long shared system prompt."
+            },
+            {
+              "name": "Personalized top of prompt",
+              "gain": [
+                "Customer context framed before instructions",
+                "Simple template"
+              ],
+              "cost": [
+                "No prefix reuse, full input price on every call",
+                "Higher latency on long prompts"
+              ],
+              "choose": "Choose this only for low-volume routes or prompts below the provider's minimum cacheable length."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Caching is not compression",
+          "text": "A cached prefix is cheaper and faster to process, but it still occupies the context window and still dilutes attention. Caching fixes the bill for a long stable prompt. It does nothing for an agent that loses track of an instruction in a long history."
+        },
+        {
+          "t": "check",
+          "q": "Relay starts summarizing history after turn 20 and rewrites the whole summary every turn. Cost per turn falls, but cache reads on long conversations drop to the static prefix only. Why?",
+          "options": [
+            "Summaries are never eligible for caching",
+            "The provider caps cache size at 20 turns",
+            "The rewritten summary changes the prefix after the static layers",
+            "Summaries are billed as output tokens"
+          ],
+          "answer": 2,
+          "explain": "The cache matches up to the first changed token. Rewriting the summary each turn changes everything after the static layers, so only the tools and system prompt still hit. Updating the summary only every N turns, and appending in between, recovers reuse."
+        }
+      ]
+    },
+    {
+      "id": "d31-l4",
+      "title": "Unit economics and pricing an AI feature",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Unit economics** compares what one unit of delivered value earns with what it costs to serve. For Relay the unit is a resolved ticket. The question a pricing decision answers is how much of the price is left after model calls, retrieval, GPU time and human escalations, and whether that margin grows or shrinks as customers use the feature more."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "One store tenant, one month (made-up prices and volumes)",
+          "code": "tickets handled by Relay                40,000\nresolved without a human                32,000   (80%)\nvariable cost   40,000 x $0.0325         $1,300\nfixed share (GPU pool, search, traces)    $400\ntotal cost to serve                     $1,700\n\npricing model   how it is billed            revenue   margin\nseat            10 seats x $150 per month    $1,500     -13%\nusage           $0.06 per conversation       $2,400      29%\noutcome         $0.10 per resolution         $3,200      47%",
+          "notes": [
+            "Margin is (revenue - cost) / revenue: (1,500 - 1,700) / 1,500 = -13%, 700 / 2,400 = 29%, 1,500 / 3,200 = 47%.",
+            "Seat pricing loses money here because ticket volume, not seat count, drives cost. A busier store costs more to serve at the same seat count.",
+            "Under outcome pricing, revenue falls if the resolution rate falls, so quality and margin move together."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Seat, usage or outcome pricing",
+          "options": [
+            {
+              "name": "Seat",
+              "gain": [
+                "Predictable bill for the buyer",
+                "Simple to sell and invoice"
+              ],
+              "cost": [
+                "Cost tracks usage, revenue does not",
+                "Heavy users erode margin"
+              ],
+              "choose": "Choose this when usage per seat is stable and the AI assists a human who holds the seat."
+            },
+            {
+              "name": "Usage",
+              "gain": [
+                "Revenue tracks cost",
+                "Easy to meter from logs"
+              ],
+              "cost": [
+                "Buyer bill is hard to predict",
+                "Rewards volume, including wasted conversations"
+              ],
+              "choose": "Choose this when cost per unit is well understood and buyers accept variable bills."
+            },
+            {
+              "name": "Outcome",
+              "gain": [
+                "Buyer pays for value delivered",
+                "Vendor is paid to improve quality"
+              ],
+              "cost": [
+                "Needs an outcome definition both sides trust",
+                "Tempts the vendor to count shallow closures"
+              ],
+              "choose": "Choose this when the outcome is observable, attributable and hard to game, such as a confirmed resolution."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Outcome pricing is already a commercial model in support. Intercom's Fin publishes what it counts as a billable outcome, including when a customer confirms an answer helped or leaves without asking for more, and what it does not count. Read definitions like that skeptically: if a customer comes back the next day with the same problem, was it a resolution? The answer decides whether the price rewards real work."
+        },
+        {
+          "t": "h",
+          "text": "The levers, in the order to pull them"
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Stop waste: cap retries and tool loops, and treat deterministic failures as final (Day 24).",
+            "Cache the static prefix and verify the read counts after every prompt change.",
+            "Trim tool results and history so each call sends what the answer needs.",
+            "Move work nobody waits for, such as nightly re-triage and eval runs, to a batch API. Anthropic and OpenAI both document a 50 percent discount for batches that complete within 24 hours.",
+            "Route easy, well-evaluated categories to a smaller model, with escalation to the large one.",
+            "Only then negotiate committed-use pricing, because commitments lock in today's waste."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "One large model for everything or routing easy work to a small one",
+          "options": [
+            {
+              "name": "One large model",
+              "gain": [
+                "One prompt, one eval, one cache",
+                "Best quality on hard tickets"
+              ],
+              "cost": [
+                "Pays large-model prices for \"where is my order\"",
+                "Bigger latency on simple turns"
+              ],
+              "choose": "Choose this while volume is small or the easy categories are not yet measured."
+            },
+            {
+              "name": "Route by difficulty",
+              "gain": [
+                "Large share of traffic at a fraction of the price",
+                "Faster replies on simple turns"
+              ],
+              "cost": [
+                "A classifier that can misroute",
+                "Two prompts, two evals, separate caches"
+              ],
+              "choose": "Choose this when an eval shows the small model matches on named categories and misroutes can escalate."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Budgets turn economics into limits. Relay's LiteLLM proxy sets a monthly budget per tenant key with a soft threshold that only alerts and a hard maximum that rejects requests before they reach the provider. Day 35 covers gateway budgets and rate limits in depth. Here the point is placement: alert at 80 percent of budget and on cost per resolved ticket, so a loop is caught days before the hard limit stops a tenant."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A tenant hits its budget mid-month",
+          "text": "Do not raise the limit first. Compare that tenant's tickets, calls per ticket and cost per call with last month. A jump in calls per ticket points at a loop or retry storm; a jump in cost per call points at a cache regression or longer inputs; a jump in tickets is real growth and a pricing conversation."
+        },
+        {
+          "t": "check",
+          "q": "Relay's tenants pay per resolution. A product manager proposes counting a ticket as resolved when the customer stops replying for 24 hours. What is the main risk?",
+          "options": [
+            "Billing becomes harder to compute from logs",
+            "Silence after a bad answer is billed as success",
+            "Customers who reply quickly are charged twice",
+            "Resolution rates become too low to price"
+          ],
+          "answer": 1,
+          "explain": "A customer who gives up looks the same as one who was helped, so the vendor is paid for failures and has a reason not to look closely. Pair the definition with signals such as reopen rate and satisfaction, or require confirmation."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Cost per ticket doubles or worse overnight after a prompt edit, with flat ticket volume",
+      "causes": [
+        "A per-request value now sits in the prefix, so the cache never hits",
+        "Tool definitions are serialized in a changing order"
+      ],
+      "look": "Usage fields on a sample of calls before and after the deploy: cache reads, cache writes and uncached input.",
+      "confirm": "Cache reads fall to zero while cache writes or uncached input rise by the size of the static prefix. Diffing two rendered prompts shows the first differing token near the top.",
+      "fix": "Move per-request content below the cache breakpoint and add a CI check that a second identical request reads from cache. Costs a little template discipline."
+    },
+    {
+      "symptom": "Usage shows cached input tokens at 0 on every call, from the first day",
+      "causes": [
+        "Prefix shorter than the provider minimum",
+        "No cache marker on a provider that needs one",
+        "Requests sharing a prefix arrive further apart than the cache lifetime",
+        "Traffic split across workspaces, keys or replicas that do not share a cache"
+      ],
+      "look": "The provider caching docs for minimum length and lifetime, the request body for markers, and the gap between requests that share a prefix.",
+      "confirm": "Two identical requests sent seconds apart still show zero cache reads.",
+      "fix": "Lengthen or consolidate the shared prefix, add the marker, or pick a longer retention option where the provider offers one; each has a write or retention cost."
+    },
+    {
+      "symptom": "finish_reason length (or stop_reason max_tokens) and replies cut mid-sentence",
+      "causes": [
+        "Output cap too low for the new answer format",
+        "Little room left in the window after a long input"
+      ],
+      "look": "Output token count against max_tokens, and input count against the window, on truncated responses.",
+      "confirm": "Output tokens equal the cap on every truncated reply.",
+      "fix": "Raise the cap or ask for shorter output, put decision fields first, and treat truncation as a hard failure instead of retrying unchanged."
+    },
+    {
+      "symptom": "400 context length exceeded, but only on long conversations",
+      "causes": [
+        "A step sends the full history when it needs only recent turns",
+        "No budget check before the call"
+      ],
+      "look": "The token count per slot for failing calls, and which route they took.",
+      "confirm": "Failures correlate with turn count, and every failure exceeds the limit by a few hundred to a few thousand tokens.",
+      "fix": "Count tokens before sending, send a summary plus recent turns, and mark length errors non-retryable."
+    },
+    {
+      "symptom": "The agent ignores an early instruction once the history is long",
+      "causes": [
+        "The instruction was trimmed out",
+        "It is present but buried deep in a long, noisy history"
+      ],
+      "look": "The rendered prompt of a failing late turn, searched for the instruction.",
+      "confirm": "Absent means trimming dropped it; present but far from the end means attention decay.",
+      "fix": "Pin durable preferences in a memory slot near the top, summarize old turns, and add long-conversation cases to the eval."
+    },
+    {
+      "symptom": "Spend up 40 percent, cost per call flat, ticket volume flat",
+      "causes": [
+        "More calls per ticket from a tool loop",
+        "Retries on a deterministic failure"
+      ],
+      "look": "Calls per ticket by route, and attempt counts in worker logs.",
+      "confirm": "A small set of tickets with many attempts each, all failing the same way.",
+      "fix": "Cap attempts, stop retrying deterministic errors, and alert on calls per task."
+    },
+    {
+      "symptom": "Cost per call improved after an optimization, but cost per resolved ticket rose",
+      "causes": [
+        "The cheaper setup resolves fewer tickets",
+        "More escalations to humans"
+      ],
+      "look": "Resolution rate and escalation rate before and after, by ticket category.",
+      "confirm": "Resolution rate fell in the categories the change touched.",
+      "fix": "Roll back for those categories, or route them to the larger model, and judge future changes on cost per resolved ticket."
+    },
+    {
+      "symptom": "A tenant's requests start failing with budget_exceeded before month end",
+      "causes": [
+        "A loop or retry storm on that tenant",
+        "Real growth the plan did not anticipate"
+      ],
+      "look": "The gateway spend log for that tenant key, by day and by route.",
+      "confirm": "A step change in calls per ticket on one day points to a bug; a gradual rise in tickets points to growth.",
+      "fix": "Fix the loop first, then decide on the budget. Add a soft-budget alert so this is seen earlier next time."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Usage record",
+      "def": "The token counts a provider returns with each call, split into categories billed at different rates, such as uncached input, cache writes, cache reads and output."
+    },
+    {
+      "term": "Cost per completed task",
+      "def": "The total cost of every call, retry, tool and service one task caused, as opposed to the cost of a single API call."
+    },
+    {
+      "term": "Context window",
+      "def": "The maximum number of tokens a model can take in one call, counting the input and the output it generates."
+    },
+    {
+      "term": "Context budget",
+      "def": "Your plan for sharing the window among instructions, tools, history, evidence, tool results and the output reservation, with a cap per slot."
+    },
+    {
+      "term": "Context rot",
+      "def": "The tendency of models to use information less reliably as input grows, so quality falls well before the hard window limit."
+    },
+    {
+      "term": "Static prefix",
+      "def": "The part of a prompt that is byte-identical across requests, placed first so provider prompt caching can reuse it."
+    },
+    {
+      "term": "Cache breakpoint",
+      "def": "A marked position in the prompt up to which the provider caches the processed prefix. Content after it can vary without breaking reuse."
+    },
+    {
+      "term": "Compaction",
+      "def": "Replacing older conversation turns with a shorter summary so a long conversation fits a bounded budget."
+    },
+    {
+      "term": "Context editing",
+      "def": "Clearing parts of the history, such as old tool results, before the model sees the next request, without summarizing them."
+    },
+    {
+      "term": "Prompt compression",
+      "def": "Shortening prompt text with a learned method that removes low-information tokens, at some risk to exact values."
+    },
+    {
+      "term": "Batch API",
+      "def": "An asynchronous endpoint that accepts many requests and returns results later, at a discount, for work nobody waits on."
+    },
+    {
+      "term": "Gross margin per task",
+      "def": "Revenue for one unit of value minus its cost to serve, divided by revenue."
+    },
+    {
+      "term": "Outcome pricing",
+      "def": "Charging for a defined delivered result, such as a confirmed resolution, instead of seats or raw usage."
+    }
+  ],
+  "apply": {
+    "title": "Price one task in your own project",
+    "minutes": 20,
+    "steps": [
+      "Pick one task your project performs end to end, such as answering one question or completing one agent run, and run it once with logging of every model call's usage record.",
+      "Add up uncached input, cache writes, cache reads and output across all calls, price each at your provider's rates, and compare the total with the cost of the single largest call.",
+      "Print the token count of each part of the largest prompt: system, tools, history, retrieved text, tool results. Note the biggest slot.",
+      "Send the same request twice within a minute and check whether the second shows cache reads. If not, find the first part of the prompt that differs between requests or check the provider's minimum cacheable length."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d31-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "unit-economics",
+        "cost-per-task"
+      ],
+      "diagnostic": true,
+      "q": "Two designs for a support agent are being compared on cost. Which denominator gives the fairest comparison?",
+      "options": [
+        "Total spend divided by tickets resolved without a human",
+        "Total spend divided by the number of API calls made",
+        "Total spend divided by the input tokens processed",
+        "Total spend divided by the number of active customers"
+      ],
+      "answer": 0,
+      "explain": "The designs differ in how many calls, retries and escalations they need, so the fair unit is the delivered outcome. Cost per call rewards a design that makes many cheap calls and resolves less.",
+      "why": [
+        "",
+        "A design with many cheap calls looks good per call and can cost more per ticket.",
+        "Token counts ignore output pricing, retries that fail, and whether the ticket was resolved.",
+        "Customer count mixes in how often customers write, which neither design controls."
+      ]
+    },
+    {
+      "id": "d31-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "usage-record",
+        "prompt-caching"
+      ],
+      "context": "A teammate's cost script adds `input_tokens` and `cached_tokens` and prices the sum as input. It reports far more input than the provider invoice. The provider's response looks like this.",
+      "artifact": {
+        "lang": "json",
+        "title": "usage from a provider that nests cached tokens",
+        "code": "{\n  \"usage\": {\n    \"input_tokens\": 9080,\n    \"input_tokens_details\": {\"cached_tokens\": 7680},\n    \"output_tokens\": 160\n  }\n}"
+      },
+      "q": "What is the correct reading of this record?",
+      "options": [
+        "16,760 input tokens, 7,680 of them cached",
+        "1,400 input tokens in total, none of them cached",
+        "9,080 input tokens: 7,680 cached and 1,400 uncached",
+        "9,080 uncached input tokens plus 7,680 cached ones"
+      ],
+      "answer": 2,
+      "explain": "On this response shape the cached count is a subset nested inside the input count, so the prompt was 9,080 tokens and 1,400 of them were uncached. The script applied the rule of a provider that reports cache reads beside the input count.",
+      "why": [
+        "This adds the subset to the total it belongs to, counting 7,680 tokens twice.",
+        "This takes only the uncached remainder as the whole prompt.",
+        "",
+        "This is the other provider's convention applied to this one, and it overstates the bill."
+      ]
+    },
+    {
+      "id": "d31-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "prompt-caching",
+        "cost-regression"
+      ],
+      "context": "The day after prompt v32 shipped, Relay's cost per ticket nearly quadrupled. Ticket volume and length are unchanged. On every agent call, `cache_read_input_tokens` is 0 and `cache_creation_input_tokens` is about 7,700.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "The provider raised its input price overnight",
+        "A per-request value was added above the cache breakpoint",
+        "Traffic gaps now exceed the cache lifetime",
+        "Answers became longer and cost more in output"
+      ],
+      "answer": 1,
+      "explain": "Every call writes the whole prefix and none reads it, which means no two requests share a prefix. That happens when something that changes per request, such as a name or timestamp, sits inside the cached part. Gaps longer than the lifetime would still give hits during busy hours.",
+      "why": [
+        "A price change does not move tokens from cache reads to cache writes.",
+        "",
+        "Relay's traffic is continuous, and this would leave hits during busy periods, not zero everywhere.",
+        "Output tokens are unchanged in the scenario, and the usage shift is all on the input side."
+      ]
+    },
+    {
+      "id": "d31-q04",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "truncation",
+        "context-budget"
+      ],
+      "context": "Relay's reply summaries started ending mid-sentence after a template change asked for a longer, itemized format.",
+      "artifact": {
+        "lang": "json",
+        "title": "A truncated response",
+        "code": "{\n  \"finish_reason\": \"length\",\n  \"usage\": {\"prompt_tokens\": 5200, \"completion_tokens\": 300},\n  \"request\": {\"max_tokens\": 300, \"model_context_window\": 128000}\n}"
+      },
+      "q": "What is the best fix?",
+      "options": [
+        "Move to a model with a larger context window",
+        "Shrink retrieved evidence to free room in the window",
+        "Retry the request until a complete answer arrives",
+        "Raise the output cap or shorten the format, and check finish_reason"
+      ],
+      "answer": 3,
+      "explain": "Completion tokens equal the 300-token cap while the prompt uses a small fraction of the window, so the output cap is what ran out. The longer format needs a higher cap or a tighter spec, and code should treat `length` as a failure.",
+      "why": [
+        "The window is nowhere near full; 5,200 of 128,000 tokens are used.",
+        "Input size is not the constraint here, so trimming evidence changes nothing.",
+        "The same request truncates at the same cap every time.",
+        ""
+      ]
+    },
+    {
+      "id": "d31-q05",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "compaction",
+        "context-budget"
+      ],
+      "context": "Some wholesale customers keep one Relay conversation open for weeks, past 150 turns. Late in these conversations the agent forgets commitments made early, such as an agreed refund amount, and cost per turn keeps climbing.",
+      "q": "Which approach fits best?",
+      "options": [
+        "Switch to a model with the largest available window",
+        "Drop every turn older than the last twenty",
+        "Summarize older turns and keep commitments in a pinned ledger",
+        "Compress the whole history with a learned compressor"
+      ],
+      "answer": 2,
+      "explain": "Bounded cost needs older turns shortened, and the failure is lost commitments, so those must be kept in a structured, prominent place rather than trusted to a summary. A bigger window keeps cost growing and does not fix buried facts.",
+      "why": [
+        "Cost per turn keeps growing, and recall of early facts still degrades in long contexts.",
+        "This bounds cost but deletes the early commitments outright.",
+        "",
+        "Learned compression risks garbling exact amounts, which are the facts being lost."
+      ]
+    },
+    {
+      "id": "d31-q06",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "prompt-caching",
+        "prompt-layout"
+      ],
+      "q": "Which of these keep a long static prefix cacheable across requests? Select all that apply.",
+      "options": [
+        "Moving the current time to the end of the prompt",
+        "Serializing tool definitions in a fixed, sorted order",
+        "Putting the customer's name in the first line of the system prompt",
+        "Placing retrieved passages after the cache breakpoint",
+        "Shuffling few-shot examples on each request for variety"
+      ],
+      "answers": [
+        0,
+        1,
+        3
+      ],
+      "explain": "The cache matches from the first token to the first difference, so anything that varies per request must come after the stable part, and the stable part must be byte-identical. A name in the first line or shuffled examples change the prefix on every request."
+    },
+    {
+      "id": "d31-q07",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "cost-per-task",
+        "observability"
+      ],
+      "q": "Put the steps for measuring Relay's cost per resolved ticket in order.",
+      "items": [
+        "Tag every model and tool call with the ticket's trace ID",
+        "Collect usage records for all calls with that ID, retries included",
+        "Price uncached, cached and output tokens at their own rates",
+        "Sum priced calls and non-token costs for each ticket",
+        "Divide the period's total by the number of resolved tickets"
+      ],
+      "explain": "Without a shared ID you cannot group calls into tickets, and without each category priced separately a cache regression is invisible. Dividing by resolved tickets last charges failed attempts to the outcomes that succeeded."
+    },
+    {
+      "id": "d31-q08",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "context-compression",
+        "context-budget"
+      ],
+      "q": "Match each technique to the failure it most often causes.",
+      "pairs": [
+        [
+          "Summarizing old turns",
+          "An early promise or exception disappears from the account"
+        ],
+        [
+          "Trimming tool results",
+          "A field a rare question needed was never sent"
+        ],
+        [
+          "Retrieving instead of stuffing",
+          "The passage with the answer is not among those returned"
+        ],
+        [
+          "Learned prompt compression",
+          "An order number or amount comes back slightly wrong"
+        ],
+        [
+          "Moving to a bigger window",
+          "Every call pays for the entire history"
+        ]
+      ],
+      "explain": "Each technique fails where it removes or rewrites information: summaries lose details, trimming loses fields, retrieval loses passages, compression loses exact values. A bigger window removes nothing and pays for it in cost and latency on every call."
+    },
+    {
+      "id": "d31-q09",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "outcome-pricing",
+        "unit-economics"
+      ],
+      "q": "Compared with per-conversation usage pricing, what new risk does per-resolution outcome pricing introduce for the buyer?",
+      "options": [
+        "The bill no longer tracks the number of conversations",
+        "The vendor can raise prices without notice",
+        "The vendor earns more by counting shallow closures as resolutions",
+        "The buyer must host the model to measure outcomes"
+      ],
+      "answer": 2,
+      "explain": "Outcome pricing pays the vendor for whatever counts as an outcome, so a loose definition rewards closing tickets that were not really solved. The bill not tracking conversation count is a feature, not a risk.",
+      "why": [
+        "Decoupling the bill from conversation volume is the intended effect.",
+        "Pricing terms are contractual under either model.",
+        "",
+        "Outcomes are measured from the vendor's logs and the buyer's signals, not by hosting the model."
+      ]
+    },
+    {
+      "id": "d31-q10",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "model-routing",
+        "unit-economics"
+      ],
+      "context": "About 60 percent of Relay's tickets are order-status questions answered from one tool call. An eval shows a small model matches the large one on that category, and does worse on refunds and complaints.",
+      "q": "Which approach fits best?",
+      "options": [
+        "Keep the large model for all tickets for consistency",
+        "Move all tickets to the small model to cut cost",
+        "Send order-status tickets to a batch API for the discount",
+        "Route order-status tickets to the small model and escalate on doubt"
+      ],
+      "answer": 3,
+      "explain": "The eval supports the small model on one named category and not on others, which is exactly the case for routing by difficulty with an escape hatch. A batch API is for work nobody waits on, and customers are waiting for these replies.",
+      "why": [
+        "This pays large-model prices on the 60 percent where the eval shows no gain.",
+        "The eval shows the small model is worse on refunds and complaints.",
+        "Customers wait for these answers, so hours of batch latency are unacceptable.",
+        ""
+      ]
+    },
+    {
+      "id": "d31-q11",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "budgets",
+        "cost-regression"
+      ],
+      "context": "Calls for one store tenant began failing on the 21st of the month.",
+      "artifact": {
+        "lang": "log",
+        "title": "gateway and spend summary for tenant acme",
+        "code": "21 09:14:02 key=tenant-acme 400 budget_exceeded spend=1400.08 max_budget=1400\n\nday    tickets  calls/ticket  cost/call\n14       1,310          5.0    $0.0065\n15       1,290          5.1    $0.0065\n16       1,320         16.8    $0.0066\n20       1,305         17.2    $0.0065"
+      },
+      "q": "What should you do first?",
+      "options": [
+        "Raise the tenant's budget so service resumes today",
+        "Find what tripled calls per ticket from the 16th",
+        "Remove the budget limit for this tenant entirely",
+        "Switch the tenant to a cheaper model for the rest of the month"
+      ],
+      "answer": 1,
+      "explain": "Tickets and cost per call are flat, while calls per ticket jumped from about 5 to about 17 on one day. That step change is a loop or retry storm, which a bigger budget would only fund. Restore service with a temporary limit if you must, but the cause comes first.",
+      "why": [
+        "Raising the limit pays for the loop and leaves the cause in place.",
+        "",
+        "Removing the limit removes the control that caught the problem.",
+        "A cheaper model would still be called three times too often."
+      ]
+    },
+    {
+      "id": "d31-q12",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "cost-regression",
+        "observability"
+      ],
+      "q": "Describe the monitoring you would add so that a threefold cost regression in Relay is caught within a day, and say what each signal points to.",
+      "rubric": [
+        "Cost per resolved ticket per route, not just daily spend",
+        "Calls per task, catching loops and retries",
+        "Share of input tokens served from cache per route, catching prefix regressions",
+        "Output tokens per call and truncation rate",
+        "Alerts tied to deploys, plus a CI check that a repeated request reads from cache"
+      ],
+      "model": "I would chart cost per resolved ticket by route and alert on a day-over-day jump. Beneath it I would track calls per ticket, which catches loops and retries, and the share of input tokens read from cache, which catches a prompt edit that breaks the prefix. Output tokens per call and the rate of length finishes catch format changes. Each prompt deploy would run a CI check that a second identical request shows cache reads."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d31-x1",
+      "title": "The bill after prompt v32",
+      "brief": "Finance reports that Relay's cost per ticket went from about $0.032 to about $0.139 on Tuesday. Two changes shipped Monday night: prompt v32, which personalizes the greeting, and a retrieval change that returns 8 passages instead of 5. The engineer on call says the extra passages are obviously the cause and wants to revert them.",
+      "steps": [
+        {
+          "q": "What do you do first?",
+          "options": [
+            "Revert the retrieval change, since it added the most text",
+            "Compare per-call usage fields from Monday and Tuesday by category",
+            "Ask the provider whether prices changed on Tuesday",
+            "Lower max_tokens to cut output cost"
+          ],
+          "answer": 1,
+          "explain": "Two changes shipped, and the usage fields say which token category grew. Reverting on a hunch may remove the wrong change and still leave the bill high. Output is a guess the data can check in seconds.",
+          "reveal": "Per call, uncached input rose from 1,400 to 3,200, cache reads fell from 7,680 to 0, and cache writes rose from 0 to 7,700. Output and calls per ticket did not change.",
+          "artifact": {
+            "lang": "text",
+            "title": "Average agent call, made-up rates (cache write $2.50/M)",
+            "code": "                     Monday (v31)   Tuesday (v32)\ninput_tokens                1,400           3,200\ncache_creation                  0           7,700\ncache_read                  7,680               0\noutput_tokens                 160             160\ncost per call            $0.00594        $0.02725\nagent calls per ticket        5.0             5.0\ncost per ticket          $0.03248        $0.13905"
+          }
+        },
+        {
+          "q": "Which change explains most of the increase?",
+          "options": [
+            "The extra passages, through 1,800 more uncached tokens per call",
+            "The lost cache, through writing instead of reading the prefix",
+            "Longer replies, through more output tokens",
+            "More tool calls per ticket"
+          ],
+          "answer": 1,
+          "explain": "The passages add 1,800 x $2.00/M = $0.0036 per call. The lost cache turns a $0.00154 read into a $0.01925 write, adding about $0.0177 per call, nearly five times as much. Output and calls per ticket are unchanged.",
+          "reveal": "Diffing the rendered prompts for two customers shows the first difference in the first line of the system prompt.",
+          "artifact": {
+            "lang": "diff",
+            "code": "+Customer: {customer_name} (tier: {tier}). Local time: {now}.\n You are Relay, the support assistant for the store."
+          }
+        },
+        {
+          "q": "What is the right fix?",
+          "options": [
+            "Revert the passage change and leave the greeting as it is",
+            "Choose a longer cache lifetime so the entries survive",
+            "Move the personalized line below the cache breakpoint",
+            "Turn off prompt caching, since it no longer saves money"
+          ],
+          "answer": 2,
+          "explain": "The line changes on every request, so no lifetime setting can make two requests share it. Moving it after the static layers restores reuse and keeps the personalization. The passage change is a separate, smaller cost to judge on retrieval quality.",
+          "reveal": "With the line moved, cache reads return to 7,680 per call. With 8 passages kept, cost per call is $0.00954 and cost per ticket $0.05048, up 55 percent on Monday for better retrieval."
+        },
+        {
+          "q": "How do you stop this class of regression reaching production again?",
+          "options": [
+            "Ban personalized content in all prompts",
+            "Review every prompt diff more carefully by hand",
+            "Test cache reads in CI and alert on cached share",
+            "Pin the provider model version in config"
+          ],
+          "answer": 2,
+          "explain": "The failure is silent in tests and visible only in usage fields, so the check must read those fields. A CI request repeated twice and a production alert on the cached share of input catch it the same day. Bans and careful reading do not scale."
+        }
+      ],
+      "debrief": "Root cause: prompt v32 put a per-request line above the cache breakpoint, so every call wrote the 7,700-token prefix at the write rate instead of reading it at a tenth of the input rate. The obvious suspect, three extra passages, accounted for about a sixth of the increase. The fix moved the line below the static layers. The lesson: split a cost change by token category before reverting anything, and make cache reads a tested, monitored property of every prompt."
+    },
+    {
+      "id": "d31-x2",
+      "title": "Design review: weeks-long wholesale conversations",
+      "brief": "Relay is adding wholesale buyers who keep one conversation open for weeks. Constraints from the design review: commitments such as agreed prices and refund amounts must never be lost; cost per turn must stay roughly flat after the first 30 turns; the static prefix must keep hitting the cache. A pilot with 12 buyers shows cost per turn rising steadily and two lost commitments.",
+      "steps": [
+        {
+          "q": "What do you look at first?",
+          "options": [
+            "A token breakdown by slot for late turns in the pilot",
+            "Prices for a model with the largest available window",
+            "A learned compressor applied to the whole prompt",
+            "A rule that drops every turn older than 30"
+          ],
+          "answer": 0,
+          "explain": "You cannot pick the right cut without knowing which slot is large. A bigger window and blanket compression act without evidence, and dropping turns would delete the commitments the review says must be kept.",
+          "reveal": "At turn 150 the prompt averages 61,000 tokens: tool results 37,000, history 15,000, static prefix 7,680, evidence 1,300. Most tool results are full price lists returned by a catalog tool weeks ago.",
+          "artifact": {
+            "lang": "text",
+            "title": "Average prompt at turn 150, pilot",
+            "code": "slot              tokens   share\nstatic prefix      7,680     13%\ntool results      37,000     61%\nhistory           15,000     25%\nevidence           1,300      2%\n--------------------------------\ntotal             60,980"
+          }
+        },
+        {
+          "q": "Given that breakdown, what is the first cut?",
+          "options": [
+            "Summarize the whole conversation history",
+            "Trim and clear old catalog tool results",
+            "Shorten the static system prompt",
+            "Cut retrieved evidence to one passage"
+          ],
+          "answer": 1,
+          "explain": "Tool results are 61 percent of the prompt, and old price lists are not needed once a decision was made. Trimming the tool output and clearing stale results removes most of the bulk with little risk. The static prefix is cached and cheap, and evidence is already small.",
+          "reveal": "With catalog results trimmed to the requested items and results older than ten turns cleared, turn 150 averages 25,600 tokens."
+        },
+        {
+          "q": "History still grows. How do you handle it under the constraints?",
+          "options": [
+            "Keep all of the history verbatim forever",
+            "Rewrite one running summary on every turn",
+            "Stepwise summaries plus a pinned commitments ledger",
+            "Drop history and retrieve over past messages"
+          ],
+          "answer": 2,
+          "explain": "Summarizing in steps bounds cost and leaves the prefix stable between updates, so most turns still reuse the cache. Commitments go into a structured ledger because a summary is where they got lost. Rewriting every turn breaks reuse, and verbatim forever breaks the cost constraint.",
+          "reveal": "The ledger holds agreed prices, refund amounts and dates, written by an extraction step and shown in the customer memory slot."
+        },
+        {
+          "q": "How do you decide the design is ready?",
+          "options": [
+            "Cost per turn stays flat across the pilot",
+            "The team reads twenty conversations by hand",
+            "A long-conversation eval of recall, cost and cache share",
+            "Token count per call stays under 30,000"
+          ],
+          "answer": 2,
+          "explain": "Each constraint needs its own measurement. Commitment recall on long replayed conversations tests the must-never-lose rule; cost per turn and cache share test the other two. Flat cost alone would pass a design that forgets things cheaply."
+        }
+      ],
+      "debrief": "The pilot's growth came mostly from stale tool output, not from conversation history, which a breakdown by slot showed in one query. The design trims tool results at the source, clears old ones, summarizes history in steps so the prefix stays stable, and keeps commitments in a ledger the agent always sees. The general lesson: measure which slot is large before choosing a technique, and give each hard constraint its own eval."
+    }
+  ],
+  "uses": [
+    {
+      "when": "Finance asks what one resolved support ticket costs, and the dashboard only shows spend per API call.",
+      "reach": "Tag every call with the task's trace ID at the gateway, sum usage by category per task, add non-token costs, and divide by successful outcomes.",
+      "why": "Loops, retries, judge calls and failures live between calls, so only a per-task sum shows them.",
+      "skip": "A single-call feature with no tools or retries, where cost per call already equals cost per task."
+    },
+    {
+      "when": "A high-volume route sends the same 6,000-token system prompt and tool list on every call.",
+      "reach": "Order the prompt static-first, mark the cache breakpoint where the provider needs one, and assert cache reads in CI.",
+      "why": "Cache reads bill at a fraction of input and lower time to first token, as long as the prefix is byte-identical.",
+      "skip": "Prompts below the provider's minimum cacheable length, or traffic too sparse to reuse entries within their lifetime."
+    },
+    {
+      "when": "An agent calls a tool that returns large JSON, and most of each prompt is old tool output.",
+      "reach": "Project tool results to the fields the agent uses, and clear old results with context editing or your own pruning.",
+      "why": "Stale tool output is the cheapest bulk to remove because the decision it informed is already made.",
+      "skip": "Tools whose output is already small, or analysis tasks that genuinely need the raw data, which belong in a sandbox."
+    },
+    {
+      "when": "Nightly re-triage, backfills or eval runs send thousands of requests nobody reads until morning.",
+      "reach": "A provider batch API, with results keyed by custom ID.",
+      "why": "Batches are discounted and run under separate limits, so they cost less and do not compete with live traffic.",
+      "skip": "Anything a user waits on, or jobs whose deadline is shorter than the batch completion window."
+    },
+    {
+      "when": "Conversations or agent runs regularly grow past a few dozen turns.",
+      "reach": "A context budget per slot, stepwise summarization of old turns, and a pinned ledger for commitments.",
+      "why": "Cost per turn stays bounded and important facts stay prominent instead of buried.",
+      "skip": "Short conversations, where verbatim history is cheaper to reason about and caches well."
+    },
+    {
+      "when": "A product team must choose between seat, usage and outcome pricing for an AI feature.",
+      "reach": "A unit economics sheet per tenant with cost per outcome under each pricing model, plus the outcome definition in writing.",
+      "why": "Margin depends on whether revenue tracks the same driver as cost, and outcome definitions decide what the vendor is paid to do.",
+      "skip": "Internal tools with no external price, where a cost budget per team is enough."
+    },
+    {
+      "when": "Many tenants share one provider account and one tenant's bug could burn the month's spend.",
+      "reach": "Per-tenant budgets at the gateway with soft alerts, and alerts on calls per task.",
+      "why": "Limits stop runaway spend before the provider bill does, and soft alerts give days of warning.",
+      "skip": "A single-tenant prototype, where a provider-level spending cap is simpler."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Prompt caching",
+      "by": "Claude API documentation",
+      "kind": "docs",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/prompt-caching",
+      "why": "Breakpoints, lifetimes, minimum lengths and the usage fields that prove a hit. Read the sections on what invalidates the cache before your next prompt refactor."
+    },
+    {
+      "title": "Prompt caching",
+      "by": "OpenAI API documentation",
+      "kind": "docs",
+      "url": "https://developers.openai.com/api/docs/guides/prompt-caching",
+      "why": "The automatic-caching model, the cached token field and what breaks a hit. Useful as a contrast, since the reporting differs from Anthropic's."
+    },
+    {
+      "title": "Batch processing",
+      "by": "Claude API documentation",
+      "kind": "docs",
+      "url": "https://platform.claude.com/docs/en/build-with-claude/batch-processing",
+      "why": "How batches are submitted, how long they can take and how results come back. Fifteen minutes before moving an eval run or backfill off the live API."
+    },
+    {
+      "title": "Effective context engineering for AI agents",
+      "by": "Anthropic engineering",
+      "kind": "guide",
+      "url": "https://www.anthropic.com/engineering/effective-context-engineering-for-ai-agents",
+      "why": "A practitioner's view of the context budget: compaction, note-taking and tool result hygiene for long-running agents. One sitting."
+    },
+    {
+      "title": "Context Rot: How Increasing Input Tokens Impacts LLM Performance",
+      "by": "Chroma research",
+      "kind": "paper",
+      "url": "https://research.trychroma.com/context-rot",
+      "why": "Evidence that quality falls as input grows, well below the window limit. Skim the findings to justify a working budget smaller than the window."
+    },
+    {
+      "title": "Budgets and spend limits",
+      "by": "LiteLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.litellm.ai/docs/proxy/budgets",
+      "why": "How per-key, per-user and per-team budgets, soft budgets and alerts work in the gateway Relay uses. Read before setting tenant limits."
+    },
+    {
+      "title": "Fin pricing: Outcomes",
+      "by": "Intercom Fin help center",
+      "kind": "docs",
+      "url": "https://fin.ai/help/en/articles/13975800-fin-pricing-outcomes",
+      "why": "A real outcome definition, with what is billed and what is not. Read it as a template for questioning any outcome-based price."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-context-budget",
+      "note": "You saved the idea that everything competes for the window; this day gives you a per-slot budget table and the outside symptoms when a slot overflows."
+    },
+    {
+      "id": "concept-context-compression",
+      "note": "Your entry lists the techniques; here you match each one to the failure it causes and the order to try them in."
+    },
+    {
+      "id": "concept-prefix-caching",
+      "note": "Your entry explains the reuse; this day covers the prompt layout that makes it happen and the usage fields that prove it on a provider bill."
+    },
+    {
+      "id": "concept-ai-unit-economics",
+      "note": "You noted that cost per useful task exceeds the last response; here you compute it for one resolved ticket, retries and judge calls included."
+    },
+    {
+      "id": "concept-outcome-pricing",
+      "note": "Your entry asks what counts as an outcome; this day puts seat, usage and outcome pricing side by side with the margin and incentive of each."
+    },
+    {
+      "id": "concept-model-api",
+      "note": "Your entry separates the API contract from the model; this day reads that contract's usage record, where providers disagree on what input tokens means."
+    },
+    {
+      "id": "product-litellm",
+      "note": "Relay's gateway is where per-call usage gets priced and per-tenant budgets get enforced, which this day relies on and Day 35 covers in depth."
+    },
+    {
+      "id": "concept-rag",
+      "note": "Retrieval appears here as a budget tool: sending a few passages instead of the corpus keeps each call small and stable."
+    },
+    {
+      "id": "product-fin",
+      "note": "Fin's published outcome definition is the concrete example this day uses to test what an outcome price really rewards."
+    }
+  ]
+}

@@ -1,0 +1,1260 @@
+{
+  "id": "d35",
+  "day": 35,
+  "phase": "p7",
+  "title": "Gateways and routing",
+  "tagline": "One door for every model call: keys, budgets, fallbacks, and routes that keep their promises.",
+  "minutes": 55,
+  "why": "Once more than one model or team is involved, every call should pass through one place that holds the keys, enforces budgets, picks a route and records what actually answered. That place is also where a fallback can quietly break your output format, a limit can return 429s your provider never sent, and a cache can leak one customer's answer to another. Knowing how a gateway decides lets you read its headers and logs instead of guessing.",
+  "objectives": [
+    "Decide between a gateway proxy, a library in the app and a hosted aggregator for a stated team and data constraint",
+    "Design a fallback route that filters by required capabilities before optimizing for cost or latency",
+    "Tell a gateway-issued 429 from a provider-issued one using response headers and limits",
+    "Choose between exact, semantic and provider prompt caching for a workload, and name the leak each can cause",
+    "Find which provider and deployment actually served a request from gateway headers and logs"
+  ],
+  "lessons": [
+    {
+      "id": "d35-l1",
+      "title": "What a gateway is for",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An **LLM gateway** is a single API surface between your code and every model provider. Your code calls one endpoint with a model name it owns, such as `reply-model`. The gateway holds the real provider keys, decides which deployment serves the call, enforces limits and budgets, may answer from a cache, and logs the result. Day 24 introduced the idea; today is how it behaves and how it fails."
+        },
+        {
+          "t": "layers",
+          "title": "A Relay model call through LiteLLM",
+          "layers": [
+            {
+              "name": "Relay code",
+              "role": "Calls `reply-model` with a virtual key that identifies the team and tenant.",
+              "breaks": "Hard-codes a provider model ID and bypasses the gateway, so nothing is budgeted or logged."
+            },
+            {
+              "name": "Gateway auth and limits",
+              "role": "Checks the virtual key, its model allowlist, its budget and its requests and tokens per minute.",
+              "breaks": "Returns 429 or a budget error although the provider has headroom."
+            },
+            {
+              "name": "Cache",
+              "role": "Returns a stored response for a matching request, if caching is on for this route.",
+              "breaks": "Serves a stale or wrong answer that never reached a model."
+            },
+            {
+              "name": "Router",
+              "role": "Picks a deployment for the model name, retries, and falls back on failure.",
+              "breaks": "Sends the call to a deployment that lacks a feature the request needed."
+            },
+            {
+              "name": "Provider API or vLLM",
+              "role": "Runs the model and returns tokens and usage.",
+              "breaks": "Rate limits, overloads, outages and slow generations."
+            },
+            {
+              "name": "Logging callbacks",
+              "role": "Send spend, latency and, if allowed, content to Langfuse and the warehouse.",
+              "breaks": "Synchronous logging adds latency; content logging leaks data the privacy policy excludes."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Gateways come in three shapes. A **library** such as the LiteLLM Python SDK runs inside your process and normalizes providers, but each service holds its own keys and limits. A **self-hosted proxy** such as the LiteLLM proxy, Portkey's open-source gateway or Envoy AI Gateway (now renamed Agent Router) runs as your own service. A **hosted gateway or aggregator** such as OpenRouter or Cloudflare AI Gateway runs on someone else's infrastructure."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Gateway proxy or direct provider SDK",
+          "options": [
+            {
+              "name": "Direct provider SDK",
+              "gain": [
+                "No extra hop or service to run",
+                "Every provider feature on the day it ships",
+                "Errors come straight from the source"
+              ],
+              "cost": [
+                "Keys spread across services",
+                "Budgets, logging and fallbacks rebuilt in each service",
+                "Switching providers means code changes"
+              ],
+              "choose": "Choose this for one service calling one provider, where a library-level wrapper is enough."
+            },
+            {
+              "name": "Gateway proxy",
+              "gain": [
+                "Keys in one place, rotated once",
+                "Budgets and limits per team and tenant",
+                "Fallbacks and model swaps by config"
+              ],
+              "cost": [
+                "One more hop and one more dependency",
+                "New provider features may lag",
+                "A new place for a request to fail"
+              ],
+              "choose": "Choose this when several services, teams or tenants share providers and you need spend control and one log of every call."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Self-hosted gateway or hosted aggregator",
+          "options": [
+            {
+              "name": "Self-hosted (LiteLLM proxy, Envoy AI Gateway)",
+              "gain": [
+                "Prompts never pass a third party beyond the provider",
+                "Reaches your own vLLM deployments on the private network",
+                "Config in your repository"
+              ],
+              "cost": [
+                "You run it: Postgres for keys and spend, Redis for limits and cache",
+                "Upgrades and on-call are yours"
+              ],
+              "choose": "Choose this when you also serve your own models, have data rules, and can run one more service."
+            },
+            {
+              "name": "Hosted aggregator (OpenRouter)",
+              "gain": [
+                "Many providers behind one key and one bill",
+                "Provider routing and failover maintained for you",
+                "Nothing to operate"
+              ],
+              "cost": [
+                "One more company sees your traffic",
+                "Its limits, outages and terms stack on the provider's",
+                "Your self-hosted models are out of reach"
+              ],
+              "choose": "Choose this for broad model access with little operations, when its data terms meet your policy."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Latency rose by a fixed amount on every call",
+          "text": "A constant increase regardless of prompt or output size points at the hop, not the model. Compare the gateway's own overhead header with the added time. If overhead is small, the gap is network: the gateway runs in another region, or connections are not reused so each call pays a new TLS handshake. Synchronous logging callbacks are the other common cause."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A gateway that is a single point of failure",
+          "text": "One gateway replica, or one Redis behind it, can take every model call down at once. Run at least two replicas behind the load balancer, give the gateway its own health check and alert, and decide in advance whether a dead limiter fails open or closed, as Day 0's rate limiting example framed it."
+        },
+        {
+          "t": "check",
+          "q": "After Relay adds the gateway, short classification calls and long replies both get about 180 ms slower. The gateway reports 6 ms of its own overhead. Where do you look first?",
+          "options": [
+            "The network path between Relay and the gateway",
+            "The provider, which must have slowed down",
+            "The prompt templates, which may have grown",
+            "The models, which may now generate more tokens"
+          ],
+          "answer": 0,
+          "explain": "A constant delay on both short and long calls is a per-hop cost, and the gateway itself only accounts for 6 ms. That leaves the network: region placement or connection reuse. A slower provider or longer outputs would scale with generation length."
+        }
+      ]
+    },
+    {
+      "id": "d35-l2",
+      "title": "Routing and fallbacks that preserve constraints",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Routing is a filter, then a choice. First remove every destination that cannot meet what this request requires: context length, tool calling, schema-enforced output, modality, data residency and retention terms. Then pick among the survivors by cost, latency or load. A fallback is a second choice from the same filtered list, never a jump to whatever is up."
+        },
+        {
+          "t": "flow",
+          "title": "How a constraint-preserving router handles one call",
+          "steps": [
+            {
+              "actor": "Router",
+              "label": "Read the request's requirements",
+              "detail": "Tools present, schema output requested, about 41,000 input tokens, EU tenant.",
+              "fail": "Requirements are implicit in the prompt, so the router cannot see them."
+            },
+            {
+              "actor": "Router",
+              "label": "Filter deployments",
+              "detail": "Drop any without tools, schema enforcement, enough context or an EU region.",
+              "fail": "No filter: every deployment of the model group is eligible."
+            },
+            {
+              "actor": "Router",
+              "label": "Rank survivors and call the first",
+              "detail": "Order by cost or measured latency; send with a timeout."
+            },
+            {
+              "actor": "Provider",
+              "label": "Returns an error or times out",
+              "detail": "A 429, a 5xx, or silence past the timeout.",
+              "fail": "A 400 for an invalid request is retried as if it were transient."
+            },
+            {
+              "actor": "Router",
+              "label": "Retry, then fall back",
+              "detail": "Retry transient errors on the same deployment with backoff, then move to the next eligible one.",
+              "fail": "The fallback list was written by hand and includes a deployment the filter would reject."
+            },
+            {
+              "actor": "Gateway",
+              "label": "Log what served",
+              "detail": "Record deployment, retries and fallbacks with the call ID.",
+              "fail": "Only the requested name is logged, so nobody can see a fallback fired."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Retry the same provider or fall back to another",
+          "options": [
+            {
+              "name": "Retry the same deployment",
+              "gain": [
+                "Same behavior, same output format",
+                "Keeps provider prompt cache warm"
+              ],
+              "cost": [
+                "Adds waiting during a real outage",
+                "Useless for errors that will repeat"
+              ],
+              "choose": "Choose this for 429s with a retry-after, brief 5xx errors and timeouts, within the user's deadline."
+            },
+            {
+              "name": "Fall back to another deployment",
+              "gain": [
+                "Survives a provider outage",
+                "Can move to a larger context window on overflow"
+              ],
+              "cost": [
+                "Different model behavior and formats",
+                "Cold prompt cache and different cost",
+                "Needs its own eval"
+              ],
+              "choose": "Choose this after bounded retries fail, or at once for errors the same deployment will repeat, such as context overflow."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "The real tools expose both steps. LiteLLM has pre-call checks that filter deployments by context window and region, separate fallback lists for context-window and content-policy errors, retries and cooldowns for failing deployments. OpenRouter takes a `models` list for model fallbacks and a provider object with `require_parameters`, `data_collection`, `zdr` and allowed quantizations. Cloudflare AI Gateway has fallbacks on its universal endpoint and dynamic routes with conditions, rate limits and budget limits."
+        },
+        {
+          "t": "compare",
+          "caption": "What can silently change when a fallback fires",
+          "columns": [
+            "",
+            "What breaks",
+            "How to preserve it"
+          ],
+          "rows": [
+            [
+              "Structured output",
+              "Fallback model ignores or does not enforce the schema",
+              "Only list deployments that support it; validate every response"
+            ],
+            [
+              "Tool calling",
+              "Different call format, no parallel calls, or none at all",
+              "Require tool support in the filter; run tool cases in its eval"
+            ],
+            [
+              "Context length",
+              "Long conversations fail or get truncated",
+              "Filter on the request's token count"
+            ],
+            [
+              "Data terms",
+              "Prompts go to a host that retains or trains on data",
+              "Encode residency and retention in the route, such as a ZDR-only rule"
+            ],
+            [
+              "Cost and caching",
+              "Prompt cache is cold, price differs",
+              "Track spend by served deployment"
+            ],
+            [
+              "Reasoning state",
+              "Carried reasoning from the first provider is dropped",
+              "Expect a fresh answer, and test multi-turn cases on the fallback"
+            ]
+          ],
+          "verdict": "A compatible request schema does not make two deployments interchangeable. Write each route's requirements down and let the router enforce them."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Cheapest route or the route that keeps required capabilities",
+          "options": [
+            {
+              "name": "Cheapest available route",
+              "gain": [
+                "Lowest price per call",
+                "Simple to configure"
+              ],
+              "cost": [
+                "Hosts may serve lower precision or lack features",
+                "Failures surface as format or quality bugs"
+              ],
+              "choose": "Choose this for plain text tasks with no tools, no schema and no data constraints."
+            },
+            {
+              "name": "Cheapest eligible route",
+              "gain": [
+                "Every destination meets the task's contract",
+                "Fallbacks stay safe"
+              ],
+              "cost": [
+                "Fewer destinations, sometimes higher price",
+                "Requirements must be maintained per route"
+              ],
+              "choose": "Choose this for anything that calls tools, needs schema output, or carries customer data."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Structured output breaks only during a provider outage",
+          "text": "Filter failing calls by the fallback count or served deployment in the gateway log. If every failure was served by the fallback, the fallback lacks schema enforcement or uses a different tool format. Remove it from that route or replace it with an eligible deployment, and run the eval against it."
+        },
+        {
+          "t": "check",
+          "q": "A reply call fails with a context-length error: the conversation is 140,000 tokens and the primary model accepts 128,000. What should the router do?",
+          "options": [
+            "Retry the same deployment with backoff",
+            "Fall back to an eligible model with a larger window",
+            "Return a 429 so the client slows down",
+            "Retry with a higher temperature"
+          ],
+          "answer": 1,
+          "explain": "The same request will overflow the same window every time, so retrying only spends money and time. A context-window fallback to a deployment that accepts the length, and supports the same tools, is the matching move. A 429 would misreport the cause."
+        }
+      ]
+    },
+    {
+      "id": "d35-l3",
+      "title": "Budgets, rate limits and tenants",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **virtual key** is a key the gateway issues to a team, service or tenant. It stands in for the real provider keys and carries its own limits: which models it may call, requests and tokens per minute, and a spend budget that resets on a schedule. Relay gives the reply agent, the triage worker and the nightly eval separate keys, so one can never drain another."
+        },
+        {
+          "t": "compare",
+          "caption": "Where a limit can fire, from the outside in",
+          "columns": [
+            "",
+            "Scope",
+            "What you see when it fires"
+          ],
+          "rows": [
+            [
+              "Provider account",
+              "Your whole organization at that provider",
+              "429 with the provider's rate limit headers"
+            ],
+            [
+              "Gateway key or team",
+              "One virtual key or team",
+              "429 or a budget error from the gateway, provider headroom unused"
+            ],
+            [
+              "Per-tenant budget",
+              "One customer, by metadata or key",
+              "That tenant blocked or downgraded; others fine"
+            ],
+            [
+              "Deployment limit",
+              "One deployment's configured rpm or tpm",
+              "Router skips it or falls back to another deployment"
+            ],
+            [
+              "Your own vLLM",
+              "Queue and KV cache on the replicas",
+              "Rising queue time rather than errors, as Day 33 shows"
+            ]
+          ],
+          "verdict": "Before treating a 429 as a provider problem, find which layer issued it. The headers and the error body usually say."
+        },
+        {
+          "t": "code",
+          "lang": "http",
+          "title": "A 429 that the provider never sent (abridged)",
+          "code": "POST /v1/chat/completions HTTP/1.1\nHost: llm-gateway.relay.internal\nAuthorization: Bearer sk-eval-...\n\nHTTP/1.1 429 Too Many Requests\nx-ratelimit-limit-tokens: 200000\nx-ratelimit-remaining-tokens: 0\nx-litellm-call-id: 5b0e9c41-...\n\n{\"error\": {\"type\": \"rate_limit_error\",\n  \"message\": \"key sk-eval-... over its tokens-per-minute limit\"}}",
+          "notes": [
+            "The host is the gateway, and the call ID is the gateway's own. The provider was never contacted.",
+            "When a virtual key has its own limits, LiteLLM reports that key's remaining allowance in these headers, not the provider's.",
+            "The provider dashboard shows headroom because the request stopped one layer earlier. Raise the key's limit or lower the eval's concurrency."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Budgets and attribution"
+        },
+        {
+          "t": "list",
+          "items": [
+            "Give each team, service and paying tenant its own key or tag, so spend lands on a name instead of one shared bill.",
+            "Attach metadata such as `feature`, `tenant` and `prompt_version` to every call; the gateway writes it into spend logs and the warehouse.",
+            "Set a budget with a reset period. In LiteLLM a team budget without a reset duration never resets.",
+            "Expect some overshoot: spend is recorded after a call completes, so a burst of concurrent calls can pass the limit before enforcement catches up. Cloudflare documents this for its spend limits.",
+            "Use priority lanes for live traffic. Live chat gets its own key and headroom; batch and eval work gets a lower ceiling and is shed first."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "What happens when a tenant hits its budget",
+          "options": [
+            {
+              "name": "Block",
+              "gain": [
+                "Spend can never exceed the cap by much",
+                "Simple to explain"
+              ],
+              "cost": [
+                "The tenant's product stops working",
+                "Support tickets instead of a slower answer"
+              ],
+              "choose": "Choose this for free tiers, internal experiments and eval keys."
+            },
+            {
+              "name": "Downgrade to a cheaper route",
+              "gain": [
+                "Service continues at lower cost",
+                "The tenant may not notice"
+              ],
+              "cost": [
+                "Quality drops quietly",
+                "The cheaper route must pass the same eval"
+              ],
+              "choose": "Choose this for paying tenants whose contract allows a reduced tier, with an eval on that tier."
+            },
+            {
+              "name": "Alert only",
+              "gain": [
+                "No user impact",
+                "A human decides"
+              ],
+              "cost": [
+                "Spend can run far past the number",
+                "Alerts get ignored"
+              ],
+              "choose": "Choose this for trusted internal teams with low variance and someone who reads the alert."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "The eval that took down live chat",
+          "text": "When the nightly eval and the reply agent share a key, a large eval run spends the tokens-per-minute allowance and live customers get 429s. Separate keys with separate limits remove the coupling. The provider's account limit is still shared, so keep the eval's ceiling well below it."
+        },
+        {
+          "t": "check",
+          "q": "Relay's eval gets 429s at 02:00. The provider console shows the account at 35 percent of its token limit. What is the most likely source?",
+          "options": [
+            "The provider is shedding load during maintenance",
+            "The eval's virtual key hit its own gateway limit",
+            "The eval prompts exceed the context window",
+            "Redis is down and the limiter fails closed"
+          ],
+          "answer": 1,
+          "explain": "Headroom at the provider means the refusal happened before the provider saw the request, at the gateway. A per-key limit is the usual cause. Provider overload would return 5xx or overloaded errors, and a context overflow returns 400."
+        }
+      ]
+    },
+    {
+      "id": "d35-l4",
+      "title": "Caching, logging and privacy at the gateway",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A gateway can store whole responses and replay them. An **exact cache** keys on a hash of the entire request, so any difference in messages, tools or settings is a miss. A **semantic cache** embeds the prompt and returns a stored answer whose prompt is similar enough. Both skip the model entirely on a hit, so a hit costs nothing at the provider and returns in milliseconds."
+        },
+        {
+          "t": "compare",
+          "caption": "Exact against semantic response caching",
+          "columns": [
+            "",
+            "Exact cache",
+            "Semantic cache"
+          ],
+          "rows": [
+            [
+              "Keyed on",
+              "Hash of the whole request",
+              "Embedding similarity above a threshold"
+            ],
+            [
+              "Hits when",
+              "The identical request repeats",
+              "A request is close in meaning"
+            ],
+            [
+              "Typical risk",
+              "Low hit rate; stale answers after a policy change",
+              "Wrong answer to a different question; cross-tenant leaks"
+            ],
+            [
+              "Fits",
+              "Fixed menus, repeated evals, deterministic tool lookups",
+              "Single-shot FAQ-style questions in one tenant"
+            ],
+            [
+              "Avoid for",
+              "Personalized replies",
+              "Multi-turn agents; LiteLLM's docs warn it replays stale responses there"
+            ]
+          ],
+          "verdict": "Start with exact caching where requests truly repeat. Add semantic caching only for single-shot traffic, scoped per tenant, with sampled hits graded for correctness."
+        },
+        {
+          "t": "p",
+          "text": "The products differ. LiteLLM offers exact caches in Redis, S3 or memory, and semantic caches in Redis, Valkey or Qdrant. Cloudflare AI Gateway caches identical requests only and includes the provider authorization header in the key by default. OpenRouter offers opt-in caching of identical requests at its layer, with no provider billing on a hit. Portkey offers simple and semantic modes."
+        },
+        {
+          "t": "p",
+          "text": "Provider **prompt caching** is different. The provider reuses its computation for a repeated prompt prefix, and the model still generates a fresh answer. Gateway routing affects it. The provider's cache lives with one account and region, so when load balancing spreads a repeated prefix across two deployments, each must warm its own copy, and at modest traffic more requests arrive after a copy has expired. Keep a route sticky to one deployment when a long prefix repeats."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A semantic cache answered for another tenant",
+          "text": "\"What is my refund window?\" from two stores embeds almost identically, and the cache returns store A's policy to store B's customer. Put the tenant, locale and policy version into the cache scope, or keep semantic caching off for tenant-specific answers. A custom cache key that drops the tenant reintroduces the leak even in an exact cache."
+        },
+        {
+          "t": "h",
+          "text": "Logging, redaction and retention"
+        },
+        {
+          "t": "p",
+          "text": "The gateway sees every prompt, so it is the natural place to decide what is stored. LiteLLM can turn off message logging while still tracking spend, and can redact per request. Cloudflare AI Gateway can skip storing a request's log with the `cf-aig-collect-log` header. OpenRouter can restrict routing to providers that do not store data or to zero-retention endpoints. Day 24's rule holds: metadata everywhere, content only where access and retention are controlled."
+        },
+        {
+          "t": "code",
+          "lang": "http",
+          "title": "Response headers from Relay's gateway on one reply call",
+          "code": "HTTP/1.1 200 OK\nx-litellm-call-id: 9d27e0aa-3f1c-4b7e-a0c2-6e1d4c0b9f55\nx-litellm-model-group: reply-model\nx-litellm-model-id: reply-fallback-provider-b\nx-litellm-model-api-base: https://api.provider-b.example\nx-litellm-attempted-retries: 2\nx-litellm-attempted-fallbacks: 1\nx-litellm-overhead-duration-ms: 7.4\nx-litellm-response-duration-ms: 11842\n\n{\"model\": \"reply-model\", \"choices\": [ ... ]}",
+          "notes": [
+            "`model-group` is what Relay asked for; `model-id` and `api-base` say which deployment answered. Here the fallback did.",
+            "Two retries on the primary, then one fallback, explain the 11.8 second total.",
+            "The body's `model` field repeats the requested name, so a log that records only the body cannot show the fallback. Log the headers.",
+            "The call ID is what you search for in Langfuse and in the gateway's spend logs."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The response names a different model than the one requested",
+          "text": "That is the gateway telling the truth. OpenRouter reports the model that actually served in the body, so a fallback shows up there. LiteLLM keeps the requested name in the body and reports the deployment in headers. Either way, store requested and served model as separate fields and alert when they differ more than usual."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Relay's product team wants to cache the reply agent's answers to cut cost. Predict the hit rate and the risk before anyone builds it.",
+          "answer": "Close to zero hits for an exact cache, because each conversation carries its own history, order IDs and timestamps. A semantic cache would hit, and that is the risk: it would return answers about another customer's order. Provider prompt caching of the stable system prompt and policy text is the saving that fits this workload."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "The response names a different model than the one requested",
+      "causes": [
+        "A fallback served the call",
+        "The gateway config maps the name to a new deployment",
+        "The provider resolved an alias"
+      ],
+      "look": "Gateway headers or log fields for served deployment, attempted fallbacks and retries, by call ID.",
+      "confirm": "The served deployment differs from the primary on exactly the calls in question.",
+      "fix": "Expected during an outage; if it is frequent, fix the primary's capacity. Log requested and served model separately and alert on the fallback rate."
+    },
+    {
+      "symptom": "Structured output breaks only during a provider outage",
+      "causes": [
+        "The fallback deployment does not enforce the schema",
+        "The fallback uses a different tool-call format"
+      ],
+      "look": "Schema failures grouped by served deployment.",
+      "confirm": "Every failure was served by the fallback, none by the primary.",
+      "fix": "Restrict the route to deployments that support the schema and tools, and run the eval on each fallback. Fewer fallbacks may mean more outright errors in an outage."
+    },
+    {
+      "symptom": "429s although the provider dashboard shows headroom",
+      "causes": [
+        "A virtual key or team tokens-per-minute limit",
+        "A team or tenant budget reached",
+        "A deployment rpm limit with no eligible fallback"
+      ],
+      "look": "The 429's host, call ID and rate limit headers, and the key's limits in the gateway.",
+      "confirm": "The gateway issued the 429 and the remaining allowance shown is the key's, not the provider's.",
+      "fix": "Raise that key's limit or lower the caller's concurrency; keep separate keys for batch and live traffic."
+    },
+    {
+      "symptom": "A semantic cache returned an answer written for another tenant",
+      "causes": [
+        "Cache scope does not include tenant",
+        "Similarity threshold too loose",
+        "A custom cache key dropped the tenant"
+      ],
+      "look": "The cache configuration and the similarity score recorded on the hit.",
+      "confirm": "The hit's stored entry came from a request with a different tenant ID.",
+      "fix": "Scope the cache by tenant, locale and policy version, or turn semantic caching off for tenant-specific routes. Purge the cache now."
+    },
+    {
+      "symptom": "Latency rose by a fixed amount on every call after the gateway was added",
+      "causes": [
+        "Gateway in a different region from the app",
+        "No connection reuse between app and gateway",
+        "Synchronous logging callbacks"
+      ],
+      "look": "The gateway overhead header against the added latency, and where each runs.",
+      "confirm": "Added time is constant across short and long calls and much larger than the reported overhead.",
+      "fix": "Co-locate the gateway with the app, reuse connections, make logging asynchronous."
+    },
+    {
+      "symptom": "Every model call fails at once with connection errors to the gateway",
+      "causes": [
+        "Single gateway replica crashed",
+        "The gateway's database or Redis is down"
+      ],
+      "look": "Gateway health checks, replica count and its dependency logs.",
+      "confirm": "Direct calls to the provider from a debug shell succeed while gateway calls fail.",
+      "fix": "Run multiple replicas, alert on gateway health, and decide fail-open or fail-closed for its limiter."
+    },
+    {
+      "symptom": "Provider prompt cache hit rate fell after adding a second deployment",
+      "causes": [
+        "Load balancing spreads one long prefix across two provider accounts or regions"
+      ],
+      "look": "Cached input tokens per deployment before and after the change.",
+      "confirm": "Each deployment sees about half the repeats, so more of them arrive after its cached prefix expired.",
+      "fix": "Make routes with long repeated prefixes sticky to one deployment, using the gateway's cache-aware or tag routing."
+    },
+    {
+      "symptom": "Customers get last month's return policy from cached replies",
+      "causes": [
+        "Exact or semantic cache entries outlived a policy change",
+        "TTL longer than the policy update cycle"
+      ],
+      "look": "Cache hit headers on the bad replies and the entries' age.",
+      "confirm": "The replies were cache hits created before the policy changed.",
+      "fix": "Include policy version in the cache key or purge on publish; shorten TTLs for policy answers."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "LLM gateway",
+      "def": "A service between applications and model providers that holds keys, enforces limits and budgets, routes calls, may cache, and logs every call."
+    },
+    {
+      "term": "Virtual key",
+      "def": "A key issued by the gateway to a team, service or tenant, carrying its own model allowlist, rate limits and budget, in place of real provider keys."
+    },
+    {
+      "term": "Model group",
+      "def": "The name your code calls, such as `reply-model`, which the gateway maps to one or more real deployments."
+    },
+    {
+      "term": "Deployment",
+      "def": "One concrete destination for a model group: a provider, a model ID, a key and a region, or one of your own vLLM endpoints."
+    },
+    {
+      "term": "Route eligibility",
+      "def": "The set of deployments that satisfy a request's requirements, such as context length, tools, schema output and data terms, before any cost or latency choice."
+    },
+    {
+      "term": "Fallback",
+      "def": "Sending a failed call to another eligible deployment or model after retries on the first are exhausted or pointless."
+    },
+    {
+      "term": "Cooldown",
+      "def": "A period during which a router stops sending traffic to a deployment that has failed repeatedly."
+    },
+    {
+      "term": "Exact cache",
+      "def": "A response cache keyed on a hash of the whole request, so only identical requests hit."
+    },
+    {
+      "term": "Semantic cache",
+      "def": "A response cache that returns a stored answer when a new prompt's embedding is similar enough to a stored one."
+    },
+    {
+      "term": "Prompt caching",
+      "def": "Provider-side reuse of computation for a repeated prompt prefix; the model still writes a new answer."
+    },
+    {
+      "term": "Zero data retention (ZDR)",
+      "def": "A provider or endpoint commitment not to store prompts and outputs beyond processing the request."
+    },
+    {
+      "term": "Spend attribution",
+      "def": "Recording cost per call against a key, team, tenant, feature or prompt version so spend can be explained and capped."
+    },
+    {
+      "term": "Hosted aggregator",
+      "def": "A third-party service that offers many providers' models behind one API, key and bill, and routes between them."
+    }
+  ],
+  "apply": {
+    "title": "Find what really served your last hundred calls",
+    "minutes": 15,
+    "steps": [
+      "List every place your project calls a model, and mark which ones go through a gateway or wrapper and which call a provider SDK directly.",
+      "For one call, print the full response headers and body. Write down the requested model, the model named in the body, and any header that names a deployment, retry or fallback.",
+      "Add requested model and served model as two separate fields to your call log, and count over the next hundred calls how often they differ.",
+      "For your main route, write its requirements in one line each: context length, tools, schema output, data terms. Check that every fallback you have configured meets all of them."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d35-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "fallbacks",
+        "retries"
+      ],
+      "diagnostic": true,
+      "q": "An LLM call fails because the conversation is longer than the model's context window. What should a well-configured gateway do?",
+      "options": [
+        "Retry the same model with exponential backoff",
+        "Return 429 so the caller slows down",
+        "Fall back to an eligible model with a larger context window",
+        "Retry the same model after removing the tool definitions"
+      ],
+      "answer": 2,
+      "explain": "A context overflow repeats on every attempt against the same window, so retries only add cost and delay. The matching move is a fallback to a model that accepts the length and meets the request's other requirements. Dropping tools changes the task.",
+      "why": [
+        "The same request overflows the same window every time.",
+        "A 429 tells the caller to slow down, which does not fix a length problem.",
+        "",
+        "Removing tools changes what the request can do and rarely frees enough room."
+      ]
+    },
+    {
+      "id": "d35-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "served-model",
+        "gateway-logs"
+      ],
+      "context": "A support lead says one Relay reply at 14:05 used a different tone and skipped the order summary block. The app log shows `model: reply-model`.",
+      "artifact": {
+        "lang": "http",
+        "title": "gateway response headers for that call",
+        "code": "x-litellm-model-group: reply-model\nx-litellm-model-id: reply-fallback-provider-b\nx-litellm-attempted-retries: 2\nx-litellm-attempted-fallbacks: 1\nx-litellm-response-duration-ms: 12310"
+      },
+      "q": "What explains the reply?",
+      "options": [
+        "The prompt template failed to render the summary block",
+        "The primary model was updated at the provider",
+        "The fallback deployment answered after two failed retries",
+        "The response came from the gateway's cache"
+      ],
+      "answer": 2,
+      "explain": "The headers show two retries on the primary and one fallback, and the deployment ID is the fallback's. The body repeats the requested name, which is why the app log looks normal. A cache hit would be fast and carry no retries.",
+      "why": [
+        "A rendering bug would affect calls on every deployment, and these headers show a fallback.",
+        "The served deployment is the fallback, so the primary's version is not in play.",
+        "",
+        "A cache hit returns in milliseconds and shows no retries or fallbacks."
+      ]
+    },
+    {
+      "id": "d35-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "fallbacks",
+        "structured-output"
+      ],
+      "context": "Relay's refund decisions use a JSON schema. For three months they parse fine. During a 40-minute outage at the primary provider, 30 percent of refund decisions fail validation. Afterwards the failures stop.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "The fallback deployment does not enforce the schema",
+        "The outage corrupted responses in transit",
+        "The schema was changed during the outage window",
+        "Validation timed out under the extra load"
+      ],
+      "answer": 0,
+      "explain": "Failures appear exactly when traffic moves to the fallback and stop when it moves back. A deployment without schema enforcement, or with a different tool format, produces this pattern. Grouping failures by served deployment would confirm it.",
+      "why": [
+        "",
+        "Transport corruption would not cluster on one provider's outage window and vanish afterward.",
+        "A schema change would persist after the outage ended.",
+        "Validation is local and cheap; it does not depend on provider load."
+      ]
+    },
+    {
+      "id": "d35-q04",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "rate-limits",
+        "virtual-keys"
+      ],
+      "artifact": {
+        "lang": "http",
+        "title": "one failed eval call",
+        "code": "HTTP/1.1 429 Too Many Requests\nx-ratelimit-limit-tokens: 200000\nx-ratelimit-remaining-tokens: 0\nx-litellm-call-id: 5b0e9c41-...\n\n{\"error\": {\"message\": \"key over its tokens-per-minute limit\"}}"
+      },
+      "context": "The provider console shows Relay's account at 35 percent of its token limit during the failures.",
+      "q": "What do you change?",
+      "options": [
+        "Ask the provider for a higher account limit",
+        "Switch the eval to a semantic cache",
+        "Add a fallback provider for the eval route",
+        "Raise the eval key's limit or lower its concurrency"
+      ],
+      "answer": 3,
+      "explain": "The 429 came from the gateway, which reports the key's own allowance when the key has limits. The provider had headroom. Raising the account limit changes nothing, and a fallback would spend another provider's quota to work around your own setting.",
+      "why": [
+        "The account is at 35 percent; the provider is not the limit.",
+        "Caching eval calls would hide changes the eval is meant to measure.",
+        "A fallback works around a limit you set yourself and adds a second provider's behavior to the eval.",
+        ""
+      ]
+    },
+    {
+      "id": "d35-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "semantic-cache",
+        "tenants"
+      ],
+      "context": "Relay serves several stores. After a semantic cache was enabled on the help-answer route, a customer of one store was told another store's return window. The cache uses a similarity threshold of 0.92 and one shared index.",
+      "q": "What is the fix?",
+      "options": [
+        "Raise the similarity threshold to 0.98",
+        "Scope the cache by tenant and policy version",
+        "Shorten the cache TTL to one hour",
+        "Switch the embedding model to a larger one"
+      ],
+      "answer": 1,
+      "explain": "Two stores' customers ask almost the same words, so any threshold that makes the cache useful will match across stores. The cache scope must include the tenant and the policy version. A shorter TTL or better embeddings only change how often the leak happens.",
+      "why": [
+        "The questions are nearly identical, so a tighter threshold still matches across stores.",
+        "",
+        "A shorter TTL shortens the window but still serves other stores' answers.",
+        "A better embedding makes identical questions look more identical, not less."
+      ]
+    },
+    {
+      "id": "d35-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "exact-cache",
+        "prompt-caching"
+      ],
+      "context": "Relay has two routes. A help widget offers 25 fixed questions as buttons. The reply agent runs multi-turn conversations with order lookups and a 6,000-token system prompt.",
+      "q": "Which caching plan fits?",
+      "options": [
+        "Semantic cache on both routes, scoped per store",
+        "Exact response cache on both the widget and the agent",
+        "Exact cache on the widget; provider prompt caching on the agent",
+        "No caching anywhere, to avoid any risk of stale answers"
+      ],
+      "answer": 2,
+      "explain": "Button questions repeat byte for byte, which is what an exact cache needs. Agent conversations are unique, so response caches rarely hit and a semantic one would return wrong answers. The agent's repeated system prompt is the part worth caching, at the provider.",
+      "why": [
+        "A semantic cache on a multi-turn agent replays answers about other conversations.",
+        "Agent requests never repeat exactly, so the exact cache would almost never hit there.",
+        "",
+        "The widget is a safe, high-hit case; giving it up wastes money."
+      ]
+    },
+    {
+      "id": "d35-q07",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "self-hosted-gateway",
+        "aggregator"
+      ],
+      "context": "A team serves two models on its own vLLM nodes, calls one hosted provider, must keep prompts within its cloud account apart from that provider, and needs budgets per customer.",
+      "q": "Which gateway setup fits best?",
+      "options": [
+        "A self-hosted gateway proxy inside their cloud account",
+        "A hosted aggregator in front of everything",
+        "Each service calling providers with their SDKs",
+        "A semantic cache in front of the provider"
+      ],
+      "answer": 0,
+      "explain": "A self-hosted proxy can reach private vLLM endpoints, keeps prompts away from any extra third party, and can hold per-customer budgets. An aggregator adds a company that sees the traffic and cannot reach private models. Direct SDKs scatter budgets across services.",
+      "why": [
+        "",
+        "An aggregator is another third party seeing prompts, and it cannot reach the private vLLM nodes.",
+        "Direct SDK calls leave budgets and keys scattered across services.",
+        "A cache is not a gateway and enforces no budgets."
+      ]
+    },
+    {
+      "id": "d35-q08",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "gateway-latency"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "p50 latency before and after adding the gateway",
+        "code": "call type          before   after   gateway_overhead_ms\ntriage (40 tok)    0.31 s   0.49 s        6\nreply (400 tok)    5.10 s   5.28 s        7\nsummary (900 tok)  9.80 s   9.98 s        6"
+      },
+      "q": "What is the most likely cause of the added latency?",
+      "options": [
+        "The gateway's routing logic is slow",
+        "The gateway adds tokens to every prompt",
+        "The provider deprioritizes traffic from gateways",
+        "Network distance or connection setup between app and gateway"
+      ],
+      "answer": 3,
+      "explain": "Every call type gained the same 0.18 seconds while the gateway reports about 6 to 7 ms of its own work. A fixed cost outside the gateway's processing is the hop itself: region placement or new connections per call. Extra tokens would scale with prompt size.",
+      "why": [
+        "The gateway reports only 6 to 7 ms of its own overhead.",
+        "Added prompt tokens would raise latency in proportion to call size.",
+        "A provider slowdown would vary with generation length, not add a constant.",
+        ""
+      ]
+    },
+    {
+      "id": "d35-q09",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "fallbacks",
+        "route-eligibility"
+      ],
+      "q": "Which of these can change without any error when a fallback deployment serves a call? Select all that apply.",
+      "options": [
+        "Whether the output schema is enforced",
+        "The tool-call format the model emits",
+        "Whether the host retains prompts",
+        "Whether the provider prompt cache hits",
+        "The virtual key the app authenticates with",
+        "The call ID the gateway assigns"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "explain": "Schema enforcement, tool format, data retention and cache behavior all belong to the deployment, so a fallback can change them silently. The virtual key belongs to the caller and stays the same, and every call gets a call ID whether or not a fallback fires."
+    },
+    {
+      "id": "d35-q10",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "route-eligibility",
+        "fallbacks"
+      ],
+      "q": "Put a constraint-preserving router's steps in order for one call.",
+      "items": [
+        "Read the request's requirements",
+        "Filter out deployments that cannot meet them",
+        "Rank the remaining deployments by cost or latency",
+        "Call the first, retrying transient errors with backoff",
+        "Fall back to the next eligible deployment",
+        "Log the deployment that served"
+      ],
+      "explain": "Eligibility comes before optimization, so a cheap but unsuitable deployment can never be picked. Retries precede the fallback because the same deployment keeps behavior identical. Logging the served deployment is what makes the whole sequence debuggable."
+    },
+    {
+      "id": "d35-q11",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "gateway-logs",
+        "rate-limits"
+      ],
+      "q": "Match each observation to its most likely cause.",
+      "pairs": [
+        [
+          "429 with provider headroom",
+          "A virtual key or team limit at the gateway"
+        ],
+        [
+          "Schema failures only during an outage",
+          "A fallback without schema enforcement"
+        ],
+        [
+          "Same extra delay on every call",
+          "Network hop between app and gateway"
+        ],
+        [
+          "Another tenant's answer returned",
+          "Semantic cache not scoped by tenant"
+        ],
+        [
+          "Prompt cache hit rate fell",
+          "Load balancing across two deployments"
+        ]
+      ],
+      "explain": "Each symptom points at one gateway function: limits, routing, the hop itself, caching, and load balancing. Asking which function could produce the symptom narrows the search to one config section."
+    },
+    {
+      "id": "d35-q12",
+      "type": "open",
+      "level": 2,
+      "tags": [
+        "budgets",
+        "tenants"
+      ],
+      "context": "Relay now serves 200 stores. One store's bulk import of 30,000 old tickets for summarization last week used most of the month's LLM spend and slowed live chat for everyone.",
+      "q": "Design the keys, limits and budgets that keep this from recurring.",
+      "rubric": [
+        "Separate keys or lanes for live chat and batch or bulk work",
+        "Per-tenant budgets with a reset period and attributed spend",
+        "Tokens-per-minute limits on batch keys well below the provider account limit",
+        "A decision for what happens at the budget: block, downgrade or alert, per tier",
+        "Notes that spend enforcement can overshoot under concurrency"
+      ],
+      "model": "Give live chat its own key with reserved headroom, and run bulk jobs on a batch key with a low tokens-per-minute ceiling so they cannot starve chat. Give each store a monthly budget, tag every call with the store ID, and downgrade or block at the cap by plan. Expect overshoot from concurrent calls, so set caps slightly below the real limit."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d35-x1",
+      "title": "Refund decisions fail validation at lunchtime",
+      "brief": "Between 12:10 and 12:50, about a third of Relay's refund decisions failed JSON validation and went to the human queue. Yesterday a developer added an optional `reason_code` field to the refund schema. The primary provider's status page shows a degraded period from 12:05 to 12:55. The team suspects the schema change.",
+      "artifact": {
+        "lang": "text",
+        "title": "refund decisions, 12:00 to 13:00",
+        "code": "window        decisions  valid  invalid\n12:00-12:10      41        41      0\n12:10-12:30      78        51     27\n12:30-12:50      83        55     28\n12:50-13:00      39        39      0"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Revert yesterday's schema change",
+            "Group the invalid decisions by served deployment",
+            "Read ten invalid responses in full",
+            "Open a ticket with the primary provider"
+          ],
+          "answer": 1,
+          "explain": "The failures start and stop with the provider's degraded window, which points at routing, and a grouping query over the gateway log tests that in a minute. Reverting the schema acts on the suspect without evidence; the schema was live all morning with zero failures.",
+          "reveal": "All 55 invalid decisions were served by `reply-fallback-provider-b`. None of the decisions served by the primary failed."
+        },
+        {
+          "q": "Why does the fallback produce invalid JSON?",
+          "options": [
+            "It is overloaded by the sudden extra traffic",
+            "The gateway truncates its longer responses",
+            "The new optional field confuses every model",
+            "It does not enforce the schema during generation"
+          ],
+          "answer": 3,
+          "explain": "The primary enforces the schema during generation; the fallback receives the same request but only follows it as an instruction. Overload would show as errors or timeouts, not malformed content.",
+          "reveal": "The fallback's deployment entry has no schema enforcement setting, and 41 of its 55 invalid outputs wrapped the JSON in prose or omitted the closing brace.",
+          "artifact": {
+            "lang": "json",
+            "title": "one invalid fallback output",
+            "code": "{\"content\": \"Here is the decision: {\\\"decision\\\": \\\"approve\\\", \\\"amount\\\": 34.00\"}"
+          }
+        },
+        {
+          "q": "What do you change today?",
+          "options": [
+            "Remove fallbacks from every route in the gateway",
+            "Drop the fallback on the refund route; refunds queue for humans",
+            "Raise retries on the primary provider to ten",
+            "Relax validation strictness for refund decisions"
+          ],
+          "answer": 1,
+          "explain": "A refund decision is better delayed to a human than taken from an unparseable answer, and other routes without schema needs still benefit from the fallback. Ten retries during an outage stack minutes of waiting, and loosening validation lets bad refunds through.",
+          "reveal": "The refund route now has no fallback; decisions during the next provider blip go to the human queue with a clear reason."
+        },
+        {
+          "q": "What prevents this pattern for every route?",
+          "options": [
+            "Send all traffic to a single provider for everything",
+            "Test every fallback by hand once each quarter",
+            "Declare route requirements, filter on them, eval each fallback",
+            "Alert whenever the provider status page reports trouble"
+          ],
+          "answer": 2,
+          "explain": "Declared requirements plus eligibility filtering stop unsuitable deployments from being chosen, and an eval on each fallback catches behavior differences before an outage does. A status page alert tells you an outage began, not that your fallback is broken."
+        }
+      ],
+      "debrief": "Root cause: the refund route's fallback deployment did not enforce the output schema, so during the primary's degraded period many fallback-served decisions failed validation. The schema change was a plausible suspect and innocent; the time pattern and the served-deployment grouping cleared it. The fix was removing the ineligible fallback from the refund route and making eligibility explicit for all routes. The general lesson: a fallback is a second production model, and it needs the same contract and the same eval."
+    },
+    {
+      "id": "d35-x2",
+      "title": "Design review: a cache to cut the LLM bill",
+      "brief": "A product manager proposes turning on a semantic cache at the gateway for all Relay traffic, citing a vendor blog that reports 30 percent savings. Relay's routes: the multi-turn reply agent, the help widget with 25 fixed button questions per store, nightly evals, and triage on the self-hosted 8B model. Relay serves 200 stores with different policies.",
+      "steps": [
+        {
+          "q": "What do you measure before deciding anything?",
+          "options": [
+            "Repeat rates per route over a week of logs",
+            "The vendor's savings benchmark on a public dataset",
+            "The embedding model's accuracy on similar questions",
+            "The monthly cost of a managed Redis cluster"
+          ],
+          "answer": 0,
+          "explain": "A cache only pays where requests repeat, and the repeat rate differs completely between routes. One query over a week of gateway logs answers it. Vendor figures describe someone else's traffic.",
+          "reveal": "Reply agent: 0.2 percent exact repeats. Help widget: 61 percent exact repeats within a store. Triage: under 1 percent. Nightly eval: 100 percent repeats of the same frozen cases."
+        },
+        {
+          "q": "Which plan follows from the numbers?",
+          "options": [
+            "Semantic cache on every route, as proposed",
+            "Exact cache on the widget per store; none on agent or eval",
+            "Exact cache on the eval run, to make it cheaper",
+            "No caching at all, since the agent is the main cost"
+          ],
+          "answer": 1,
+          "explain": "The widget repeats exactly within a store, so an exact cache keyed with the store captures it safely. The agent barely repeats and a semantic cache there would serve other customers' answers. Caching the eval would replay old answers and hide every regression it exists to catch.",
+          "reveal": "Estimated saving is about 8 percent of total spend, all from the widget, with no correctness risk beyond stale policy text."
+        },
+        {
+          "q": "How do you keep widget answers from going stale when a store changes its policy?",
+          "options": [
+            "Set a 30-day TTL",
+            "Let customers report stale answers",
+            "Purge the whole cache weekly",
+            "Include the store's policy version in the cache key"
+          ],
+          "answer": 3,
+          "explain": "A new policy version produces a new key, so the first request after publishing is a miss and a fresh answer. A long TTL guarantees stale answers for weeks, and a weekly purge both misses changes and discards valid entries."
+        },
+        {
+          "q": "After launch, what tells you the cache is working and safe?",
+          "options": [
+            "Overall LLM spend went down after launch",
+            "No customer complaints for a full month",
+            "Hit rate per route and a graded weekly sample of hits",
+            "Redis memory usage stayed stable all week"
+          ],
+          "answer": 2,
+          "explain": "Hit rate confirms the saving comes from where you expected, and grading a sample of hits catches wrong or stale answers that nobody reports. Spend falls for many reasons, and silence from customers is not evidence of correctness."
+        }
+      ],
+      "debrief": "The proposal assumed one cache fits all traffic. Measuring repeat rates per route showed that only the help widget repeats, so an exact cache scoped by store and policy version took the safe saving, while the agent relies on provider prompt caching instead. The general lesson: measure repetition per route before caching, scope every cache key to the tenant and the content version, and grade a sample of hits."
+    }
+  ],
+  "uses": [
+    {
+      "when": "Three services and a nightly eval all call two providers with keys copied into each service's environment.",
+      "reach": "A self-hosted gateway proxy such as LiteLLM with one virtual key per service, holding the provider keys centrally.",
+      "why": "Keys rotate in one place, every call is logged with its caller, and limits per key stop one service draining another.",
+      "skip": "A single service with one provider, where the provider SDK plus a thin wrapper is simpler."
+    },
+    {
+      "when": "A provider outage takes your agent down, and a teammate wants to add any available model as a fallback.",
+      "reach": "A fallback route filtered by the request's requirements: tools, schema output, context length and data terms, with the eval run on each fallback.",
+      "why": "Only deployments that meet the same contract can stand in without silently breaking formats or policies.",
+      "skip": "Routes where a delayed answer to a human queue is safer than any substitute, such as refund decisions."
+    },
+    {
+      "when": "A batch job or eval run causes 429s for live customers.",
+      "reach": "Separate gateway keys for live and batch traffic, with a tokens-per-minute ceiling on batch well below the account limit.",
+      "why": "Per-key limits stop the batch job before it consumes the shared provider allowance.",
+      "skip": "Batch work that can use the provider's batch API, which has its own separate limits."
+    },
+    {
+      "when": "You sell to many tenants and cannot tell which one drove last month's bill.",
+      "reach": "Per-tenant keys or metadata tags on every call, spend logs into the warehouse, and budgets with a reset period per plan.",
+      "why": "Attribution turns one bill into cost per tenant and feature, and budgets cap the outliers.",
+      "skip": "A single internal user base, where per-feature tags are enough."
+    },
+    {
+      "when": "The same fixed questions arrive thousands of times a day.",
+      "reach": "An exact response cache at the gateway, keyed with tenant and content version, with a short TTL.",
+      "why": "Identical requests return the stored answer with no provider call and no model cost.",
+      "skip": "Multi-turn or personalized traffic, where hits are rare and a semantic cache would return wrong answers."
+    },
+    {
+      "when": "You need broad access to many models quickly with no service to operate.",
+      "reach": "A hosted aggregator such as OpenRouter, with provider rules for data collection and required parameters set on every request.",
+      "why": "One key and API reach many providers, and provider routing and failover are maintained for you.",
+      "skip": "Traffic that must not pass an extra third party, or calls to your own self-hosted models."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Fallbacks (Provider Failover)",
+      "by": "LiteLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.litellm.ai/docs/proxy/reliability",
+      "why": "How LiteLLM retries, falls back by error type, and what is lost on a fallback. Read before writing any fallback list, then the routing page for load balancing."
+    },
+    {
+      "title": "Response Headers",
+      "by": "LiteLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.litellm.ai/docs/proxy/response_headers",
+      "why": "The headers that say which deployment served, how many retries and fallbacks fired, the gateway overhead and the cost. Five minutes; keep it open while debugging."
+    },
+    {
+      "title": "Provider Selection",
+      "by": "OpenRouter documentation",
+      "kind": "docs",
+      "url": "https://openrouter.ai/docs/guides/routing/provider-selection",
+      "why": "A concrete example of route eligibility: required parameters, data collection, zero retention, quantization filters and sorting. Read the provider object table."
+    },
+    {
+      "title": "Caching",
+      "by": "Cloudflare AI Gateway documentation",
+      "kind": "docs",
+      "url": "https://developers.cloudflare.com/ai-gateway/features/caching/",
+      "why": "A clear statement of what goes into an exact cache key and the headers that control it. Ten minutes; read with the spend limits page next to it."
+    },
+    {
+      "title": "Semantic Caching",
+      "by": "LiteLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.litellm.ai/docs/proxy/caching_semantic",
+      "why": "Setup for semantic caches with the vendor's own warning about multi-turn traffic. Read the warning before the configuration."
+    },
+    {
+      "title": "Home",
+      "by": "Agent Router (formerly Envoy AI Gateway) documentation",
+      "kind": "docs",
+      "url": "https://aigateway.envoyproxy.io/docs/",
+      "why": "The Kubernetes-native alternative, built on Envoy. Read the overview to see when a platform team would prefer it over an application-level proxy."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-model-api",
+      "note": "You treat each provider API as a deployment behind your own model name, so the gateway decides which API answers and logs it."
+    },
+    {
+      "id": "concept-route-eligibility",
+      "note": "This day turns your entry into a router design: filter by tools, schema, context and data terms first, then optimize."
+    },
+    {
+      "id": "product-litellm",
+      "note": "You now know the headers and log fields that show which deployment served, and where its keys, budgets and caches live."
+    },
+    {
+      "id": "product-openrouter-api",
+      "note": "You can set provider rules on each request so a cheaper host never drops a parameter or data policy you depend on."
+    },
+    {
+      "id": "product-cloudflare-ai-gateway",
+      "note": "You can read its cache key and step header, and know its spend limits can overshoot under concurrent bursts."
+    },
+    {
+      "id": "concept-context-budget",
+      "note": "Context length becomes a routing requirement here: a fallback with a smaller window breaks long conversations."
+    },
+    {
+      "id": "gateways-routing",
+      "note": "Your sector note says eligibility precedes optimization; the drills show what happens when a fallback skips that step."
+    },
+    {
+      "id": "concept-prefix-caching",
+      "note": "Gateway load balancing can split a repeated prefix across deployments, so you keep long-prefix routes sticky to protect hits."
+    }
+  ]
+}

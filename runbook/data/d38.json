@@ -1,0 +1,1230 @@
+{
+  "id": "d38",
+  "day": 38,
+  "phase": "p8",
+  "title": "Data platforms: lake, warehouse, lakehouse",
+  "tagline": "Where analytical and AI data lives, how it gets there, what each query costs, and which engine to ask.",
+  "minutes": 55,
+  "why": "Relay's traces, eval results, token costs and tickets all meet in the warehouse, and most questions about whether a change worked are answered there. When a dashboard disagrees with the app, a query bill spikes, or a table is quietly stale behind a green pipeline, you need to know which layer to open. This day builds on days 8 to 11 (modeling, indexes, transactions, replication) and day 17 (queues and streams).",
+  "objectives": [
+    "Explain why analytics runs on a columnar copy, and name what breaks when it runs on the primary database",
+    "Predict a warehouse query's scanned bytes from the columns and partitions it touches, and read a dry-run estimate",
+    "Choose between warehouse, lake and lakehouse, and between ETL and ELT, for a stated need",
+    "Make a batch pipeline safe to rerun with partition overwrites or keyed merges, and handle late-arriving data",
+    "Tell a stale table from a failed pipeline using freshness checks rather than run status"
+  ],
+  "lessons": [
+    {
+      "id": "d38-l1",
+      "title": "Why a second system exists",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Relay's PostgreSQL database answers questions like \"show ticket 8812 and its messages\" thousands of times a minute. Analytics asks \"average output tokens per tenant per day for the last year\", which touches hundreds of millions of rows but only three columns. The two workloads want opposite storage layouts, so the second one gets its own system."
+        },
+        {
+          "t": "compare",
+          "caption": "Transactional and analytical workloads",
+          "columns": [
+            "",
+            "Transactional (OLTP)",
+            "Analytical (OLAP)"
+          ],
+          "rows": [
+            [
+              "Typical query",
+              "Fetch or update one order by key",
+              "Aggregate a year of LLM calls by tenant"
+            ],
+            [
+              "Rows touched",
+              "A handful",
+              "Millions to billions"
+            ],
+            [
+              "Columns touched",
+              "Most of the row",
+              "A few of many"
+            ],
+            [
+              "Latency target",
+              "Milliseconds",
+              "Seconds to minutes"
+            ],
+            [
+              "Storage layout that fits",
+              "Row store with B-tree indexes (day 9)",
+              "Column store with compression"
+            ],
+            [
+              "Relay system",
+              "PostgreSQL",
+              "BigQuery"
+            ]
+          ],
+          "verdict": "Keep the system of record for transactions and give analytics a columnar copy that it can scan without hurting customers."
+        },
+        {
+          "t": "p",
+          "text": "A **row store** keeps each row's fields together on disk, so fetching one whole ticket is a single read. A **column store** keeps each column together, so a query reading two columns reads only those two. Values in one column look alike, so they compress well, often several times over. The cost is that writing or updating one row touches many column files, which is why warehouses prefer batches."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "One analytical question, two layouts (illustrative sizes)",
+          "code": "Table llm_calls: 200,000,000 rows, 30 columns, about 1,000 bytes per row\nQuestion: daily sum of output_tokens for the last year\n\nRow store reads whole rows:\n  200,000,000 x 1,000 bytes            = 200 GB\n\nColumn store reads call_date (4 bytes) and output_tokens (4 bytes):\n  200,000,000 x 8 bytes                =   1.6 GB before compression",
+          "notes": [
+            "The column store reads about 1/125 of the data before compression helps further.",
+            "A B-tree index does not rescue the row store here, because the query needs every row in the range.",
+            "This ratio is also what makes pay-per-scan pricing work: you pay for columns you name."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "**Parquet** is the common open columnar file format. A file is split into row groups, each holding a chunk per column with min and max statistics, so a reader can skip chunks that cannot match a filter. BigQuery, Snowflake, Databricks, Spark, pandas and **DuckDB**, an in-process analytical engine, all read it. DuckDB lets you query a Parquet export on your laptop with SQL and no server."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Where an analyst's heavy query runs",
+          "options": [
+            {
+              "name": "The primary database",
+              "gain": [
+                "Freshest data",
+                "Nothing to build"
+              ],
+              "cost": [
+                "Competes with customer traffic for CPU, I/O and cache",
+                "Long queries hold snapshots that block cleanup (day 10)"
+              ],
+              "choose": "Choose this only for small, indexed lookups during an incident."
+            },
+            {
+              "name": "A read replica",
+              "gain": [
+                "Isolates load from the primary",
+                "Data within seconds"
+              ],
+              "cost": [
+                "Still a row store, still slow for scans",
+                "Long queries cause replica lag or cancellation (day 11)"
+              ],
+              "choose": "Choose this as a stopgap for occasional reports."
+            },
+            {
+              "name": "A warehouse copy",
+              "gain": [
+                "Columnar scans built for this",
+                "No effect on production"
+              ],
+              "cost": [
+                "A pipeline to build and watch",
+                "Data minutes to hours old"
+              ],
+              "choose": "Choose this for any recurring analytics, dashboards or eval reporting."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "An analyst query slowed production",
+          "text": "Look at `pg_stat_activity` for long-running queries from analyst or BI users, and at buffer cache hit rate during the window. A single sequential scan over a large table can evict hot pages that customer queries need. Kill the query, give the analyst a warehouse or replica connection, and remove analytics credentials from the primary."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "The replica is not free either",
+          "text": "Moving the same report to a replica moves the pain. On PostgreSQL, a long query on a hot standby either delays replication or is cancelled with a conflict error, which day 11 showed. Recurring analytics belongs in the warehouse."
+        },
+        {
+          "t": "check",
+          "q": "A dashboard query sums one numeric column over 300 million rows. Why does it run in seconds in BigQuery and minutes on Relay's Postgres primary?",
+          "options": [
+            "BigQuery reads only the needed columns, compressed, across many workers",
+            "BigQuery caches every table entirely in memory",
+            "Postgres lacks an index on the numeric column"
+          ],
+          "answer": 0,
+          "explain": "Columnar storage plus parallel workers means the warehouse reads a small fraction of the bytes. An index does not help a query that must read every row, and warehouses do not hold whole tables in memory."
+        }
+      ]
+    },
+    {
+      "id": "d38-l2",
+      "title": "Lake, warehouse, lakehouse",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **data lake** is files, usually Parquet or JSON, in object storage, read by whatever engine you point at them. A **data warehouse** is a managed SQL system that owns its storage and tables. A **lakehouse** puts an **open table format** such as Apache Iceberg or Delta Lake over lake files, which adds tables with transactions, schemas and history while any compatible engine can read them."
+        },
+        {
+          "t": "layers",
+          "title": "A lakehouse, top to bottom",
+          "layers": [
+            {
+              "name": "Engines",
+              "role": "Spark, Trino, Snowflake, BigQuery, Databricks SQL, DuckDB run queries and jobs.",
+              "breaks": "One engine supports a table feature another does not, and writes from it fail or are ignored."
+            },
+            {
+              "name": "Catalog",
+              "role": "Maps table names to their current metadata and holds permissions, such as Unity Catalog or AWS Glue.",
+              "breaks": "Two catalogs point at the same files and disagree about the current version."
+            },
+            {
+              "name": "Table format",
+              "role": "Iceberg or Delta metadata: snapshots, schema, the list of files in each version.",
+              "breaks": "Too many small files or unexpired snapshots slow planning and inflate storage."
+            },
+            {
+              "name": "Files",
+              "role": "Parquet data files in object storage.",
+              "breaks": "Someone writes files directly into the folder and the table never sees them."
+            },
+            {
+              "name": "Object storage",
+              "role": "S3, Cloud Storage or Azure storage: cheap, durable, separate from compute.",
+              "breaks": "Cross-region reads add latency and transfer charges."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Iceberg's documentation lists what the table format buys you: schema changes without side effects, partitioning that users do not have to get right by hand, time travel to an exact snapshot, rollback, and atomic commits so readers never see half a write. Delta Lake offers the same family: ACID transactions, time travel, `MERGE` for upserts, and schema enforcement on write."
+        },
+        {
+          "t": "compare",
+          "caption": "Three architectures",
+          "columns": [
+            "",
+            "Warehouse",
+            "Lake",
+            "Lakehouse"
+          ],
+          "rows": [
+            [
+              "Storage",
+              "Managed by the platform",
+              "Your object storage",
+              "Your object storage"
+            ],
+            [
+              "Tables and transactions",
+              "Yes",
+              "No, just files",
+              "Yes, through Iceberg or Delta"
+            ],
+            [
+              "Engines that can read it",
+              "Mostly the platform's own",
+              "Any that reads the files",
+              "Any that supports the format"
+            ],
+            [
+              "Strength",
+              "Simple, fast SQL, little to operate",
+              "Cheap storage for anything, raw",
+              "One copy for SQL and ML engines"
+            ],
+            [
+              "Typical failure",
+              "Lock-in and copies for ML work",
+              "A swamp: no schema, no history, duplicates",
+              "Compaction, catalog and engine compatibility work"
+            ]
+          ],
+          "verdict": "Pick a warehouse when SQL is the main use and simplicity matters, a lakehouse when several engines must share one copy, and a plain lake only for raw landing."
+        },
+        {
+          "t": "p",
+          "text": "The big platforms now overlap. BigQuery is a serverless warehouse that bills either by bytes scanned or by reserved capacity. Snowflake runs queries on virtual warehouses, compute clusters billed per second with a 60-second minimum each time they start, and suspended automatically when idle. Databricks builds on Delta Lake with Unity Catalog for governance and bills for compute time. All three document ways to read or manage Iceberg tables."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Paying per bytes scanned or per compute time",
+          "options": [
+            {
+              "name": "Pay per bytes scanned",
+              "gain": [
+                "Nothing to size or suspend",
+                "Cheap for occasional queries",
+                "Cost visible per query in a dry run"
+              ],
+              "cost": [
+                "One unfiltered query can scan the whole table",
+                "Frequent dashboards multiply the bill"
+              ],
+              "choose": "Choose this for spiky, ad hoc analysis, with guardrails on maximum bytes billed."
+            },
+            {
+              "name": "Pay per compute time or capacity",
+              "gain": [
+                "Predictable spend",
+                "Heavy scans cost the same as light ones"
+              ],
+              "cost": [
+                "Idle clusters burn money if auto-suspend is off",
+                "Undersized capacity makes queries queue"
+              ],
+              "choose": "Choose this for steady dashboards and scheduled transformations."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "shell",
+          "title": "BigQuery dry runs on a table partitioned by call_date (400 days)",
+          "code": "# A: SELECT tenant_id, SUM(cost_usd) ... no date filter\nrunning this query will process 500000000000 bytes of data.\n\n# B: same, WHERE call_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 7 DAY)\nrunning this query will process 8750000000 bytes of data.\n\n# C: SELECT * ... same 7-day filter\nrunning this query will process 66500000000 bytes of data.\n\n# D: query A with LIMIT 10\nrunning this query will process 500000000000 bytes of data.",
+          "notes": [
+            "A reads three columns for all 400 days: 1.25 GB per day x 400 = 500 GB.",
+            "B prunes to 7 partitions: 1.25 GB x 7 = 8.75 GB, about 57 times less.",
+            "C reads all 30 columns for 7 days: 9.5 GB x 7 = 66.5 GB. Naming columns matters as much as the date.",
+            "D shows that LIMIT does not reduce bytes read on a non-clustered table; the scan happens first."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Filters that do not prune",
+          "text": "BigQuery's documentation warns that comparing the partition column with a subquery result, or wrapping it in some functions, prevents pruning and scans every partition. The query returns the same rows, so nobody notices until the bill. Turn on the table's require-partition-filter option and set a maximum bytes billed per query."
+        },
+        {
+          "t": "check",
+          "q": "A teammate adds `LIMIT 100` to a query over a 2 TB unpartitioned BigQuery table to \"keep it cheap\". What happens to the bytes billed?",
+          "options": [
+            "They stay about the same as without the limit",
+            "They drop to roughly the bytes in 100 rows",
+            "They drop by about half, as the scan stops early"
+          ],
+          "answer": 0,
+          "explain": "Google's cost documentation states that LIMIT does not change the data read on a non-clustered table. To cut bytes, select fewer columns or filter on a partition or cluster column."
+        }
+      ]
+    },
+    {
+      "id": "d38-l3",
+      "title": "Pipelines: ETL, ELT and orchestration",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A pipeline moves data from sources into the platform and reshapes it for use. **ETL** (extract, transform, load) cleans and reshapes data in a separate tool before loading it. **ELT** (extract, load, transform) loads raw data first, then transforms it inside the warehouse with SQL. Relay is ELT: Debezium and Kafka land raw change rows in BigQuery, and dbt builds clean tables from them."
+        },
+        {
+          "t": "tradeoff",
+          "title": "ETL or ELT",
+          "options": [
+            {
+              "name": "ETL",
+              "gain": [
+                "Sensitive fields can be dropped before they land",
+                "Smaller, tidier warehouse"
+              ],
+              "cost": [
+                "Raw history is lost if a transform was wrong",
+                "Transform logic lives outside SQL, harder for analysts to read"
+              ],
+              "choose": "Choose this when data must be redacted or reduced before it may enter the platform."
+            },
+            {
+              "name": "ELT",
+              "gain": [
+                "Raw data kept, so you can rebuild after a bug",
+                "Transforms are SQL in version control"
+              ],
+              "cost": [
+                "Raw tables hold everything, including personal data",
+                "Warehouse compute pays for the transforms"
+              ],
+              "choose": "Choose this as the default when the warehouse may hold raw data."
+            }
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Batch and streaming",
+          "columns": [
+            "",
+            "Batch",
+            "Streaming"
+          ],
+          "rows": [
+            [
+              "Freshness",
+              "Minutes to a day, per schedule",
+              "Seconds to minutes"
+            ],
+            [
+              "Typical tools",
+              "dbt run by Airflow or Dagster",
+              "Kafka with Flink or Spark Structured Streaming"
+            ],
+            [
+              "Reruns",
+              "Rerun a partition or a day",
+              "Replay from an offset (day 17)"
+            ],
+            [
+              "Operating cost",
+              "Low; jobs start and stop",
+              "Always-on consumers to watch"
+            ],
+            [
+              "Fits",
+              "Daily metrics, eval reports, training snapshots",
+              "Fraud signals, live counters, index freshness"
+            ]
+          ],
+          "verdict": "Default to batch and stream only the paths where minutes of delay change a decision. Many teams land data continuously and transform it in batches."
+        },
+        {
+          "t": "p",
+          "text": "**dbt** treats each transformation as a SQL `select` in a Git repository. A `ref()` to another model builds the dependency graph, tests run after models build, and changes go through review and CI like application code. An **orchestrator** runs those steps on a schedule and in order: Airflow describes work as a graph of tasks, Dagster as data assets with partitions. Both offer backfills, reruns over past periods."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "A green run over a stale table",
+          "code": "02:00:03 dag=relay_daily run=2026-12-02 state=running\n02:00:41 task=check_raw_tickets state=success  (table exists)\n02:03:12 task=dbt_run state=success models=42 errors=0\n02:03:12   fct_tickets ............ OK  [MERGE 0 rows]\n02:03:15 dag=relay_daily state=success duration=192s\n\n-- checked at 09:10 after a support lead complained\nselect max(updated_at) from raw.tickets;           2026-11-28 23:59:41\nselect max(updated_at) from analytics.fct_tickets; 2026-11-28 23:59:41",
+          "notes": [
+            "Every task succeeded. The incremental model correctly merged zero new rows, because none arrived.",
+            "The upstream check tests that the table exists, not that it changed recently.",
+            "Raw data stopped on November 28. The fault is upstream, in the change stream that day 39 covers.",
+            "A freshness test, such as `dbt source freshness` with a warn and error threshold, would have failed the run."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Reruns, backfills and late data"
+        },
+        {
+          "t": "p",
+          "text": "An **idempotent** step gives the same table whether it runs once or five times. For daily batches, that means each run replaces its own partition, or merges on a unique key, instead of appending. dbt's incremental models append when no `unique_key` is set, so a rerun of the same day doubles it. Merging on the key, or overwriting the partition, makes reruns and backfills safe."
+        },
+        {
+          "t": "p",
+          "text": "**Late-arriving data** has an event time in a period you already processed. A refund made at 23:58 may land at 00:20, after the daily job closed yesterday. Reprocess a lookback window, such as the last three days, on every run, and make sure each reprocessed day is replaced rather than appended. Decide which clock a metric uses, event time or load time, and write it down."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Duplicate rows after a rerun",
+          "text": "Count rows per key: `select id, count(*) from t group by id having count(*) > 1`. If duplicates share a load date matching the rerun, the step appends. Check the model's strategy and unique key, dedupe the affected partitions, and switch to merge or partition overwrite."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "The dashboard disagrees with the app",
+          "text": "Most disagreements are definitional. The dashboard counts refunds by UTC day while the app shows the store's local day, or it counts refund requests while the app counts completed refunds, or late rows have not landed yet. Agree a written metric definition, including time zone and status, before debugging any SQL."
+        },
+        {
+          "t": "reveal",
+          "prompt": "An incremental model filters `where updated_at > (select max(updated_at) from {{ this }})`. What two problems can this cause?",
+          "answer": "Rows that arrive late with an older updated_at than the current maximum are skipped forever, and rows sharing the exact maximum timestamp can be missed because of the strict greater-than. A lookback window with a merge on the unique key fixes both."
+        }
+      ]
+    },
+    {
+      "id": "d38-l4",
+      "title": "Serving AI from the platform",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "For an AI product the warehouse becomes the place where behavior is measured. Relay's LLM traces, token costs, eval scores and ticket outcomes land next to each other, so one query can answer whether last week's prompt change raised refunds. The platform also feeds AI work: eval sets, fine-tuning data and the source text for embeddings."
+        },
+        {
+          "t": "flow",
+          "title": "Relay's data path into AI work",
+          "steps": [
+            {
+              "actor": "Postgres",
+              "label": "Tickets, orders, messages change",
+              "detail": "The system of record, unchanged by any of this.",
+              "fail": "Schema changes here surprise every step below."
+            },
+            {
+              "actor": "Debezium and Kafka",
+              "label": "Changes stream out",
+              "detail": "Row changes become events, covered in depth on day 39.",
+              "fail": "Connector stops; raw tables stop growing with no error."
+            },
+            {
+              "actor": "BigQuery raw",
+              "label": "Raw change rows land",
+              "detail": "Append-only, one row per change, with a load timestamp.",
+              "fail": "Duplicates from retries if nothing dedupes downstream."
+            },
+            {
+              "actor": "dbt",
+              "label": "Staging and marts build",
+              "detail": "Dedup, cast, join tickets with LLM calls and eval results.",
+              "fail": "A green run with zero new rows hides an upstream stall."
+            },
+            {
+              "actor": "Consumers",
+              "label": "Dashboards, eval sets, embedding jobs",
+              "detail": "Each reads a mart or a frozen snapshot of one.",
+              "fail": "An eval set read live changes under you between runs."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Eval and training sets need **snapshots**, fixed copies you can name. Iceberg and Delta tables keep versions you can query by snapshot or time, and BigQuery offers time travel over a recent window of up to seven days. For anything you will need next month, write a dated, read-only table plus a small manifest recording the source tables, the query and the row count. Day 29 showed why the data version is the first thing that goes missing."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "A manifest stored next to a nightly eval snapshot",
+          "code": "{\n  \"snapshot\": \"eval_cases_2026_12_01\",\n  \"source\": [\"analytics.fct_tickets\", \"analytics.fct_llm_calls\"],\n  \"query_sha\": \"9c41e0d\",\n  \"filters\": {\"closed_at\": [\"2026-10-01\", \"2026-11-30\"], \"has_pii\": false},\n  \"rows\": 412,\n  \"excluded_overlap_with_training\": 37,\n  \"created_at\": \"2026-12-01T02:14:09Z\"\n}",
+          "notes": [
+            "The query hash and filters let anyone rebuild or audit the set.",
+            "Excluding cases that overlap fine-tuning data prevents an eval that tests memory.",
+            "A row count that changes between two builds of the same snapshot is a defect, not noise."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Embedding pipelines read source text from the platform, chunk and embed it, and write vectors to an index. Relay keeps its index in pgvector next to the application, and the warehouse is the source of truth for what changed. Snowflake Cortex Search, Databricks Vector Search and BigQuery vector search put retrieval inside the platform instead, which keeps permissions in one place but moves the index away from the app."
+        },
+        {
+          "t": "tradeoff",
+          "title": "One platform or best-of-breed parts",
+          "options": [
+            {
+              "name": "One platform",
+              "gain": [
+                "One security model and catalog",
+                "Fewer integrations to break",
+                "One bill"
+              ],
+              "cost": [
+                "You accept its weaker parts",
+                "Harder to leave later"
+              ],
+              "choose": "Choose this when the team is small and governance matters more than the best tool per job."
+            },
+            {
+              "name": "Best-of-breed parts",
+              "gain": [
+                "Pick the strongest tool per layer",
+                "Open formats keep options open"
+              ],
+              "cost": [
+                "Glue code and handoffs between tools",
+                "Permissions and lineage split across systems"
+              ],
+              "choose": "Choose this when a platform gap blocks you and you can staff the integration."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "A **catalog** records every table, its owner, schema, tags and lineage. Unity Catalog does this for Databricks; BigQuery can restrict sensitive columns with policy tags. Relay's traces contain customer messages, so the raw trace tables are tagged as personal data, analysts query a redacted mart, and deletion requests must reach every copy, including eval snapshots and embeddings."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Personal data in the eval set",
+          "text": "An eval set built from raw tickets carries names, addresses and order numbers into files that get shared, sent to an LLM judge and kept forever. Build eval snapshots from a redacted mart, record that in the manifest, and give snapshots a retention date."
+        },
+        {
+          "t": "check",
+          "q": "Last month's eval score cannot be reproduced. The eval harness reads `analytics.fct_tickets` directly with a date filter. What is the most likely reason?",
+          "options": [
+            "The rows in that date range changed since, through updates and late data",
+            "The LLM judge used a different random seed",
+            "BigQuery returns rows in a different order on each run"
+          ],
+          "answer": 0,
+          "explain": "A live mart keeps changing as tickets are updated and late rows land, so the same filter returns a different set. Row order and judge variance can move scores slightly, but a frozen snapshot with a manifest is what makes the input reproducible."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "A dashboard number disagrees with what the application shows",
+      "causes": [
+        "Different definitions, such as requested versus completed refunds",
+        "UTC day boundaries versus local time",
+        "Late data not yet landed"
+      ],
+      "look": "The metric's SQL and its written definition next to the app's query; totals over a full week.",
+      "confirm": "Weekly totals agree while daily ones differ (time zone), or the gap shrinks a day later (late data).",
+      "fix": "Write a metric contract with time zone and status, and compute it in one shared model."
+    },
+    {
+      "symptom": "The query bill spikes after someone changed a dashboard query",
+      "causes": [
+        "A partition filter was dropped",
+        "The filter uses a subquery or function that prevents pruning",
+        "SELECT * replaced named columns"
+      ],
+      "look": "Bytes billed per job in `INFORMATION_SCHEMA.JOBS`, sorted by total, with the query text.",
+      "confirm": "A dry run of the new query reports far more bytes than the old one.",
+      "fix": "Restore a pruning filter, require partition filters on large tables, cap maximum bytes billed."
+    },
+    {
+      "symptom": "The pipeline is green and the table is stale",
+      "causes": [
+        "The upstream load stopped",
+        "Checks test existence, not recency",
+        "An incremental filter skips rows"
+      ],
+      "look": "max(updated_at) in raw and modeled tables, and rows merged per run.",
+      "confirm": "Runs succeed with zero new rows while the source changes.",
+      "fix": "Add freshness tests that fail the run, alert on rows-loaded falling to zero, and fix the upstream feed."
+    },
+    {
+      "symptom": "Duplicate rows after a rerun or backfill",
+      "causes": [
+        "The step appends instead of replacing",
+        "No unique key on an incremental model"
+      ],
+      "look": "Counts per key, and the load timestamps of duplicates.",
+      "confirm": "Duplicates share the rerun's load time.",
+      "fix": "Overwrite the partition or merge on a unique key; dedupe affected partitions once."
+    },
+    {
+      "symptom": "An analyst query slows the production database",
+      "causes": [
+        "Heavy scans on the primary",
+        "Long transactions holding snapshots"
+      ],
+      "look": "`pg_stat_activity` for long queries by analyst or BI users; cache hit rate.",
+      "confirm": "Customer latency recovers when that query is cancelled.",
+      "fix": "Move analytics to the warehouse; remove analyst access to the primary."
+    },
+    {
+      "symptom": "Adding LIMIT did not lower the query cost",
+      "causes": [
+        "Columnar scans read the columns before the limit applies"
+      ],
+      "look": "Dry-run bytes with and without LIMIT.",
+      "confirm": "Both report the same bytes.",
+      "fix": "Select fewer columns, filter on partition or cluster columns, or preview the table instead."
+    },
+    {
+      "symptom": "Last month's eval or training result cannot be reproduced from the warehouse",
+      "causes": [
+        "The job read a live table",
+        "The time travel window has passed"
+      ],
+      "look": "Whether the job names a snapshot table or a live mart.",
+      "confirm": "Row counts for the same filter differ between then and now.",
+      "fix": "Write dated snapshots with a manifest and reference them by name."
+    },
+    {
+      "symptom": "Compute credits burn overnight with no scheduled jobs",
+      "causes": [
+        "Auto-suspend disabled or very long",
+        "A dashboard or probe keeps the warehouse awake"
+      ],
+      "look": "Warehouse activity history by hour and the queries that resumed it.",
+      "confirm": "Small queries arrive just often enough to keep it running.",
+      "fix": "Shorten auto-suspend, slow the probe, or route it to a smaller warehouse."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "OLTP",
+      "def": "Online transaction processing: many small reads and writes by key, with millisecond latency. Relay's Postgres workload."
+    },
+    {
+      "term": "OLAP",
+      "def": "Online analytical processing: large scans and aggregations over many rows and few columns, with latency in seconds."
+    },
+    {
+      "term": "Column store",
+      "def": "Storage that keeps each column's values together, so queries read only the columns they name and data compresses well."
+    },
+    {
+      "term": "Parquet",
+      "def": "An open columnar file format with row groups and per-chunk statistics, read by most analytical engines."
+    },
+    {
+      "term": "Data lake",
+      "def": "Raw and prepared files in object storage, read by any engine, with no table transactions by themselves."
+    },
+    {
+      "term": "Data warehouse",
+      "def": "A managed analytical SQL system that owns its storage, such as BigQuery or Snowflake."
+    },
+    {
+      "term": "Lakehouse",
+      "def": "Object-storage files managed by an open table format, giving tables, transactions and history that several engines can share."
+    },
+    {
+      "term": "Open table format",
+      "def": "A metadata layer such as Apache Iceberg or Delta Lake that turns files into versioned tables with snapshots and schema."
+    },
+    {
+      "term": "Partition pruning",
+      "def": "Skipping partitions that cannot match a query's filter, which reduces bytes scanned and cost."
+    },
+    {
+      "term": "ELT",
+      "def": "Extract, load, transform: land raw data first, then reshape it inside the warehouse with SQL."
+    },
+    {
+      "term": "Orchestrator",
+      "def": "A scheduler that runs pipeline steps in dependency order, retries them and runs backfills, such as Airflow or Dagster."
+    },
+    {
+      "term": "Idempotent step",
+      "def": "A pipeline step that produces the same table however many times it runs, by replacing or merging instead of appending."
+    },
+    {
+      "term": "Backfill",
+      "def": "Running a pipeline over past periods, for example after a bug fix or a new column."
+    },
+    {
+      "term": "Late-arriving data",
+      "def": "Rows whose event time falls in a period that was already processed when they arrived."
+    }
+  ],
+  "apply": {
+    "title": "Price and freshness-check one of your own tables",
+    "minutes": 15,
+    "steps": [
+      "Export a few thousand rows of your LLM call logs or traces to Parquet, open them in DuckDB, and compare the file size with the same data as JSON or CSV.",
+      "Write one aggregate query over that file twice, once with every column and once with two columns, and note how the runtime or bytes read change.",
+      "For one table your project derives from another (an eval set, a summary, an index), write down where its rows come from and the newest timestamp in each.",
+      "Write a one-line freshness rule for it, such as \"error if newest row is older than 26 hours\", and run the check by hand today."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d38-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "cost",
+        "columnar"
+      ],
+      "diagnostic": true,
+      "q": "In a warehouse billed by bytes scanned, a query on a large unpartitioned table selects three columns and ends with `LIMIT 10`. What mostly decides its cost?",
+      "options": [
+        "The total size of the three columns it reads",
+        "The number of rows returned to the client",
+        "The number of columns in the whole table",
+        "The time the query takes to run"
+      ],
+      "answer": 0,
+      "explain": "Columnar engines scan the named columns in full before applying LIMIT on an unpartitioned table, so cost follows the size of those columns. Returned rows do not matter, unread columns cost nothing, and run time is a different pricing model.",
+      "why": [
+        "",
+        "LIMIT trims the output after the scan; bytes read stay the same.",
+        "Columns you do not name are not read in a column store.",
+        "Bytes-scanned billing ignores run time; that is the compute-time model."
+      ]
+    },
+    {
+      "id": "d38-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "cost",
+        "partitioning"
+      ],
+      "context": "A dashboard query on `relay.llm_calls`, partitioned by `call_date`, was refactored. Results are identical, but the daily bill for that dashboard jumped.",
+      "artifact": {
+        "lang": "sql",
+        "title": "Before and after, with dry-run bytes",
+        "code": "-- before: 8,750,000,000 bytes\nWHERE call_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 7 DAY)\n\n-- after: 500,000,000,000 bytes\nWHERE call_date >= (SELECT MAX(report_start) FROM relay.report_windows)"
+      },
+      "q": "What explains the jump?",
+      "options": [
+        "The report_windows table is large and expensive to read",
+        "The refactor removed the cache, so every run is billed in full",
+        "The llm_calls table grew by a factor of 57 overnight",
+        "Comparing the partition column with a subquery result prevents pruning"
+      ],
+      "answer": 3,
+      "explain": "With a dynamic value from a subquery, BigQuery cannot eliminate partitions ahead of time and scans all 400 days. A constant or parameterized date restores pruning. A small lookup table cannot add 491 GB, and real growth would show in both versions.",
+      "why": [
+        "A small lookup table adds little; the jump equals the full llm_calls scan.",
+        "Cache misses bill the same bytes as before, not 57 times more.",
+        "Growth would raise the old query's bytes too.",
+        ""
+      ]
+    },
+    {
+      "id": "d38-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "freshness",
+        "orchestration"
+      ],
+      "artifact": {
+        "lang": "log",
+        "code": "02:03:12 task=dbt_run state=success models=42 errors=0\n02:03:12   fct_tickets ............ OK  [MERGE 0 rows]\n02:03:15 dag=relay_daily state=success\nmax(updated_at) raw.tickets           = 2026-11-28 23:59:41\nmax(updated_at) analytics.fct_tickets = 2026-11-28 23:59:41"
+      },
+      "q": "It is December 2. Support says the ticket dashboard has not changed in days. Where is the fault most likely?",
+      "options": [
+        "In the dbt model's merge logic",
+        "In the dashboard's cache settings",
+        "Upstream of the warehouse, in the load of raw.tickets",
+        "In the orchestrator's schedule"
+      ],
+      "answer": 2,
+      "explain": "Raw and modeled tables share the same latest timestamp, so dbt is faithfully copying what it receives, and the orchestrator ran on time. Raw data stopped on November 28, which points at the ingest path. Blaming the green dbt run is the tempting mistake.",
+      "why": [
+        "The model matches raw exactly; it merged zero rows because none arrived.",
+        "The underlying table itself is four days old, so the cache is not the cause.",
+        "",
+        "The run happened at 02:00 as scheduled."
+      ]
+    },
+    {
+      "id": "d38-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "lakehouse",
+        "architecture"
+      ],
+      "q": "A team trains models with Spark on event data, analysts query the same data in SQL, and leadership wants one copy with history and no lock-in to one engine. What fits?",
+      "options": [
+        "Parquet files in a bucket with folder naming conventions",
+        "A warehouse with nightly exports to files for the Spark jobs",
+        "A lakehouse: Iceberg or Delta tables on object storage",
+        "Both workloads on the PostgreSQL primary with read replicas"
+      ],
+      "answer": 2,
+      "explain": "An open table format gives one copy that several engines read, with transactions and snapshots for history. Plain files lack history and safe concurrent writes, warehouse exports create a second copy that drifts, and Postgres is the wrong engine for these scans.",
+      "why": [
+        "Folders give no transactions, schema enforcement or snapshots.",
+        "Exports duplicate data and go stale between runs.",
+        "",
+        "Row-store scans on production hurt customers, as lesson one showed."
+      ]
+    },
+    {
+      "id": "d38-q05",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "etl-elt",
+        "personal-data"
+      ],
+      "q": "Relay's legal team rules that raw customer message text may not be stored in the analytics platform. Everything else may land raw. Which pipeline shape fits?",
+      "options": [
+        "Redact message text before load, and keep ELT for the other fields",
+        "Full ELT: land everything raw, redact in a dbt staging model",
+        "Full ETL for every table, so nothing lands raw",
+        "Skip the warehouse and report from the primary"
+      ],
+      "answer": 0,
+      "explain": "The rule applies to one field, so a transform before load for that field satisfies it while the rest keeps ELT's ability to rebuild from raw. Redacting inside the warehouse is too late, because the text has already landed.",
+      "why": [
+        "",
+        "Redacting after landing still stores the text in raw tables.",
+        "Doing ETL everywhere loses raw history for fields the rule does not cover.",
+        "The primary is the wrong place for analytics, and the rule is about storage, not location."
+      ]
+    },
+    {
+      "id": "d38-q06",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "idempotency",
+        "backfill"
+      ],
+      "context": "The daily refunds model was rerun for November 30 after a fix. Since then, November 30 shows exactly twice the refunds of the app. Other days are correct.",
+      "q": "What is the most likely cause and fix?",
+      "options": [
+        "Late data arrived for November 30; widen the lookback window",
+        "The time zone boundary is wrong; convert to local time",
+        "The dashboard cached two versions; clear the cache",
+        "The model appends; merge on refund_id or overwrite the partition"
+      ],
+      "answer": 3,
+      "explain": "Exactly double on the rerun day only is the signature of an append. Merging on the key or replacing the partition makes reruns idempotent. Late data adds a few rows, not exactly double, and a time zone error would affect every day.",
+      "why": [
+        "Late data adds some rows, never an exact doubling of one day.",
+        "A time zone error would shift every day, not only the rerun one.",
+        "A cache does not double the underlying table.",
+        ""
+      ]
+    },
+    {
+      "id": "d38-q07",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "metric-definition",
+        "time-zones"
+      ],
+      "context": "Relay's refund dashboard and the store admin app disagree day by day, sometimes by 20 refunds, but their weekly totals match. The store is in California; the dashboard model groups by `DATE(refunded_at)` on a UTC timestamp.",
+      "q": "What is the cause?",
+      "options": [
+        "Late-arriving refunds land after the dashboard refreshes",
+        "Duplicate rows from a rerun inflate some days",
+        "The dashboard's day boundary is UTC, the app's is local time",
+        "The two systems define a refund differently"
+      ],
+      "answer": 2,
+      "explain": "Matching weekly totals with shifting daily counts means refunds move between days, not appear or vanish. A UTC day starts in the California afternoon, so evening refunds land on the next date. Definition differences or duplicates would change the weekly total too.",
+      "why": [
+        "Late data would make the dashboard lower, then catch up; weekly totals would differ until it landed.",
+        "Duplicates would inflate the weekly total.",
+        "",
+        "A different definition would make weekly totals differ."
+      ]
+    },
+    {
+      "id": "d38-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "idempotency",
+        "late-data"
+      ],
+      "q": "Which of these make a daily batch step safe to rerun and tolerant of late data? Select all that apply.",
+      "options": [
+        "Overwrite the target partition for each day processed",
+        "Merge on a unique key instead of inserting",
+        "Reprocess a lookback window of recent days each run",
+        "Filter new rows with updated_at greater than the table's current maximum",
+        "Append rows and dedupe in the dashboard query",
+        "Retry failed runs automatically with an append strategy"
+      ],
+      "answers": [
+        0,
+        1,
+        2
+      ],
+      "explain": "Overwrites and keyed merges make reruns produce the same table, and a lookback window catches late rows. A strict greater-than on the current maximum skips late rows, and appending pushes duplicates onto every consumer."
+    },
+    {
+      "id": "d38-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "elt",
+        "pipeline"
+      ],
+      "q": "Put Relay's ELT path for ticket data in order.",
+      "items": [
+        "Debezium captures a change in the tickets table",
+        "The change row lands in a raw BigQuery table",
+        "A dbt staging model dedupes and casts the raw rows",
+        "A mart model joins tickets with LLM calls",
+        "dbt tests check the mart",
+        "The dashboard reads the mart"
+      ],
+      "explain": "Raw data lands untouched, staging cleans it, marts combine it, and tests run before consumers read. Putting tests after the dashboard reads means bad numbers reach people before anyone checks them."
+    },
+    {
+      "id": "d38-q10",
+      "type": "match",
+      "level": 1,
+      "tags": [
+        "tools",
+        "lakehouse"
+      ],
+      "q": "Match each tool to its role.",
+      "pairs": [
+        [
+          "Parquet",
+          "Columnar file format with per-chunk statistics"
+        ],
+        [
+          "Apache Iceberg",
+          "Open table format with snapshots and schema evolution"
+        ],
+        [
+          "dbt",
+          "SQL transformations kept as versioned code"
+        ],
+        [
+          "Dagster or Airflow",
+          "Schedules steps in dependency order and runs backfills"
+        ],
+        [
+          "DuckDB",
+          "In-process engine for querying files on one machine"
+        ]
+      ],
+      "explain": "Each sits at one layer: file, table, transformation, scheduling and a local engine. Confusing the table format with the file format is common, since Iceberg tables usually store Parquet files."
+    },
+    {
+      "id": "d38-q11",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "cost",
+        "pricing-model"
+      ],
+      "q": "Relay's operations dashboards refresh every five minutes all day, each scanning the same mart. Monthly analyst queries are rare. Which cost shape fits the dashboards?",
+      "options": [
+        "Per bytes scanned, since dashboards are light queries",
+        "Per bytes scanned, with LIMIT added to each dashboard query",
+        "Per compute time on a small, always-available capacity sized to the load",
+        "No warehouse; cache the results in Redis indefinitely"
+      ],
+      "answer": 2,
+      "explain": "A steady, repetitive load makes reserved capacity or a right-sized warehouse predictable, while per-scan billing multiplies every refresh. LIMIT does not reduce bytes scanned. A permanent Redis cache would serve stale numbers.",
+      "why": [
+        "Light per query, but 288 refreshes a day add up under per-scan billing.",
+        "LIMIT does not cut bytes read.",
+        "",
+        "An indefinite cache never shows new data."
+      ]
+    },
+    {
+      "id": "d38-q12",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "primary-database",
+        "architecture"
+      ],
+      "context": "At 10:00 every Monday, Relay's API latency triples for twenty minutes. An analyst runs a weekly revenue report then, connected directly to the PostgreSQL primary.",
+      "q": "Explain the mechanism and propose a fix that holds up as reporting grows.",
+      "rubric": [
+        "Explains that a large scan competes for I/O, CPU and cache with customer queries",
+        "Mentions long transactions or snapshots affecting cleanup or replicas",
+        "Proposes moving recurring analytics to a warehouse copy fed by a pipeline",
+        "Notes that a read replica is only a stopgap",
+        "Removes analyst credentials from the primary"
+      ],
+      "model": "The report scans large tables on a row store, evicting cached pages and saturating I/O that customer queries need, and its long transaction delays cleanup. A replica would isolate it briefly but still scan slowly and lag. The durable fix is a warehouse copy fed by change capture and dbt, with analyst access removed from the primary."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d38-x1",
+      "title": "The warehouse bill tripled this week",
+      "brief": "Finance flags that Relay's BigQuery bill for the week is about three times the usual. Data volume grew 3 percent this month. On Monday an engineer refactored the operations dashboard to read its date window from a settings table. A teammate says growth must finally be catching up with them.",
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Table sizes this month against last month",
+            "The orchestrator's run history for failed jobs",
+            "Bytes billed per query this week, from the jobs view",
+            "Revert Monday's dashboard change right away"
+          ],
+          "answer": 2,
+          "explain": "Ranking jobs by bytes billed shows where the money went in one query. Table sizes already show 3 percent growth, which cannot triple a bill, failed jobs bill little, and reverting before seeing evidence may hit the wrong change.",
+          "reveal": "One query dominates: the operations dashboard, running every five minutes, at 500 GB per run.",
+          "artifact": {
+            "lang": "text",
+            "code": "query_hash  runs/day  bytes/run   bytes/day\n7f3a..ops      288     500 GB      144 TB\n21c9..eval       1      40 GB       40 GB\nb0e2..fin        4      12 GB       48 GB"
+          }
+        },
+        {
+          "q": "Before Monday the same dashboard scanned 8.75 GB per run. What do you look at next?",
+          "options": [
+            "Whether llm_calls lost its partitioning",
+            "The dashboard tool's refresh interval",
+            "The BigQuery status page for incidents",
+            "Dry runs of the old and new query text"
+          ],
+          "answer": 3,
+          "explain": "Comparing dry runs of the two versions isolates the change in one step. Partitioning is still visible in the table details, and the refresh interval did not change.",
+          "reveal": "The new filter is `call_date >= (SELECT MAX(report_start) FROM relay.report_windows)`. Dry runs: old 8.75 GB, new 500 GB."
+        },
+        {
+          "q": "Why does the new version scan everything?",
+          "options": [
+            "A subquery result cannot be used to prune partitions in advance",
+            "The settings table is not partitioned",
+            "The query cache is disabled for subqueries",
+            "Dates from another table are always treated as strings"
+          ],
+          "answer": 0,
+          "explain": "BigQuery documents that comparing the partition column with a subquery prevents pruning, because the value is known only at run time. The settings table is tiny, and caching does not change bytes per uncached run."
+        },
+        {
+          "q": "What is the most durable fix?",
+          "options": [
+            "Lower the dashboard refresh to once an hour",
+            "Constant date filter, required partition filters, byte cap",
+            "Move the dashboard to a separate BigQuery project",
+            "Add LIMIT 1000 to every dashboard query"
+          ],
+          "answer": 1,
+          "explain": "A constant restores pruning, the table option refuses unfiltered queries, and a byte cap stops the next mistake from running. A slower refresh only shrinks the waste, and LIMIT does not reduce bytes.",
+          "reveal": "After the fix: 8.75 GB x 288 runs = 2.52 TB per day, down from 144 TB."
+        }
+      ],
+      "debrief": "Root cause: a refactor replaced a constant date filter with a subquery, which disabled partition pruning, and a five-minute refresh multiplied the full scan 288 times a day. Data growth, the obvious suspect, was 3 percent. Catch it earlier with a byte cap per query, require-partition-filter on large tables, and a weekly report of top queries by bytes. The general lesson: in pay-per-scan systems, cost is a property of each query, so rank queries before blaming volume."
+    },
+    {
+      "id": "d38-x2",
+      "title": "Design review: eval sets and embeddings from the platform",
+      "brief": "Relay wants two things from BigQuery. The nightly eval harness should pull a few hundred recent, resolved tickets as test cases. The help-center embedding job should stop re-embedding all 9,000 articles every night. Tickets contain personal data. You lead the review.",
+      "steps": [
+        {
+          "q": "How should the eval harness get its cases?",
+          "options": [
+            "Query the live tickets mart each night by date",
+            "A named snapshot from a redacted mart, with a manifest",
+            "Export raw tickets to CSV on a shared drive",
+            "Sample tickets from the Postgres primary at run time"
+          ],
+          "answer": 1,
+          "explain": "A named snapshot fixes the inputs so score changes come from the model or prompt, the redacted mart keeps personal data out of judge calls, and the manifest records how it was built. Live queries shift under you; raw CSVs leak data.",
+          "reveal": "The team agrees to a monthly snapshot of 400 cases, plus a nightly \"recent\" set used only for monitoring, never for release gates."
+        },
+        {
+          "q": "How should the embedding job find what to re-embed?",
+          "options": [
+            "Re-embed every article nightly, since it is simplest",
+            "Changed since last run minus a lookback, upsert by chunk id",
+            "Re-embed only the articles created since yesterday",
+            "Let editors trigger re-embedding by hand when needed"
+          ],
+          "answer": 1,
+          "explain": "A watermark with a lookback catches edits and late rows, and upserting by chunk id keeps reruns idempotent. New-only misses edits, and manual triggers are forgotten. Deletes and permission changes need their own path, which day 39 covers.",
+          "reveal": "A typical night has about 60 changed articles, under 1 percent of the 9,000."
+        },
+        {
+          "q": "Where should the vector index live?",
+          "options": [
+            "In pgvector next to the application, fed from the platform",
+            "In the warehouse only, queried for every customer message",
+            "In a new dedicated vector engine before anything else changes",
+            "In both places, written independently by two jobs"
+          ],
+          "answer": 0,
+          "explain": "Relay's retrieval already runs on pgvector with full-text fusion close to the app, and the platform is the source of what changed. Querying the warehouse per message adds latency and per-scan cost, a new engine is a separate decision (day 41), and two independent writers drift apart."
+        },
+        {
+          "q": "A customer asks Relay to delete their data. What must the design add?",
+          "options": [
+            "Nothing beyond deleting the customer's Postgres rows",
+            "Deletes that reach raw, marts, snapshots and embeddings",
+            "A privacy policy note that analytics copies are kept",
+            "Deleting and rebuilding the whole eval snapshot each time"
+          ],
+          "answer": 1,
+          "explain": "Every copy is in scope: raw change rows, marts, snapshots and derived vectors. Deleting only the source leaves the data in places that are shared and kept longest. Rebuilding whole snapshots works but destroys comparability; targeted deletes with a log are better."
+        }
+      ],
+      "debrief": "Eval inputs need names and manifests, embedding refresh needs a watermark with lookback and idempotent upserts, and the vector index stays where retrieval runs. Personal data rules apply to every copy the platform makes. The general lesson: decide for each consumer whether it needs a frozen snapshot or the freshest data, and design deletion at the same time as the copy."
+    }
+  ],
+  "uses": [
+    {
+      "when": "Analysts or BI tools query the production database and customers feel it.",
+      "reach": "A warehouse copy fed by change capture and transformed with dbt, with analyst credentials removed from the primary.",
+      "why": "Columnar scans run in a separate system, so heavy reads stop competing with transactions.",
+      "skip": "A one-off lookup during an incident, where an indexed query on a replica is fine."
+    },
+    {
+      "when": "Pay-per-scan query costs jump without a matching rise in data.",
+      "reach": "Rank jobs by bytes billed, dry-run suspects, require partition filters, and cap bytes per query.",
+      "why": "Cost follows columns and partitions read per query, so one unpruned query on a frequent schedule dominates.",
+      "skip": "Capacity-priced setups, where the symptom is queueing rather than a bill."
+    },
+    {
+      "when": "Spark-based training and SQL analysts need the same data without copies.",
+      "reach": "A lakehouse with Iceberg or Delta tables on object storage and one catalog.",
+      "why": "The table format gives transactions and snapshots that several engines can read.",
+      "skip": "SQL-only teams, where a warehouse is simpler to run."
+    },
+    {
+      "when": "A rerun or backfill doubles numbers for the days it touched.",
+      "reach": "Partition overwrite or a merge on a unique key in the incremental model.",
+      "why": "Replacing instead of appending makes the step idempotent.",
+      "skip": "Truly append-only event logs, where each row is unique by construction and deduped by event id."
+    },
+    {
+      "when": "Eval or fine-tuning sets are pulled from the warehouse.",
+      "reach": "Dated snapshot tables from a redacted mart, with a manifest of sources, query and row count.",
+      "why": "A fixed input makes score changes attributable and the set rebuildable.",
+      "skip": "Monitoring-only sets that are meant to change every night."
+    },
+    {
+      "when": "A daily metric must include events that land after midnight.",
+      "reach": "A lookback window reprocessed each run, with event time as the declared clock.",
+      "why": "Late rows are caught while reruns stay idempotent.",
+      "skip": "Metrics defined on load time, where late rows belong to the day they arrived."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Estimate and control costs",
+      "by": "BigQuery documentation",
+      "kind": "docs",
+      "url": "https://docs.cloud.google.com/bigquery/docs/best-practices-costs",
+      "why": "Dry runs, maximum bytes billed and why LIMIT does not reduce reads. Read before anyone writes a scheduled query."
+    },
+    {
+      "title": "Query partitioned tables",
+      "by": "BigQuery documentation",
+      "kind": "docs",
+      "url": "https://docs.cloud.google.com/bigquery/docs/querying-partitioned-tables",
+      "why": "Which filters prune and which do not, and the require-partition-filter option. Twenty minutes that prevent the classic bill spike."
+    },
+    {
+      "title": "Overview of warehouses",
+      "by": "Snowflake documentation",
+      "kind": "docs",
+      "url": "https://docs.snowflake.com/en/user-guide/warehouses-overview",
+      "why": "The compute-time model in one page: sizes, per-second billing, auto-suspend and auto-resume."
+    },
+    {
+      "title": "Introduction - Apache Iceberg",
+      "by": "Apache Iceberg",
+      "kind": "docs",
+      "url": "https://iceberg.apache.org/docs/latest/",
+      "why": "What an open table format adds to files: snapshots, schema evolution, hidden partitioning. Read the introduction only."
+    },
+    {
+      "title": "Configure incremental models",
+      "by": "dbt documentation",
+      "kind": "docs",
+      "url": "https://docs.getdbt.com/docs/build/incremental-models",
+      "why": "Unique keys, full refresh and lookback patterns: the page behind most duplicate and missing-row bugs in dbt projects."
+    },
+    {
+      "title": "Designing Data-Intensive Applications",
+      "by": "Martin Kleppmann",
+      "kind": "book",
+      "url": "https://dataintensive.net/",
+      "why": "The storage chapter on column stores and the batch processing chapter explain the mechanisms under every product here."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-lakehouse",
+      "note": "You can now choose among the three with a comparison table and know what each costs to operate."
+    },
+    {
+      "id": "lakehouse-pipelines",
+      "note": "Your sector entry's \"change conveyor\" gets its batch half here: ELT, orchestration, idempotent partitions and late data."
+    },
+    {
+      "id": "product-google-bigquery",
+      "note": "This day adds the cost model you will actually feel: bytes scanned, pruning, and the filters that silently disable it."
+    },
+    {
+      "id": "product-snowflake-data-platform",
+      "note": "You see its compute-time billing and auto-suspend, the opposite cost shape from per-scan pricing."
+    },
+    {
+      "id": "product-databricks-lakehouse",
+      "note": "You place it as Delta tables plus Unity Catalog, and know when one platform beats best-of-breed parts."
+    },
+    {
+      "id": "concept-business-metric-contracts",
+      "note": "The dashboard-versus-app mismatch shows why a written definition with time zone and status comes before any SQL fix."
+    },
+    {
+      "id": "concept-data-lineage",
+      "note": "The eval snapshot manifest is a first, small piece of lineage; day 39 extends it to columns and answers."
+    }
+  ]
+}

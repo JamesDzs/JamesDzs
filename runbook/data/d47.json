@@ -1,0 +1,1213 @@
+{
+  "id": "d47",
+  "day": 47,
+  "phase": "p9",
+  "title": "Actions with consequences: idempotency, receipts, confirmation",
+  "tagline": "When an agent writes to the world, retries must be safe and every action must leave proof.",
+  "minutes": 55,
+  "why": "Relay's costliest incidents are a refund issued twice, a confirmation for an order that never existed, or an action taken in the wrong merchant's account. Day 17 made queue consumers idempotent and day 18 introduced sagas; this day applies both where an agent touches the outside world, where the model's own transcript is not evidence that anything happened.",
+  "objectives": [
+    "Classify a tool as a read, a reversible write or an irreversible write, and set its retry and confirmation rules accordingly",
+    "Derive an idempotency key from the task and the intent so that every retry, resume and restart reuses it",
+    "Read a receipts table and an external record to decide whether a write happened, before retrying",
+    "Tell a plan, a live offer and a confirmed transaction apart by the evidence each one carries",
+    "Trace an action to the user, tenant and connection it ran under, and design a test that kills the process right after a write"
+  ],
+  "lessons": [
+    {
+      "id": "d47-l1",
+      "title": "The ambiguous write",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An **ambiguous write** is a call that changes another system and returns no answer you can trust: a timeout, a reset connection, a crash before the response was read. The request may have been applied, partly applied, or never arrived. From the caller's side these look identical."
+        },
+        {
+          "t": "list",
+          "items": [
+            "**Known done.** A success response with the external id of what was created, such as `re_7Q2` for a refund.",
+            "**Known not done.** A refusal that proves nothing ran: a `400` validation error, a `401`, a `409` the API documents as \"not processed\".",
+            "**Unknown.** A timeout, a reset connection, a `502` or `504` from a proxy in front of the API, or a process that died mid-call. Treat these as maybe-done until something proves otherwise."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "The agent adds a second layer of confusion. The **transcript**, the conversation the model sees, records what the harness told the model and what the model said. It is not a record of the world. If the harness passes a timeout to the model as an error, the model may say \"I'll try again\"; if it passes an accepted-for-processing response, the model may say \"Your refund is done\". Neither sentence is evidence."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "The agent reports done and the system of record has no entry",
+          "code": "-- Relay transcript, ticket T-58840 --\nturn 4 tool_call issue_refund {\"order_id\": \"88342\", \"amount\": 64.00}\nturn 4 tool      {\"status\": \"accepted\", \"job\": \"rfj_3301\"}\nturn 5 model     \"Done! Your refund of $64.00 has been issued.\"\n\n-- payments service, same minute --\n11:02:44.120 refund job rfj_3301 queued order=88342 amount=64.00\n11:02:46.905 refund job rfj_3301 FAILED card_expired, no refund created\n\n-- Postgres, two days later --\nSELECT id, status FROM refunds WHERE order_id = '88342';\n(0 rows)",
+          "notes": [
+            "`accepted` meant \"queued\", not \"refunded\". The tool returned before the payment provider acted.",
+            "The model's sentence is a fair reading of an ambiguous result. The bug is in what the tool returned and what the harness let the model claim.",
+            "The system of record, Postgres's `refunds` table, is the only place that decides whether a refund exists."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Three classes of tool, three sets of rules",
+          "columns": [
+            "",
+            "Read",
+            "Reversible write",
+            "Irreversible write"
+          ],
+          "rows": [
+            [
+              "Relay examples",
+              "`lookup_order`, `search_help_center`",
+              "`add_ticket_note`, `hold_order`",
+              "`issue_refund`, `send_email`, `cancel_subscription`"
+            ],
+            [
+              "On an ambiguous result",
+              "Retry freely",
+              "Read current state, then retry or undo",
+              "Reconcile first; retry only with the same key"
+            ],
+            [
+              "Idempotency key",
+              "Not needed",
+              "Useful",
+              "Required, or a documented reconcile query"
+            ],
+            [
+              "Confirmation",
+              "None",
+              "Usually none; log it",
+              "By risk: customer, staff, or a policy check"
+            ],
+            [
+              "Proof it happened",
+              "The data returned",
+              "A follow-up read",
+              "An external id stored in a receipt"
+            ]
+          ],
+          "verdict": "Label every tool with its class in code, not in the prompt, so the harness can apply retry, approval and receipt rules without asking the model."
+        },
+        {
+          "t": "tradeoff",
+          "title": "After a write call returns",
+          "options": [
+            {
+              "name": "Trust the tool result",
+              "gain": [
+                "No extra call or latency",
+                "Simple when the tool returns a final status and an external id"
+              ],
+              "cost": [
+                "Wrong when the tool returns early, such as accepted or pending",
+                "Silent when a wrapper turns an error into a success"
+              ],
+              "choose": "Choose this when the API is synchronous, returns the created object's id, and the tool passes that id through unchanged."
+            },
+            {
+              "name": "Verify in the system of record",
+              "gain": [
+                "Catches queued jobs that later fail",
+                "Gives one authoritative answer for the customer and for audits"
+              ],
+              "cost": [
+                "An extra read, or a wait for a webhook",
+                "The confirmation to the customer arrives later"
+              ],
+              "choose": "Choose this for money, cancellations and anything asynchronous, and before the agent tells a customer it is done."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Retrying because the model asked to",
+          "text": "If a timeout reaches the model as plain text, the model will often call the tool again. That second call is a new request with whatever arguments the model writes this time. Retries of writes belong in the harness, with the same key, never in the model's next turn."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The agent reports done and the system of record has no entry",
+          "text": "Find the tool call in the trace and read its raw result before the model's sentence. Then query the system of record by the external id or job id it returned. If the result said queued, accepted or pending, the defect is in the tool contract, not the model."
+        },
+        {
+          "t": "check",
+          "q": "`issue_refund` times out after 10 seconds. The payments API later shows nothing for that order. What did the timeout tell you at the moment it happened?",
+          "options": [
+            "The refund failed and can be retried with a new request",
+            "The refund succeeded but the response was lost",
+            "Nothing about the refund; it might or might not exist",
+            "The payments API was down, since it never answered"
+          ],
+          "answer": 2,
+          "explain": "A timeout records that the caller stopped waiting. That the API later shows nothing is new evidence gathered afterwards. Treating a timeout as failure is what produced two refunds in day 18; treating it as success is what produces this lesson's missing refund."
+        }
+      ]
+    },
+    {
+      "id": "d47-l2",
+      "title": "Idempotency keys, receipts and reconciliation",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An **idempotency key** is a unique string the caller sends with a write so the server can recognize a retry of the same request. Stripe's API is the common reference: the server saves the status and body of the first request with a key once it starts executing, returns that saved response to any retry with the same key, and rejects a reuse of the key with different parameters."
+        },
+        {
+          "t": "p",
+          "text": "The key only helps if every retry sends the *same* key. Day 18's double refund came from a retry that minted a new one. At the agent boundary, derive the key from the task and the intent, such as `T-58210:refund:88213:v1`, or generate it once and save it in a receipt before the first attempt. Never create it inside a retry loop, and never let the model write it."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Receipts for ticket T-58210, one refund across three attempts",
+          "code": "receipt  key                       attempt  sent_at       result\nrcp_812  T-58210:refund:88213:v1   1        10:14:02.000  timeout after 10s\nrcp_812  T-58210:refund:88213:v1   2        10:14:12.500  409 request in progress\nrcp_812  T-58210:refund:88213:v1   3        10:14:14.600  200 refund re_7Q2\n\npayments provider, same key\n10:14:02.140  request received\n10:14:12.510  concurrent request with same key rejected (409)\n10:14:13.870  refund re_7Q2 created amount=39.00\n10:14:14.610  replayed saved response re_7Q2\n\nrcp_812 final: status=succeeded external_id=re_7Q2 attempts=3",
+          "notes": [
+            "Attempt 2 arrived while the original was still running, so the provider refused it without saving anything. Stripe documents this: a request that conflicts with one in progress is not saved and can be retried.",
+            "Attempt 3 came 0.73 seconds after the refund was created and got back the saved response. One refund, one external id.",
+            "The receipt was written before attempt 1, so a crash at any point leaves a row that says \"in flight, key T-58210:refund:88213:v1\"."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "A **receipt** is that row: one per intended external write, holding the task, the intent, the key, the principal, the parameters, the status (pending, succeeded, failed, unknown) and the external id once known. The tool layer writes it, not the model. Every later step that wants to know \"did we refund?\" reads the receipt and, when it says unknown, asks the payments provider."
+        },
+        {
+          "t": "tradeoff",
+          "title": "After an ambiguous result",
+          "options": [
+            {
+              "name": "Retry with the same key",
+              "gain": [
+                "One code path, fast recovery",
+                "Safe when the API honors keys"
+              ],
+              "cost": [
+                "Useless against APIs without keys",
+                "Keys expire; Stripe may prune them after 24 hours, and a late retry then creates a new object"
+              ],
+              "choose": "Choose this when the API supports idempotency keys and the retry happens within their retention window."
+            },
+            {
+              "name": "Reconcile, then retry",
+              "gain": [
+                "Works with APIs that have no keys",
+                "Survives long gaps, such as a resume days later"
+              ],
+              "cost": [
+                "Needs a way to look up the effect, such as a client reference or metadata",
+                "A lookup can lag behind a write that just happened"
+              ],
+              "choose": "Choose this when the API has no keys, when the retry comes after a long pause, or before any manual replay of a failed job."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "APIs that offer no idempotency"
+        },
+        {
+          "t": "list",
+          "items": [
+            "**Put your own id in the request**, such as a `client_reference` or metadata field, and query by it before retrying.",
+            "**Make the operation naturally idempotent**: \"set status to cancelled\" can repeat; \"cancel one more\" cannot.",
+            "**Write a receipt first and check it**, so at least your own system never sends twice, even if it cannot prove the first send failed.",
+            "**Accept at-most-once** for low-stakes messages: if the result is unknown, do not resend, and log it for a person to check.",
+            "**Use the outbox from day 17** when the write starts from a database change, so the intent and the database row commit together."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Temporal's documentation suggests building an activity's key from the workflow run id and the activity id, which stays the same across retries. Note what that covers: retries inside one run. If an operator resets a workflow or someone starts the refund again as a new run, the run id changes. Keys built from the business intent survive both."
+        },
+        {
+          "t": "callout",
+          "kind": "insight",
+          "title": "Compensation is a new action, not an undo",
+          "text": "When an effect must be reversed, a refund for a duplicate charge or a cancellation for a wrong booking, that reversal is itself an irreversible write. It needs its own key, its own receipt, and its own check that the thing being reversed really happened. This is the saga from day 18, applied at the tool boundary."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Two refunds for one ticket",
+          "text": "List the payment provider's refunds for the order with the idempotency key each carried. Two different keys mean the caller minted a new key per attempt or per run. One key with two refunds means the key expired before the retry, or the provider ignores it on that endpoint."
+        },
+        {
+          "t": "check",
+          "q": "Relay's harness sets `Idempotency-Key: uuid4()` inside its HTTP retry loop. What happens when a refund call times out and is retried?",
+          "options": [
+            "The provider deduplicates it, since every request carries a key",
+            "The provider treats the retry as a new refund, so a second one can be created",
+            "The provider rejects the retry because the key format is wrong",
+            "The provider returns the saved response of the first attempt"
+          ],
+          "answer": 1,
+          "explain": "A key only identifies a retry if it is the same key. A fresh UUID per attempt makes each attempt look like a new request, which is exactly the double refund from day 18. Having a key header is not the same as having idempotency."
+        }
+      ]
+    },
+    {
+      "id": "d47-l3",
+      "title": "Plan, offer, transaction",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Before money moves, an action passes through three states that look alike in a chat and are very different in a database. A **plan** is what the model proposes. An **offer** is a live, priced commitment the other system will honor until it expires. A **transaction** is what the system of record says happened. Each needs its own evidence."
+        },
+        {
+          "t": "compare",
+          "caption": "Three states, three kinds of evidence",
+          "columns": [
+            "",
+            "Plan",
+            "Live offer",
+            "Confirmed transaction"
+          ],
+          "rows": [
+            [
+              "Example",
+              "\"Ship a replacement by express for about $12\"",
+              "Carrier quote `q_551`: $12.40, valid 15 minutes",
+              "Shipment `shp_920` booked, $12.40 charged"
+            ],
+            [
+              "Produced by",
+              "The model, from context",
+              "The carrier's API",
+              "The carrier and Relay's database"
+            ],
+            [
+              "Evidence",
+              "Text in the transcript",
+              "A quote id, price and expiry",
+              "An external id and a stored receipt"
+            ],
+            [
+              "Can change",
+              "Any time",
+              "At expiry or when stock or rates change",
+              "Only through a new action, such as a refund"
+            ],
+            [
+              "Safe to tell the customer",
+              "As a suggestion",
+              "As a price, with its expiry",
+              "As done"
+            ]
+          ],
+          "verdict": "The agent may talk about a plan freely, must re-check an offer before using it, and may only say \"done\" about a transaction it can point to in the system of record."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Express replacement for ticket T-59107",
+          "code": "10:02:15 tool get_shipping_quote -> q_551 express $12.40 expires 10:17:15\n10:02:20 model \"Express shipping is $12.40. Shall I book it?\"\n10:24:40 customer \"yes please\"\n10:24:41 tool book_shipment {\"quote_id\": \"q_551\"}\n10:24:41   carrier: quote q_551 expired\n10:24:41   tool fallback: requested fresh rate -> $15.90\n10:24:42   carrier: shipment shp_944 booked, charged $15.90\n10:24:43 model \"Booked! Your replacement ships express today.\"",
+          "notes": [
+            "The customer said yes 22 minutes 25 seconds after the quote, 7 minutes 25 seconds after it expired.",
+            "The tool's fallback silently turned an expired offer into a new, higher price and booked it. The customer agreed to $12.40 and paid $15.90.",
+            "The right behavior at 10:24:41 is to get a fresh quote, show the new price, and ask again."
+          ]
+        },
+        {
+          "t": "flow",
+          "title": "From quote to confirmed transaction",
+          "steps": [
+            {
+              "actor": "Agent",
+              "label": "Gets a live offer",
+              "detail": "The tool stores the offer id, price, terms and expiry, not just the model sentence about it.",
+              "fail": "Only the transcript holds the price, so nothing can be checked at commit."
+            },
+            {
+              "actor": "Customer",
+              "label": "Agrees to that offer",
+              "detail": "The confirmation is rendered from the stored offer, and the yes is recorded against its id.",
+              "fail": "The customer agrees to prose that no longer matches any live offer."
+            },
+            {
+              "actor": "Tool",
+              "label": "Re-validates right before committing",
+              "detail": "Still valid, same price, same item, still available. If anything differs, it returns the new terms instead of booking.",
+              "fail": "A silent fallback books at a new price the customer never saw."
+            },
+            {
+              "actor": "Carrier",
+              "label": "Commits against the offer id",
+              "detail": "The call carries the offer id and an idempotency key, and returns an external id.",
+              "fail": "A timeout here is an ambiguous write; reconcile by key before retrying."
+            },
+            {
+              "actor": "Tool",
+              "label": "Writes the receipt, then the agent confirms",
+              "detail": "Only after the receipt says succeeded with an external id does the agent tell the customer it is done.",
+              "fail": "The agent says booked from an accepted or pending result."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Who approves an action",
+          "options": [
+            {
+              "name": "Approve every action",
+              "gain": [
+                "Nothing happens without a person",
+                "Simple to explain to auditors"
+              ],
+              "cost": [
+                "Slow, and expensive at thousands of actions a day",
+                "Approvers rubber-stamp after the hundredth identical request"
+              ],
+              "choose": "Choose this for a new tool's first weeks, or for actions that are rare and large."
+            },
+            {
+              "name": "Approve by risk tier",
+              "gain": [
+                "People see only the actions that matter",
+                "Routine work stays fast"
+              ],
+              "cost": [
+                "Tiers must be enforced in code and kept current",
+                "A wrong threshold lets a risky action through"
+              ],
+              "choose": "Choose this at volume: reads and small reversible writes run automatically, refunds above a limit or any irreversible account change need a person."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "The tools for the pause already exist. LangGraph's `interrupt()` stops a node and saves state until someone resumes it with an answer. The OpenAI Agents SDK lets you mark a function tool with `needs_approval`, which pauses the run with the pending call and its arguments so a person can approve or reject it. Temporal workflows wait on a signal. What these do not decide is *what the approver sees*."
+        },
+        {
+          "t": "list",
+          "items": [
+            "The exact action and arguments, as they will be executed, not a model summary.",
+            "The account, tenant and customer it runs under.",
+            "Current state from the system of record next to the proposed change, such as order total and refunds already issued.",
+            "The offer's price and expiry, and when the approval itself expires.",
+            "The evidence the agent relied on, with links to the order and conversation."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Two ways to make a commitment safe",
+          "columns": [
+            "",
+            "Execute, then compensate",
+            "Prepare, then confirm"
+          ],
+          "rows": [
+            [
+              "Shape",
+              "Do it now; if a later step fails, issue a reversing action",
+              "Reserve or authorize first; commit only when everything checks out"
+            ],
+            [
+              "Relay example",
+              "Charge, then refund if the shipment cannot be booked",
+              "Authorize the card, book the shipment, then capture"
+            ],
+            [
+              "Customer sees",
+              "Possibly a charge and a refund",
+              "A pending hold that turns into one charge, or disappears"
+            ],
+            [
+              "Needs",
+              "A compensating action for every step",
+              "An API that offers holds, reservations or two-step payments"
+            ]
+          ],
+          "verdict": "Prefer prepare then confirm wherever the other system offers holds or authorizations. Use compensation where it does not, and give each compensation its own key."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Approving a summary",
+          "text": "If the approval screen shows the model's description, \"refund the customer for the damaged item\", the approver is approving prose. The call that runs could carry a different amount or order. Render the approval from the tool arguments the harness will execute, and bind the approval to those exact arguments."
+        },
+        {
+          "t": "check",
+          "q": "In the express replacement log, which single change most directly prevents charging a price the customer never agreed to?",
+          "options": [
+            "Lengthen the quote validity window to a full hour",
+            "Make `book_shipment` refuse an expired quote and return the new price",
+            "Tell the model in the prompt that shipping prices may change",
+            "Require a staff member to approve every single booking"
+          ],
+          "answer": 1,
+          "explain": "The defect is the silent substitution inside the tool. A tool that refuses and returns the new terms forces a fresh confirmation. A longer validity only moves the edge, and staff approval would not see that the customer agreed to a different price."
+        }
+      ]
+    },
+    {
+      "id": "d47-l4",
+      "title": "Binding actions to the right account",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Every write runs under some identity: a **principal**, the user or service the action is for; a **tenant**, the merchant whose data it touches; and a **connection**, the stored credential used to call the other system. Relay serves many merchants, so a correct refund in the wrong merchant's payment account is still a serious incident."
+        },
+        {
+          "t": "p",
+          "text": "The classic failure is the **confused deputy**: a program with broad authority is tricked or mistaken into using it for someone who lacks that authority. If Relay's order tool runs with a service key that can read every order, a customer who types someone else's order number gets that order. The model was never the security boundary. Day 50 covers delegation mechanics; here the point is what each action records and checks."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Whose credentials a tool uses",
+          "options": [
+            {
+              "name": "Credentials held by the agent",
+              "gain": [
+                "One key to configure",
+                "Works for background jobs with no user present"
+              ],
+              "cost": [
+                "Every call can reach every tenant's data",
+                "A prompt or lookup mistake becomes a cross-tenant action",
+                "Audit logs show the agent, not the person"
+              ],
+              "choose": "Choose this only for internal, single-tenant jobs whose scope you limit in code."
+            },
+            {
+              "name": "Connections bound per user or tenant",
+              "gain": [
+                "The other system enforces what this user may do",
+                "Revoking one connection affects one account"
+              ],
+              "cost": [
+                "Token storage, refresh and expiry to handle",
+                "The right connection must travel with the task, including across resumes"
+              ],
+              "choose": "Choose this for anything that acts in a customer's or merchant's account, which is most of Relay."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "A receipt for an action that ran against the wrong tenant",
+          "code": "{\n  \"receipt_id\": \"rcp_9917\",\n  \"task\": \"T-60412\",\n  \"intent\": \"refund\",\n  \"key\": \"T-60412:refund:55120:v1\",\n  \"principal\": \"cus_2231 via relay-agent\",\n  \"ticket_tenant\": \"merchant_acme\",\n  \"connection_used\": \"stripe_conn_merchant_bolt\",\n  \"params\": {\"order_id\": \"55120\", \"amount\": 82.00},\n  \"status\": \"succeeded\",\n  \"external_id\": \"re_9Kd1\",\n  \"worker\": \"relay-wf-2e8a\",\n  \"at\": \"2026-03-18T15:40:12Z\"\n}",
+          "notes": [
+            "`ticket_tenant` and the tenant of `connection_used` disagree. Without both fields in the receipt, this incident would show only as a confused merchant.",
+            "The refund succeeded, so the external record looks healthy. Only the binding is wrong.",
+            "A pre-execution check that the connection's tenant equals the task's tenant would have blocked it."
+          ]
+        },
+        {
+          "t": "list",
+          "items": [
+            "**Carry identity with the task**, in the workflow input or checkpoint state, and reload the connection by tenant on every call, including after a resume.",
+            "**Never cache a client by tool name alone.** Cache by tenant and connection, or not at all.",
+            "**Check before execution** that the resource belongs to the principal and tenant, in code or a policy engine such as OPA (day 51).",
+            "**Record principal, tenant, connection, parameters, key and result** in every receipt."
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Dry runs and kill tests"
+        },
+        {
+          "t": "p",
+          "text": "A **dry run** executes everything except the final write and returns what would happen: which account, which object, what change. Run new tools in dry-run mode against real traffic first, and compare the planned actions with what a person would have done. Many providers offer test modes for the same purpose."
+        },
+        {
+          "t": "p",
+          "text": "The test that finds the most bugs here is crude. Run a task against a test account, kill the process right after a write succeeds and before its result is recorded, restart, and check the external system. Do it after the call, after the receipt write, and while waiting for approval. Count effects in the external system, never in the transcript."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "An action runs against the wrong tenant account",
+          "text": "Pull the receipt and compare the task's tenant with the tenant that owns the connection used. If receipts do not record both, check worker logs for which client object served the call. Then look for a cache or global that outlives one task, especially one filled before a resume."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Relay's refund worker builds a payments client once per process and reuses it. Most tickets are fine. Which tickets would you expect to go to the wrong merchant, and why?",
+          "answer": "Tickets for a different merchant than the one whose client was built first in that process. It looks random because it depends on which merchant's task a worker happened to run first after starting, and it often shows up right after resumes and deploys, when workers restart and fill their caches in a new order."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Two refunds for one ticket",
+      "causes": [
+        "A new idempotency key on each retry or each run",
+        "The model called the refund tool again after a timeout"
+      ],
+      "look": "The provider's refunds for the order, with the key each carried, and the tool calls in the trace.",
+      "confirm": "Two different keys, or two tool calls with no receipt check between them.",
+      "fix": "Derive the key from task and intent, retry in the harness only, and refund the duplicate with its own key."
+    },
+    {
+      "symptom": "A booking is confirmed at a different price than the one quoted",
+      "causes": [
+        "The offer expired and the tool substituted a fresh price",
+        "Commit did not re-validate price before booking"
+      ],
+      "look": "The quote id, price and expiry in the transcript and the booking's charged amount.",
+      "confirm": "The commit happened after the quote's expiry, or used a different quote id.",
+      "fix": "Re-validate the offer at commit and return new terms for confirmation instead of substituting."
+    },
+    {
+      "symptom": "The agent reports done and the system of record has no entry",
+      "causes": [
+        "The tool returned accepted or pending, and the job failed later",
+        "A wrapper turned an error into an empty success"
+      ],
+      "look": "The raw tool result, then the system of record by the returned job or external id.",
+      "confirm": "The result held no final status or external id, and the record is missing or failed.",
+      "fix": "Make tools return final status with an external id, or verify before the agent may say done."
+    },
+    {
+      "symptom": "An action runs against the wrong tenant account",
+      "causes": [
+        "A client or connection cached per process instead of per tenant",
+        "Tenant not carried in task state, so a resume used a default"
+      ],
+      "look": "The receipt's task tenant against the connection's tenant, and how the worker built the client.",
+      "confirm": "The connection's tenant differs from the ticket's tenant for the affected receipts.",
+      "fix": "Load the connection by tenant on every call and block execution when tenants differ."
+    },
+    {
+      "symptom": "A duplicate charge appears after a workflow resumes or is reset",
+      "causes": [
+        "The key was built from the run id, which changed on reset or restart",
+        "A rerun node minted a new key because none was saved before the call"
+      ],
+      "look": "The keys on both charges and the workflow run ids or thread steps that issued them.",
+      "confirm": "Same intent, different keys, each tied to a different run or attempt.",
+      "fix": "Build keys from the business intent and save the receipt before the first call."
+    },
+    {
+      "symptom": "409 errors on retries of a payment call, then success",
+      "causes": [
+        "The retry arrived while the first request with the same key was still running"
+      ],
+      "look": "Timestamps of the attempts and the provider's request log for the key.",
+      "confirm": "The 409s fall inside the original request's processing window.",
+      "fix": "Expected behavior; back off and retry with the same key. Do not mint a new key to get past it."
+    },
+    {
+      "symptom": "A retry fails with an error that the idempotency key was used with different parameters",
+      "causes": [
+        "The retry rebuilt the request from new model output with a changed amount or field",
+        "Two different intents were given the same key"
+      ],
+      "look": "The original and retried request bodies for that key.",
+      "confirm": "A field differs between the two bodies, often an amount or a description.",
+      "fix": "Store the parameters in the receipt and replay them exactly; make the intent part of the key."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Ambiguous write",
+      "def": "A call that may have changed another system but returned no trustworthy answer, such as a timeout or reset connection."
+    },
+    {
+      "term": "Idempotency key",
+      "def": "A unique string sent with a write so the server can recognize retries of the same request and return the first result instead of acting again."
+    },
+    {
+      "term": "Receipt",
+      "def": "A record, written by the tool layer before and after an external write, of the task, intent, key, principal, parameters, status and external id."
+    },
+    {
+      "term": "Reconciliation",
+      "def": "Asking the external system what actually happened, by key, reference or metadata, before retrying or reporting an action."
+    },
+    {
+      "term": "System of record",
+      "def": "The system whose data decides whether something is true, such as the payments provider for refunds. The transcript never is."
+    },
+    {
+      "term": "Compensation",
+      "def": "A new action that reverses the effect of an earlier one, such as refunding a duplicate charge. It needs its own key and receipt."
+    },
+    {
+      "term": "Live offer",
+      "def": "A priced commitment from another system, with an id and an expiry, that it will honor until it expires or changes."
+    },
+    {
+      "term": "Approval gate",
+      "def": "A point where a run pauses until a person approves or rejects a specific pending action and its arguments."
+    },
+    {
+      "term": "Risk tier",
+      "def": "A class of actions, set in code, that decides whether an action runs automatically, needs the customer's confirmation, or needs staff approval."
+    },
+    {
+      "term": "Principal",
+      "def": "The user or service an action is performed for, whose permissions should bound what the action may do."
+    },
+    {
+      "term": "Confused deputy",
+      "def": "A program with broad authority that is led to use it on behalf of someone who lacks that authority."
+    },
+    {
+      "term": "Connection",
+      "def": "A stored, scoped credential for one user's or tenant's account in another system, used when a tool acts there."
+    },
+    {
+      "term": "Dry run",
+      "def": "Running an action's full logic except the final write, returning what would have been changed and in which account."
+    }
+  ],
+  "apply": {
+    "title": "Audit one write tool in your own project",
+    "minutes": 20,
+    "steps": [
+      "List every tool your agent can call and label each as read, reversible write or irreversible write.",
+      "For one write tool, find where a retry happens: in an SDK, in your harness, or by the model calling it again. Note whether the same key or reference is sent each time.",
+      "Make the tool call against a test account, kill the process right after the call returns and before you log the result, restart, and count the effects in the external system.",
+      "Write down what a receipt for that tool should hold: task, intent, key, principal, account, parameters, status, external id. Note which of those you record today.",
+      "Check what the tool returns to the model: a final status with an external id, or something like accepted or pending."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d47-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "ambiguous-write",
+        "retries"
+      ],
+      "diagnostic": true,
+      "q": "A client sends a POST that creates a payment, and the request times out after 10 seconds with no response. What is the safest next step?",
+      "options": [
+        "Send the same POST again with a new request id",
+        "Mark the payment as failed and tell the user",
+        "Mark the payment as succeeded, since the server usually finishes",
+        "Retry with the same idempotency key, or look the payment up first"
+      ],
+      "answer": 3,
+      "explain": "A timeout leaves the outcome unknown, so the next step must be safe either way. The same key lets the server return the first result if it ran; a lookup tells you directly. A new request id can create a second payment, and both marking choices guess.",
+      "why": [
+        "A new id makes the retry look like a new payment and can charge twice.",
+        "The payment may have been created; telling the user it failed invites a second attempt.",
+        "Usually is not evidence; the request may never have arrived.",
+        ""
+      ]
+    },
+    {
+      "id": "d47-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "idempotency-keys",
+        "duplicates"
+      ],
+      "context": "Ticket T-61330 shows two identical refunds, 2.6 seconds apart. The trace shows the model called `issue_refund` once.",
+      "artifact": {
+        "lang": "log",
+        "code": "15:20:01.000 POST /refunds order=90114 Idempotency-Key=7f3c0a1e attempt=1\n15:20:06.000 timeout after 5s, retrying\n15:20:06.400 POST /refunds order=90114 Idempotency-Key=c91d42b8 attempt=2\n15:20:06.950 200 refund re_Ab12\nprovider: re_Zq77 created 15:20:04.350, re_Ab12 created 15:20:06.950"
+      },
+      "q": "What is the most likely cause?",
+      "options": [
+        "The model called the refund tool twice and the trace missed one call",
+        "The provider ignored the idempotency key on the refunds endpoint",
+        "The HTTP retry generated a new key, so the provider saw two refunds",
+        "The customer submitted the request twice from the web app"
+      ],
+      "answer": 2,
+      "explain": "Attempt 1 and attempt 2 carry different keys, so the provider had no way to link them. Attempt 1 created `re_Zq77` at 04.350, before the 5-second timeout fired, and attempt 2 created `re_Ab12`. The model's single call rules out a second tool call.",
+      "why": [
+        "The log shows one tool call producing two HTTP attempts inside the retry loop.",
+        "The keys differ, so there was nothing for the provider to deduplicate.",
+        "",
+        "Both requests come from the same retry loop, a few hundred milliseconds apart."
+      ]
+    },
+    {
+      "id": "d47-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "system-of-record",
+        "tool-results"
+      ],
+      "context": "A customer complains that Relay told them their subscription was cancelled, but they were billed again. The trace shows `cancel_subscription` returned `{\"status\": \"scheduled\", \"effective\": \"end_of_period\", \"request\": \"cr_551\"}`, followed by the model saying \"Your subscription is cancelled and you won't be charged again.\" Billing shows the cancellation request `cr_551` was rejected two hours later because of an open dispute.",
+      "q": "Where is the defect that matters most?",
+      "options": [
+        "The model misread a clear result, so the prompt needs a rule about cancellations",
+        "Billing should not reject cancellations when a dispute is open",
+        "The tool returns before the outcome is final, and nothing verifies it before the claim",
+        "The customer's account should have been flagged for manual review"
+      ],
+      "answer": 2,
+      "explain": "The tool reported a scheduled request, and the harness let the agent tell the customer it was done without a final status from billing. A prompt rule lowers the rate of such claims but cannot see a rejection that happens two hours later. Billing's policy may be correct.",
+      "why": [
+        "A prompt rule cannot know that billing will reject the request two hours later.",
+        "The billing rule may be intended; the problem is claiming success before it ran.",
+        "",
+        "Manual review might help some cases but leaves the tool contract unchanged."
+      ]
+    },
+    {
+      "id": "d47-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "reconciliation",
+        "idempotency-keys"
+      ],
+      "q": "Relay's SMS provider has no idempotency keys but lets you attach a `client_ref` and list messages by it. A send times out. What should the harness do?",
+      "options": [
+        "Resend immediately, since an extra text message is harmless",
+        "Query messages by the `client_ref` derived from the task, and resend only if none exists",
+        "Drop the message and tell the customer to check their phone",
+        "Switch to email for this customer, since it supports keys"
+      ],
+      "answer": 1,
+      "explain": "Reconcile, then retry: the reference makes the first attempt findable even without key support, so you resend only when nothing was sent. An extra text may look harmless until it is a delivery code or a payment notice. Dropping it guesses failure in the other direction.",
+      "why": [
+        "Duplicate messages confuse customers and can carry codes or payment notices.",
+        "",
+        "Dropping assumes the send failed, which the timeout does not show.",
+        "Changing channel avoids the question and may send a second message anyway."
+      ]
+    },
+    {
+      "id": "d47-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "offers",
+        "revalidation"
+      ],
+      "artifact": {
+        "lang": "log",
+        "code": "16:40:02 tool get_offer room=deluxe -> off_88 $210/night expires 16:50:02\n16:40:05 model \"The deluxe room is $210 a night. Book it?\"\n16:58:30 user \"go ahead\"\n16:58:31 tool book {\"room\": \"deluxe\"} -> bk_301 $245/night confirmed\n16:58:32 model \"Booked at the price we discussed!\""
+      },
+      "q": "Which design flaw does this travel agent's log show?",
+      "options": [
+        "The booking tool accepts a room type instead of an offer id, so it books at the live price",
+        "The offer's ten-minute validity is too short for a human conversation",
+        "The model should have repeated the price before calling the tool",
+        "The booking provider changed the price without notifying anyone"
+      ],
+      "answer": 0,
+      "explain": "The user approved $210 at 16:58, eight and a half minutes after the offer expired at 16:50, and `book` took only a room type, so it committed at whatever the price was then. Binding the commit to the offer id would have failed on expiry and forced a new confirmation.",
+      "why": [
+        "",
+        "Any validity window can be outlasted; the commit must check it either way.",
+        "Repeating the old price would only have restated an expired offer.",
+        "Prices change after offers expire; that is what the expiry was for."
+      ]
+    },
+    {
+      "id": "d47-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "approval",
+        "risk-tiers"
+      ],
+      "q": "Relay issues about 3,000 refunds a day, most under $30, and a few hundred above $200. Staff currently approve every refund and approve 99 percent within seconds. Which policy fits best?",
+      "options": [
+        "Keep approving every refund, since people are still in the loop",
+        "Remove approvals and rely on the model's judgment and a prompt rule",
+        "Auto-approve small refunds within policy, and route large or out-of-policy ones to staff",
+        "Approve refunds in daily batches so staff can review them together"
+      ],
+      "answer": 2,
+      "explain": "Approvals given in seconds at that volume are rubber stamps, so they add delay without adding review. Tiering by amount and policy puts real attention on the few risky refunds. Removing all gates puts money behind a prompt; daily batches delay every customer.",
+      "why": [
+        "Approving 99 percent within seconds shows the review is no longer real.",
+        "A prompt rule cannot block a refund; a code limit and a human gate can.",
+        "",
+        "Batching delays thousands of small refunds to review a few large ones."
+      ]
+    },
+    {
+      "id": "d47-q07",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "account-binding",
+        "tenants"
+      ],
+      "context": "Two Relay merchants report refunds they never issued, each matching a ticket from the other merchant. All affected refunds ran on workers that had restarted in the previous hour. Receipts record `ticket_tenant` and `connection_used`.",
+      "q": "What do you check first?",
+      "options": [
+        "Whether the model mixed up order numbers between conversations",
+        "Whether the affected receipts' connection tenant differs from their ticket tenant",
+        "Whether the payments provider has an incident affecting refunds",
+        "Whether the refund amounts exceed the approval threshold"
+      ],
+      "answer": 1,
+      "explain": "The receipts already record both tenants, so comparing them answers in one query whether the binding is wrong. The restart pattern points at a cache filled in a new order after startup. A model mix-up would not move refunds across merchant accounts with valid orders.",
+      "why": [
+        "Orders belong to one merchant; a mixed-up order number would fail the lookup, not refund elsewhere.",
+        "",
+        "A provider incident would not route refunds to another merchant's account.",
+        "Approval thresholds govern who confirms, not which account a refund runs in."
+      ]
+    },
+    {
+      "id": "d47-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "receipts",
+        "account-binding"
+      ],
+      "q": "Which of these should a receipt for an irreversible tool action record? Select all that apply.",
+      "options": [
+        "The idempotency key used for every attempt",
+        "The principal and tenant the action ran for, and the connection used",
+        "The exact parameters sent to the external system",
+        "The external id and final status returned",
+        "The model's full reasoning text from that turn",
+        "The customer's full card number, for later lookups"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "explain": "A receipt has to answer whether the action happened, for whom, in which account and with what, and let a retry reuse the same key and parameters. Reasoning text belongs in the trace, not the receipt. Card numbers are sensitive data a receipt should never hold."
+    },
+    {
+      "id": "d47-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "receipts",
+        "idempotency-keys"
+      ],
+      "q": "Put the steps of a safe irreversible write in order.",
+      "items": [
+        "Derive the key from the task and the intent",
+        "Write a receipt with status pending, the key and the parameters",
+        "Call the external API with the key",
+        "On an unknown result, reconcile by key or reference before any retry",
+        "Update the receipt with the final status and external id",
+        "Tell the customer it is done, citing the external id"
+      ],
+      "explain": "The receipt exists before the call, so a crash mid-call leaves a record to reconcile. Reconciliation comes before any retry. The customer hears \"done\" only after the receipt holds a final status, never from the transcript alone."
+    },
+    {
+      "id": "d47-q10",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "tool-classes",
+        "approval"
+      ],
+      "q": "Match each Relay tool to the safeguard it most needs.",
+      "pairs": [
+        [
+          "`lookup_order`",
+          "A check that the order belongs to the requesting customer"
+        ],
+        [
+          "`add_ticket_note`",
+          "A log entry; it can be edited or removed later"
+        ],
+        [
+          "`issue_refund` over $200",
+          "A stable key, a receipt and staff approval"
+        ],
+        [
+          "`book_shipment` from a quote",
+          "Re-validation of the quote's price and expiry at commit"
+        ],
+        [
+          "`send_email` after a resume",
+          "A receipt check so a rerun node does not send again"
+        ]
+      ],
+      "explain": "Reads need scoping more than keys, reversible writes need little, and irreversible ones need keys, receipts and a gate sized to their risk. Offers need re-validation, and anything that can rerun on resume needs a receipt check."
+    },
+    {
+      "id": "d47-q11",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "duplicates",
+        "resume"
+      ],
+      "context": "Relay's `issue_refund` runs as a Temporal activity. Last week an operator reset a stuck refund workflow, which started a new run, and the customer was refunded twice. The activity builds its key from the workflow run id and the activity id.",
+      "q": "Explain why the reset caused a duplicate and how you would change the design.",
+      "rubric": [
+        "Explains that a reset creates a new run with a new run id, so the key changed",
+        "Builds the key from the business intent, such as ticket, order and refund purpose",
+        "Writes a receipt before the call and checks it, or reconciles with the provider, before refunding",
+        "Handles the existing duplicate with a compensating action that has its own key",
+        "Adds a test that resets or restarts a workflow after the refund and counts refunds"
+      ],
+      "model": "The run id is stable across retries within one run, but a reset starts a new run, so the new run sent a new key and the provider saw a new refund. Build the key from the intent, such as ticket, order and purpose, and check a receipt or ask the provider before refunding. Reverse the existing duplicate with its own keyed action, and add a test that resets a workflow after the refund and counts refunds at the provider."
+    },
+    {
+      "id": "d47-q12",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "idempotency-keys",
+        "retention"
+      ],
+      "context": "A refund job failed on Friday with an unknown result. On Monday an engineer re-ran it from the dead-letter queue with the same idempotency key, and the provider created a second refund. The provider documents that keys may be pruned after 24 hours.",
+      "q": "What should the re-run process have done?",
+      "options": [
+        "Used a fresh key so the provider would not reject it",
+        "Looked up refunds for the order at the provider before sending anything",
+        "Waited for the provider's key retention to expire before retrying",
+        "Sent the refund with a lower amount to avoid a duplicate"
+      ],
+      "answer": 1,
+      "explain": "After three days the key was likely pruned, so the provider no longer recognized the retry. A late retry must reconcile first: list the order's refunds, and send only if none exists. A fresh key would have duplicated too, and waiting longer makes it worse.",
+      "why": [
+        "A fresh key guarantees the provider treats it as new.",
+        "",
+        "Waiting past retention is exactly what made the key useless.",
+        "A different amount is a different refund, not a safe retry."
+      ]
+    }
+  ],
+  "drills": [
+    {
+      "id": "d47-x1",
+      "title": "Two refunds for one ticket, again",
+      "brief": "Finance flags 14 tickets this week with two identical refunds each. The team fixed the day 18 double-refund bug months ago. A teammate is sure the new model is calling `issue_refund` twice and wants to add \"never call issue_refund more than once\" to the prompt.",
+      "artifact": {
+        "lang": "text",
+        "title": "Finance export, three of the 14 tickets",
+        "code": "ticket   order  refund   amount  created\nT-61907  90881  re_Hh01  48.00   03-17 09:12:04\nT-61907  90881  re_Hh77  48.00   03-17 09:12:15\nT-62011  91002  re_Jk20  19.99   03-17 14:30:51\nT-62011  91002  re_Jk64  19.99   03-17 14:31:02\nT-62150  91260  re_Lm05  120.00  03-18 08:02:33\nT-62150  91260  re_Lm91  120.00  03-18 08:02:44"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Add the prompt rule and watch for new duplicates",
+            "Count `issue_refund` tool calls in the traces for these tickets",
+            "Ask the payments provider whether it had an incident",
+            "Roll back to the previous model version"
+          ],
+          "answer": 1,
+          "explain": "Counting tool calls separates the two stories cheaply. If the model called once, the duplicate came from below the model. The prompt rule and the rollback both assume the answer, and an incident at the provider would not produce this tidy 11-second pattern.",
+          "reveal": "Every affected ticket shows exactly one `issue_refund` call in its trace. The duplicates come from below the model."
+        },
+        {
+          "q": "Each pair is 11 seconds apart. What does that suggest, and what do you read next?",
+          "options": [
+            "A cron job running every 11 seconds; read the scheduler config",
+            "A timeout of about 10 seconds plus a retry; read the request log for the keys sent",
+            "The customer clicking twice; read the web app's access log",
+            "A slow database; read Postgres query latency"
+          ],
+          "answer": 1,
+          "explain": "A fixed gap just over a common timeout is the signature of a client retry. The request log shows whether the retry reused the key, which is the whole question.",
+          "reveal": "Both attempts carry different keys. A refactor two weeks ago moved key generation into a shared HTTP helper, which builds a new key for each attempt.",
+          "artifact": {
+            "lang": "log",
+            "code": "09:12:03.990 POST /refunds order=90881 key=3a9e71c0 attempt=1\n09:12:13.990 timeout after 10s\n09:12:14.500 POST /refunds order=90881 key=f02b6d14 attempt=2\n09:12:15.020 200 re_Hh77"
+          }
+        },
+        {
+          "q": "What is the right fix?",
+          "options": [
+            "Add the prompt rule as well, as a second layer of defense",
+            "Remove retries from the helper so each call is sent exactly once",
+            "Create the key once in the refund tool from ticket and intent, and reuse it",
+            "Raise the timeout to 30 seconds so that retries happen more rarely"
+          ],
+          "answer": 2,
+          "explain": "The key must belong to the intent and outlive any attempt, so it is created once, saved, and reused by every retry, resume and re-run. Removing retries trades duplicates for missing refunds, and a longer timeout only makes duplicates rarer.",
+          "reveal": "With the key moved to the refund tool, a replay of the 14 tickets against the provider's test mode creates one refund each."
+        },
+        {
+          "q": "How do you deal with the 14 extra refunds already paid?",
+          "options": [
+            "Ask each affected customer to send the duplicate money back",
+            "Write them off, record each one, and add a kill-after-write test",
+            "Run the same refund code again with negative amounts to reverse them",
+            "Charge each customer card for the duplicate amount without notice"
+          ],
+          "answer": 1,
+          "explain": "Clawing back money from customers for your bug costs more goodwill than it recovers, and any charge is itself an irreversible action needing consent. Record the loss, and add the kill-after-write test that would have caught the refactor.",
+          "reveal": "Finance records the 14 duplicates. CI now runs a test that times out the first refund attempt on purpose and asserts one refund at the provider."
+        }
+      ],
+      "debrief": "Root cause: a refactor moved idempotency key creation into a shared HTTP helper that generated a new key per attempt, so every timeout followed by a retry produced a second refund. The model was a plausible suspect and was cleared by counting tool calls. Fix: create the key once from the ticket, order and intent, store it in a receipt, and reuse it for every attempt. A test that forces a timeout after the provider acts would have caught it in CI."
+    },
+    {
+      "id": "d47-x2",
+      "title": "Design review: ordering a replacement on the customer's behalf",
+      "brief": "Product wants Relay to place replacement orders for customers whose item arrived damaged, paying any price difference with the customer's saved card. The flow: find a replacement, quote it, get the customer's yes, place the order, confirm. Relay serves many merchants, each with its own store and payment connection. You are reviewing the design.",
+      "steps": [
+        {
+          "q": "What should the agent show the customer when asking for a yes?",
+          "options": [
+            "The model summary of the replacement with an approximate price",
+            "The store offer: item, price difference, delivery date and expiry",
+            "Only the item name, since the store handles pricing at checkout",
+            "A link to the store product page so the customer can check it"
+          ],
+          "answer": 1,
+          "explain": "The customer must agree to a live offer, not to prose. Showing the store's own terms and expiry makes the yes bind to something checkable at commit.",
+          "reveal": "The design now stores the offer id, price, terms and expiry, and the confirmation message is rendered from them."
+        },
+        {
+          "q": "How should the charge for the price difference be made?",
+          "options": [
+            "Charge the card first, then place the order, refunding if the order fails",
+            "Authorize the card, place the order against the offer id, then capture",
+            "Place the order and send an invoice afterwards",
+            "Charge the card and place the order in parallel to save time"
+          ],
+          "answer": 1,
+          "explain": "Prepare then confirm: an authorization holds the amount without charging, so a failed order simply releases it. Charging first needs a compensating refund on every failure, which the customer sees as two transactions.",
+          "reveal": "The payments connection supports separate authorization and capture, so the design uses it, with keys derived from the replacement request id."
+        },
+        {
+          "q": "Which approval rule fits, given most differences are under $20 and a few exceed $150?",
+          "options": [
+            "Staff approve every replacement order before it is placed",
+            "The customer yes under a set limit; staff approval above it",
+            "No approvals at all, since the customer yes covers any amount",
+            "The model decides when to ask staff, based on the conversation"
+          ],
+          "answer": 1,
+          "explain": "A risk tier keeps routine replacements fast and sends the rare large ones to a person who sees the actual offer and history. Leaving the escalation decision to the model puts the gate behind a prompt.",
+          "reveal": "The limit lives in code. Approvals above it show the exact arguments to be executed, the merchant, and refunds already issued on the order."
+        },
+        {
+          "q": "What must every order and charge call check and record about the account?",
+          "options": [
+            "Nothing beyond the order id, since order ids are globally unique",
+            "That the connections belong to the ticket merchant, recorded in the receipt",
+            "That the model mentioned the merchant name somewhere in the conversation",
+            "That the customer is logged in to the web app at that very moment"
+          ],
+          "answer": 1,
+          "explain": "Binding is checked against the task's own tenant and principal, in code, before execution, and recorded so a mistake is visible. The model's text is not a binding, and a login session does not exist for resumed background work.",
+          "reveal": "Each receipt now records principal, ticket merchant, the connections used, parameters, key and external ids. A mismatch blocks the call."
+        }
+      ],
+      "debrief": "The review separated the three states: the customer agrees to a stored live offer, money moves by authorize then capture, and the order counts as done only when the store returns an order id saved in a receipt. Risk tiers decide who must say yes, and every call checks it runs in the ticket's merchant account. The general lesson: design the evidence for each state first, then the model's part."
+    }
+  ],
+  "uses": [
+    {
+      "when": "An agent's refund, payment or cancellation call sometimes times out.",
+      "reach": "An idempotency key derived from the task and intent, saved in a receipt before the first attempt and reused by every retry.",
+      "why": "The provider recognizes the retry and returns the first result instead of acting twice.",
+      "skip": "Read-only tools, which can simply be retried."
+    },
+    {
+      "when": "A provider offers no idempotency keys, such as an older SMS or email API.",
+      "reach": "Reconcile then retry: attach your own reference to each send and query by it before sending again.",
+      "why": "You can find out whether the first attempt landed instead of guessing.",
+      "skip": "Providers with keys, where reusing the key is simpler and has no lookup lag."
+    },
+    {
+      "when": "An agent quotes a price, waits for a person, then books or buys.",
+      "reach": "Store the offer id and expiry, re-validate at commit, and return new terms for confirmation if anything changed.",
+      "why": "The commit is bound to what the person agreed to, not to whatever the price is now.",
+      "skip": "Fixed-price internal actions with no external offer, where there is nothing to re-validate."
+    },
+    {
+      "when": "Staff approve thousands of agent actions a day and approve nearly all within seconds.",
+      "reach": "Risk tiers in code: automatic for reads and small reversible writes, a person for large or irreversible ones, with the exact arguments shown.",
+      "why": "Attention goes to the few risky actions instead of being spent on rubber stamps.",
+      "skip": "A new tool's first weeks, when approving everything gives you a baseline."
+    },
+    {
+      "when": "One agent serves many tenants, each with its own payment or store account.",
+      "reach": "Connections bound per tenant, loaded on every call from task state, with a pre-execution check and both tenants in the receipt.",
+      "why": "A wrong binding is blocked before it runs and visible in the receipt if it slips through.",
+      "skip": "A single-tenant internal tool with one service account and limited scope."
+    },
+    {
+      "when": "The team wants to know whether retries and resumes are really safe before launch.",
+      "reach": "A kill test: crash the process right after a write and before its result is saved, restart, and count effects in the external system.",
+      "why": "It reproduces the exact gap where duplicates and missing records come from.",
+      "skip": "Pure read paths, where a crash only costs time."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Idempotent requests",
+      "by": "Stripe API Reference",
+      "kind": "docs",
+      "url": "https://docs.stripe.com/api/idempotent_requests",
+      "why": "One page defining how a mature API saves results by key, compares parameters and prunes keys. Read it before designing any key scheme."
+    },
+    {
+      "title": "Implementing Stripe-like Idempotency Keys in Postgres",
+      "by": "Brandur Leach",
+      "kind": "guide",
+      "url": "https://brandur.org/idempotency-keys",
+      "why": "A long, practical walk through building keys, recovery points and receipts on your own side of the call. Read the design sections; skip the code if you like."
+    },
+    {
+      "title": "Activity Definition",
+      "by": "Temporal documentation",
+      "kind": "docs",
+      "url": "https://docs.temporal.io/activity-definition",
+      "why": "Why activities may run more than once and the suggested key from run id and activity id. Read the idempotency section with this day's reset caveat in mind."
+    },
+    {
+      "title": "Human-in-the-loop - OpenAI Agents SDK",
+      "by": "OpenAI Agents SDK documentation",
+      "kind": "docs",
+      "url": "https://openai.github.io/openai-agents-python/human_in_the_loop/",
+      "why": "A concrete approval gate: marking tools as needing approval, pausing with the pending call, and resuming from saved state. Fifteen minutes."
+    },
+    {
+      "title": "Compensating Transaction Pattern",
+      "by": "Microsoft Azure Architecture Center",
+      "kind": "guide",
+      "url": "https://learn.microsoft.com/en-us/azure/architecture/patterns/compensating-transaction",
+      "why": "How to design undo steps that are themselves idempotent and may fail. Read it when an agent action has no prepare-then-confirm option."
+    },
+    {
+      "title": "Pattern: Saga",
+      "by": "Chris Richardson, microservices.io",
+      "kind": "guide",
+      "url": "https://microservices.io/patterns/data/saga.html",
+      "why": "The standard short description of choreographed and orchestrated sagas, as a refresher on day 18 before applying it to tools."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-side-effect-idempotency",
+      "note": "Your entry names keys, receipts and reconciliation; this day shows how to derive the key so it survives retries, resumes and resets."
+    },
+    {
+      "id": "concept-tool-account-binding",
+      "note": "You can now read a receipt for principal, tenant and connection and spot a wrong binding before a merchant reports it."
+    },
+    {
+      "id": "concept-plan-versus-transaction",
+      "note": "This day turns the three states into stored evidence: a plan in the transcript, an offer id with expiry, an external id in a receipt."
+    },
+    {
+      "id": "concept-system-of-record",
+      "note": "Use it as the final arbiter: the agent may say done only about what the system of record shows."
+    },
+    {
+      "id": "concept-task-state-and-recovery",
+      "note": "The receipts table is the external-action part of the state your entry describes, and the part a resume must read first."
+    },
+    {
+      "id": "concept-tool-calling",
+      "note": "Your entry says model output is a proposal; this day adds tool classes and the rules the harness applies to each."
+    },
+    {
+      "id": "concept-durable-execution",
+      "note": "Day 46 saves progress; this day covers the writes that progress cannot protect on its own."
+    },
+    {
+      "id": "concept-agent-identity",
+      "note": "This day shows identity as fields in a receipt and a check before execution; day 50 goes into delegation itself."
+    }
+  ]
+}

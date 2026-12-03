@@ -1,0 +1,1271 @@
+{
+  "id": "d56",
+  "day": 56,
+  "phase": "p10",
+  "title": "Human review and bounded autonomy",
+  "tagline": "Deciding what the system may do alone, inside what domain, when it must hand off, and how to make review real.",
+  "minutes": 55,
+  "why": "Most AI incidents in production are operating failures: an action the system was never meant to take alone, a handoff nobody picked up, a reviewer who stopped reading. Each leaves a clear mark in a queue table, an audit log or a latency distribution. This day teaches you to design the operating envelope and to read those marks.",
+  "objectives": [
+    "Choose assist, delegate or own for an action from its cost of error, reversibility and verifiability, and name who is accountable",
+    "Write an operating domain for an agent and say what it does at the boundary",
+    "Read a queue-metrics table and tell an over-escalating model from a routing or staffing failure",
+    "Pick an escalation threshold from labeled data, and explain why the rate moves when the model changes",
+    "Spot rubber-stamp review in a review-latency distribution and design a sampling and verification scheme that catches it"
+  ],
+  "lessons": [
+    {
+      "id": "d56-l1",
+      "title": "Assist, delegate, own",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An AI system can work at three levels of responsibility. It can **assist**, suggesting work that a person decides on and performs. It can be **delegated** a bounded step, which it executes and a person checks. It can **own** an ongoing task end to end, exceptions included, while people set policy and audit. The label \"agent\" tells you none of this."
+        },
+        {
+          "t": "compare",
+          "caption": "Three levels, one restaurant deployment of Relay",
+          "columns": [
+            "",
+            "Assist",
+            "Delegate",
+            "Own"
+          ],
+          "rows": [
+            [
+              "Who acts",
+              "A person, using the draft",
+              "The system, on an assigned step",
+              "The system, continuously"
+            ],
+            [
+              "Who checks",
+              "The person, before acting",
+              "A person, before or after, per step",
+              "Sampled audits and monitors"
+            ],
+            [
+              "Relay example",
+              "Drafts a reply to a guest complaint for the manager",
+              "Issues a refund up to a cap",
+              "Keeps menus and hours in sync across ordering platforms"
+            ],
+            [
+              "Accountable person",
+              "The one who acted",
+              "The one who assigned and checked the step",
+              "The named owner of the process"
+            ],
+            [
+              "Typical failure",
+              "People accept drafts unread",
+              "The step runs on a case it was not meant for",
+              "Exceptions pile up where nobody looks"
+            ]
+          ],
+          "verdict": "Pick the level per action, not per product. One deployment usually runs all three."
+        },
+        {
+          "t": "p",
+          "text": "Accountability never moves to the model. At the own level it moves to whoever owns the process, often an operations lead, and that person needs the dashboards and stop controls to carry it. If nobody can say who would answer for a wrong refund, the level is set too high."
+        },
+        {
+          "t": "h",
+          "text": "Three questions that set the level"
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Cost of error: what does one wrong action cost, and who pays it?",
+            "Reversibility: can it be undone cheaply and completely, and how fast?",
+            "Verifiability: can a person or a check confirm the result quickly from evidence?"
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Relay restaurant actions, scored",
+          "code": "action                         cost_if_wrong  reversible  verifiable  level\nanswer order-status question   low            yes         yes         own\nrefund delivery order <= $40   low            partly      yes         delegate, review after\nrefund > $40                   medium         partly      yes         assist, approve before\nupdate menu price from POS     medium         yes         yes         own, with monitors\nedit allergen text             high           yes         no          assist, approve before\ncancel a catering order        high           no          yes         assist, approve before\nreply to a guest complaint     medium         no          no          assist",
+          "notes": [
+            "Irreversible plus hard to verify always lands at assist, whatever the model's accuracy.",
+            "Allergen edits are reversible, yet a wrong one can harm a guest before anyone notices, so verifiability decides.",
+            "A complaint reply cannot be unsent. Drafting it saves most of the effort with none of that risk."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "What to automate",
+          "options": [
+            {
+              "name": "Automate the decision",
+              "gain": [
+                "Full labor saving",
+                "Fast for the customer"
+              ],
+              "cost": [
+                "Every error reaches a customer",
+                "Needs monitors and an owner"
+              ],
+              "choose": "Choose this when errors are cheap, reversible and visible, such as order-status answers."
+            },
+            {
+              "name": "Automate the draft",
+              "gain": [
+                "Most of the effort saved",
+                "A person catches errors before they land"
+              ],
+              "cost": [
+                "Review labor and latency",
+                "Reviewers drift into approving unread"
+              ],
+              "choose": "Choose this when an error is costly or irreversible: clinical notes, lesson plans, claim estimates, complaint replies."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "The same choice recurs across fields. Ambient documentation tools such as Abridge and Ambience draft a clinical note that a clinician reviews and signs. Teacher tools such as Khanmigo and MagicSchool draft materials a teacher adapts. Photo-based damage tools such as Tractable draft an estimate inside a claim process an adjuster controls. Each automates the draft and leaves the decision with a professional."
+        },
+        {
+          "t": "tradeoff",
+          "title": "When the person checks",
+          "options": [
+            {
+              "name": "Approve before the action",
+              "gain": [
+                "Nothing wrong happens without a person",
+                "Clear accountability per item"
+              ],
+              "cost": [
+                "Adds hours of latency when queues are slow",
+                "Review load grows with volume"
+              ],
+              "choose": "Choose this when the action is irreversible or its cost of error is high."
+            },
+            {
+              "name": "Review after the action",
+              "gain": [
+                "No added latency",
+                "Review can be sampled"
+              ],
+              "cost": [
+                "Errors reach customers first",
+                "Needs a cheap way to undo"
+              ],
+              "choose": "Choose this when actions are reversible, capped in size, and frequent enough that sampling is meaningful."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Setting the level once, for the whole product",
+          "text": "A team labels its product \"autonomous\" and lets every tool run unattended, or labels it \"copilot\" and sends every order-status answer for approval. Both waste the design. Score each action separately and write the level next to the tool definition."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "\"Who approved this?\" has no answer",
+          "text": "Pull the audit record for the action. It needs the actor (model or person), the level in force, the approver if any, and the policy version. If the record shows only the tool call, you cannot tell a delegated action from one that skipped approval. Add those fields before widening anything."
+        },
+        {
+          "t": "check",
+          "q": "Which change most justifies moving \"refund up to $40\" from delegate to assist?",
+          "options": [
+            "Refund volume doubles during the holidays",
+            "Refunds start to go to a payment method that cannot be reversed",
+            "A newer model with higher eval scores is available",
+            "Managers say they want to see more of what Relay does"
+          ],
+          "answer": 1,
+          "explain": "Reversibility was part of what made after-the-fact review acceptable. Without a cheap undo, each wrong refund becomes a permanent loss. More volume argues for sampling, not for approval of every item."
+        }
+      ]
+    },
+    {
+      "id": "d56-l2",
+      "title": "Operating domains and bounded deployment",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An **operational design domain** (ODD) is the set of conditions a system is designed to work in. The term comes from automated driving, where SAE J3016 defines it and regulators such as NHTSA treat it as a safety element: a robotaxi service runs in mapped areas, under stated weather and road conditions. Outside them, the system is not expected to perform."
+        },
+        {
+          "t": "compare",
+          "caption": "Two separate axes",
+          "columns": [
+            "",
+            "Level of automation",
+            "Operating domain"
+          ],
+          "rows": [
+            [
+              "Question it answers",
+              "How much does the system do alone?",
+              "Under which conditions may it do that?"
+            ],
+            [
+              "Driving example",
+              "SAE level 4: no driver needed",
+              "These city districts, daylight and night, no snow"
+            ],
+            [
+              "Relay example",
+              "Refunds issued without approval",
+              "Delivery orders, up to $40, English or Spanish, POS feed healthy"
+            ],
+            [
+              "How it changes",
+              "Rarely, by policy decision",
+              "Often, widened slice by slice with evidence"
+            ]
+          ],
+          "verdict": "State both. A level without a domain claims it works everywhere."
+        },
+        {
+          "t": "code",
+          "lang": "yaml",
+          "title": "Relay's operating domain for restaurant refunds (abridged)",
+          "code": "domain: restaurant-refunds\nversion: 4\nin_scope:\n  intents: [missing_item, wrong_item, late_delivery, cold_food]\n  channels: [web_chat, sms]\n  languages: [en, es]\n  order_types: [delivery, pickup]\n  max_refund_usd: 40\n  party_size_max: 12\nrequired_conditions:\n  pos_sync_age_max_minutes: 15\n  staffed_queue_available: true\nout_of_scope:\n  - allergen or illness reports\n  - catering and private events\n  - chargebacks or legal threats\nat_boundary:\n  action: no_write\n  reply: acknowledge, take details, hand off\n  log: {event: out_of_domain, reason: <field>}",
+          "notes": [
+            "Required conditions describe the environment as well as the request. A stale POS feed takes Relay out of its domain even for a normal refund.",
+            "Every boundary decision is logged with the field that triggered it, so you can count them later.",
+            "The version number matters: actions should record which domain version they ran under."
+          ]
+        },
+        {
+          "t": "flow",
+          "title": "One request against the domain",
+          "steps": [
+            {
+              "actor": "Triage model",
+              "label": "Classifies intent and extracts fields",
+              "detail": "The self-hosted 8B model returns intent, language, order id and amount.",
+              "fail": "A catering order is labeled as an ordinary order, so later checks never see it."
+            },
+            {
+              "actor": "API",
+              "label": "Checks the request and environment against the domain",
+              "detail": "Code compares fields with the domain file and reads POS sync age and queue staffing.",
+              "fail": "A field missing from the extraction is treated as passing instead of failing."
+            },
+            {
+              "actor": "Agent",
+              "label": "Handles in-domain work",
+              "detail": "The LangGraph agent runs, and every tool call carries the domain version.",
+              "fail": "A tool accepts arguments outside the domain because only the request was checked."
+            },
+            {
+              "actor": "Policy check",
+              "label": "Rechecks at the tool boundary",
+              "detail": "OPA evaluates the refund amount and order type again before execution.",
+              "fail": "Rules drift between the domain file and the policy bundle."
+            },
+            {
+              "actor": "API",
+              "label": "Applies boundary behavior",
+              "detail": "Out-of-domain requests get a safe reply, no writes, and a handoff with a reason.",
+              "fail": "The boundary reply promises a callback that no queue will deliver."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Behavior at the boundary deserves as much design as behavior inside. Driving has the idea of reaching a minimal risk condition when the domain ends. For Relay that means no writes, an honest message, and a handoff with the details already collected. The worst boundary behavior is silent: the agent keeps going."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Where to spend the next quarter",
+          "options": [
+            {
+              "name": "Widen the domain",
+              "gain": [
+                "More requests handled without a person",
+                "Visible product progress"
+              ],
+              "cost": [
+                "New failure modes on unfamiliar cases",
+                "Evals and monitors must cover the new slice"
+              ],
+              "choose": "Choose this when in-domain reliability meets its targets and out-of-domain volume is large and well understood."
+            },
+            {
+              "name": "Deepen reliability inside it",
+              "gain": [
+                "Fewer errors where volume already is",
+                "Cheaper review and fewer escalations"
+              ],
+              "cost": [
+                "Handoff volume stays where it is",
+                "Progress is harder to show"
+              ],
+              "choose": "Choose this when in-domain error or escalation rates are above target, or reviewers still find frequent fixes."
+            }
+          ]
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "Name the new slice and its acceptance thresholds before collecting data.",
+            "Label real examples from the out-of-domain log for that slice.",
+            "Run the agent offline on them and score with the day 53 harness.",
+            "Run it in shadow mode on live traffic, writing nothing, and compare with what staff did.",
+            "Enable it at one location with review after every action, then widen."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Acting outside the domain with no flag",
+          "text": "If only the incoming request is checked, a tool call can still go beyond the domain: a refund that grows during the conversation, or an order type the triage model mislabeled. Check again at the tool boundary, and fail closed when a required field is missing."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Finding out-of-domain actions after the fact",
+          "text": "Query the action log for writes whose domain version is empty or whose arguments exceed the domain file, such as refunds over $40. Any row there is an unflagged boundary crossing. The count per week is a monitor worth having."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Relay's out-of-domain log shows 600 catering inquiries a month across the restaurant groups. Before widening the domain to include them, what do you want to know?",
+          "answer": "What staff actually do with them, how often they involve deposits or contracts, how reliably the triage model identifies them, and whether in-domain refunds already meet their targets. If catering involves irreversible deposits, widening may mean adding a drafted quote for staff, not autonomous booking."
+        }
+      ]
+    },
+    {
+      "id": "d56-l3",
+      "title": "Escalation and handoff that works",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Escalation is two separate steps. **Detection** decides that a person is needed. **Delivery** puts the case in front of an available person who has the context to act. Intercom's Fin documents this split: escalation rules and guidance decide when to hand off, while workflows and helpdesk assignment rules decide what happens next."
+        },
+        {
+          "t": "list",
+          "items": [
+            "The customer asks for a person. Honor it every time.",
+            "A policy trigger fires: amount over a cap, allergen or illness, legal threat.",
+            "The request is outside the operating domain.",
+            "An uncertainty signal is below threshold.",
+            "The conversation is stuck: the same question twice, or a tool failing repeatedly."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Uncertainty needs a calibrated signal. A model's stated confidence in its own text is poorly calibrated. Better signals are the triage classifier's probability, checked against labels, a judge score, or the claim-support score from day 55. Whatever you use, pick its threshold on a labeled set and record which model version it belongs to."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Escalation threshold on 1,000 labeled tickets",
+          "code": "threshold  escalated  rate   missed_handoffs  false_handoffs\n0.60          50      5.0%   38                8\n0.70          70      7.0%   22               12\n0.75         120     12.0%   14               54\n0.80         210     21.0%    9              139\n0.90         390     39.0%    3              313\n\n80 of 1,000 tickets truly needed a person.\nmissed = needed a person, not escalated\nfalse  = escalated, did not need one",
+          "notes": [
+            "Each row satisfies escalated = (80 - missed) + false. At 0.80, 71 needed handoffs plus 139 false ones make 210.",
+            "Going from 0.70 to 0.75 adds 50 escalations, and only 8 of them were cases that needed a person.",
+            "Moving from 0.70 to 0.80 triples the escalation rate and cuts missed handoffs from 22 to 9."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Setting the threshold",
+          "options": [
+            {
+              "name": "High threshold, escalate often",
+              "gain": [
+                "Few missed handoffs",
+                "Safer on costly cases"
+              ],
+              "cost": [
+                "Queues grow and wait times rise",
+                "Staff see many cases Relay could have handled"
+              ],
+              "choose": "Choose this when a missed handoff is costly and the queue is staffed for the volume."
+            },
+            {
+              "name": "Low threshold, escalate rarely",
+              "gain": [
+                "Small queues",
+                "More cases closed without a person"
+              ],
+              "cost": [
+                "More customers stuck with a wrong answer",
+                "Problems surface as complaints"
+              ],
+              "choose": "Choose this when errors are cheap and reversible and staff capacity is the binding limit."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Delivery: queue, packet, staffing"
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "A handoff context packet attached to the ticket",
+          "code": "{\n  \"ticket\": \"T-88412\", \"queue\": \"rest-refunds\", \"location\": \"harbor\",\n  \"reason\": \"over_cap\", \"domain_version\": 4,\n  \"customer\": {\"id\": \"G-4471\", \"language\": \"en\", \"channel\": \"sms\"},\n  \"summary\": \"Delivery order 55120 arrived without two entrees. Wants $62.\",\n  \"collected\": {\"order_id\": \"55120\", \"items_missing\": [\"short rib\", \"risotto\"],\n                \"photo\": \"att_9921\"},\n  \"tried\": [\"lookup_order ok\", \"refund_eligibility: over $40 cap\"],\n  \"suggested_action\": \"refund $62 to card, apologize\",\n  \"do_not_ask_again\": [\"order number\", \"which items\", \"photo\"]\n}",
+          "notes": [
+            "The reason and the facts already collected are fields, so the person never re-asks.",
+            "`do_not_ask_again` turns the customer's worst experience, repeating everything, into a checkable rule.",
+            "The suggestion is a draft; the person decides."
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Escalation queues, last 24 hours",
+          "code": "queue             created  assigned  resolved  open  unassigned  age_p50  age_p90\nstore-orders          212       209       201    11           3     0h18     1h05\nstore-refunds          96        95        90     6           1     0h25     1h40\nrest-guest-msgs       158       157       150     8           1     0h09     0h40\nrest-refunds          131        22        19   112         109     6h50    19h30",
+          "notes": [
+            "open = created minus resolved; unassigned = created minus assigned.",
+            "rest-refunds creates a normal volume, so detection is fine. Almost nothing is assigned, so delivery is broken.",
+            "Age p90 of 19 hours means guests waited most of a day after being told someone would help."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Escalations pile up with nobody assigned",
+          "text": "Compare created with assigned per queue. A gap there is a routing or staffing fault, not a model fault. Check the assignment rule's target group, whether it has members on shift, and whether the queue has an owner who is paged on age."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A promise the queue cannot keep",
+          "text": "\"A team member will reply shortly\" is a commitment. If the queue is unstaffed at night, say when someone will reply, take details, and give an honest time. A handoff message that is disabled or generic is worse than none."
+        },
+        {
+          "t": "check",
+          "q": "After a threshold change from 0.70 to 0.80, the escalation rate goes from 7 percent to 21 percent. What does the labeled table tell you to weigh?",
+          "options": [
+            "Whether the model got worse at the task between the two settings",
+            "Whether the 0.80 threshold is more accurate because it escalates more",
+            "Whether staff can absorb 140 more escalations per 1,000 tickets to avoid 13 missed handoffs",
+            "Whether the queue metrics dashboard double counts tickets"
+          ],
+          "answer": 2,
+          "explain": "The threshold moved and the model did not, so the question is the exchange rate: 210 minus 70 is 140 extra escalations, bought to cut missed handoffs from 22 to 9. More escalation is not more accuracy; it is a different point on the same curve."
+        }
+      ]
+    },
+    {
+      "id": "d56-l4",
+      "title": "Review at scale, acceptance and operating handoff",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Human review only works if the reviewer has the evidence, the time and the incentive to disagree. **Automation bias** is the tendency to accept a machine's output without real checking, and it grows as the machine is right more often. A review step with a 99.8 percent approval rate and a four-second dwell time is a rubber stamp."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Refund draft review, last 30 days",
+          "code": "reviewer  items  approved  median_s  p10_s  edited  canaries_caught\nr_ana       410     92.4%        38     11    6.1%   9/10\nr_ben       388     95.1%        29      9    3.6%   8/10\nr_cho      1260     99.8%         4      2    0.1%   1/10\n\ncanary = a seeded draft with a known error, mixed into the queue",
+          "notes": [
+            "r_cho reviews three times as many items as either colleague at a seventh to a tenth of the time each.",
+            "Approval rate alone could mean r_cho gets easy items. The canary column rules that out: 1 of 10 seeded errors caught.",
+            "1,257 approvals out of 1,260 is 99.8 percent. At 4 seconds, nobody reads a refund draft and its evidence."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "How much to review",
+          "options": [
+            {
+              "name": "Review everything",
+              "gain": [
+                "Every error has a chance to be caught",
+                "Simple to explain and audit"
+              ],
+              "cost": [
+                "Cost grows with volume",
+                "High approval rates breed rubber stamps"
+              ],
+              "choose": "Choose this when each item is high stakes and must carry a professional's sign-off, such as a clinical note."
+            },
+            {
+              "name": "Review a sample",
+              "gain": [
+                "Cost stays flat as volume grows",
+                "Reviewers stay attentive on fewer items"
+              ],
+              "cost": [
+                "Most errors are found after the fact",
+                "Sample design needs care"
+              ],
+              "choose": "Choose this for reversible, capped actions; review all high-risk items and a random share of the rest."
+            }
+          ]
+        },
+        {
+          "t": "list",
+          "items": [
+            "Seed canaries with known errors and measure each reviewer's catch rate.",
+            "Show the evidence next to the draft: the order, the photo, the policy clause.",
+            "Require a reason on approvals of high-risk items, and on every rejection.",
+            "Cap items per reviewer per hour and rotate queues.",
+            "Track dwell time per item and flag reviewers whose median falls below what reading takes."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Review tools are mature. Langfuse annotation queues assign traces to reviewers with score definitions. LangGraph interrupts pause an agent until a person resumes it with a decision, and Temporal workflows wait on a signal for days. Remember from LangGraph's documentation that a node restarts from its beginning on resume, so side effects before the interrupt must be idempotent."
+        },
+        {
+          "t": "h",
+          "text": "Verification belongs in the record"
+        },
+        {
+          "t": "p",
+          "text": "Where a professional signs off, the signature is part of the record: who verified, when, which draft version, and what they changed. A clinical note is not authoritative until the clinician signs. An adjuster's decision on a claim stands apart from the photo estimate. Store the diff between draft and final; it is your best signal of draft quality."
+        },
+        {
+          "t": "layers",
+          "title": "Operating handoff after launch",
+          "layers": [
+            {
+              "name": "Acceptance evidence",
+              "role": "Thresholds on eval pass rate, escalation and miss rates, and reviewer agreement, inside the stated domain.",
+              "breaks": "A demo replaces the evidence, so nobody knows what \"working\" meant."
+            },
+            {
+              "name": "Owners",
+              "role": "Named owners for the process, the prompt and model, the domain file, and queue staffing.",
+              "breaks": "The pilot team leaves and alerts go to nobody."
+            },
+            {
+              "name": "Monitoring",
+              "role": "Queue age, escalation rate, out-of-domain actions, reviewer dwell time and canary catch rate.",
+              "breaks": "Dashboards exist and nobody is paged."
+            },
+            {
+              "name": "Change control",
+              "role": "A model, prompt or threshold change reruns acceptance before release.",
+              "breaks": "A model upgrade shifts scores and the escalation rate triples."
+            },
+            {
+              "name": "Risk framework",
+              "role": "NIST AI RMF's Govern, Map, Measure and Manage functions as a checklist for the above.",
+              "breaks": "Treated as a one-time document instead of ongoing duties."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Reviewers approve 99.8 percent in four seconds each",
+          "text": "Plot dwell time per item by reviewer and add the canary catch rate. A tight cluster under five seconds with missed canaries is rubber-stamping. Fix the setup before blaming the person: queue size, missing evidence on screen, and pay or targets per item."
+        },
+        {
+          "t": "check",
+          "q": "A teammate proposes dropping review because approval has been 99 percent for months. What should you check first?",
+          "options": [
+            "Whether the 1 percent of rejections were real errors",
+            "The canary catch rate and dwell time of the current reviewers",
+            "Whether the model's eval score has also stayed above 99 percent",
+            "Whether the review tool logs approvals correctly"
+          ],
+          "answer": 1,
+          "explain": "A high approval rate is ambiguous: excellent drafts or inattentive reviewers. Canaries and dwell time separate the two. If reviewers miss seeded errors, the 99 percent says nothing about draft quality and removing review removes nothing that worked."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Escalations pile up with nobody assigned",
+      "causes": [
+        "The assignment rule targets a group with nobody on shift",
+        "A new queue was created with no owner or routing"
+      ],
+      "look": "Created versus assigned per queue, and the assignment rule's target group and its schedule.",
+      "confirm": "One queue has a large created-minus-assigned gap while others do not.",
+      "fix": "Route to a staffed group, add an owner paged on queue age, and set honest reply times. Costs staff hours."
+    },
+    {
+      "symptom": "Reviewers approve 99.8 percent of items in four seconds each",
+      "causes": [
+        "Automation bias under high volume",
+        "The review screen hides the evidence",
+        "Targets reward items per hour"
+      ],
+      "look": "Dwell time per item by reviewer, and canary catch rates.",
+      "confirm": "Short dwell times coincide with missed canaries.",
+      "fix": "Show evidence beside the draft, cap queue size, seed canaries, sample instead of reviewing everything."
+    },
+    {
+      "symptom": "The agent acts outside its stated domain with no flag",
+      "causes": [
+        "Only the incoming request is checked, not tool arguments",
+        "A missing field is treated as passing"
+      ],
+      "look": "The action log for writes with no domain version or with arguments beyond the domain file.",
+      "confirm": "Rows exist, for example refunds over the cap with no approval.",
+      "fix": "Recheck at the tool boundary with a policy engine and fail closed on missing fields."
+    },
+    {
+      "symptom": "The handoff loses context and the customer repeats everything",
+      "causes": [
+        "Only a transcript link is passed, and the helpdesk view does not show it",
+        "Collected fields are not mapped to ticket fields"
+      ],
+      "look": "The ticket as the person sees it, compared with the agent's state at escalation.",
+      "confirm": "Facts present in the agent's state are missing from the ticket view.",
+      "fix": "Send a structured context packet with collected facts, reason and a do-not-ask list."
+    },
+    {
+      "symptom": "The escalation rate triples after a threshold change",
+      "causes": [
+        "Many scores sit between the old and new thresholds",
+        "The change was not tested on labeled data"
+      ],
+      "look": "The score distribution and the labeled threshold table.",
+      "confirm": "The labeled table predicts the new rate at the new threshold.",
+      "fix": "Pick the threshold from missed versus false handoffs and staffing, and ship it with the model version."
+    },
+    {
+      "symptom": "Escalation rate jumps after a model upgrade with the threshold unchanged",
+      "causes": [
+        "The new model's scores are distributed differently",
+        "Threshold was tuned for the old model"
+      ],
+      "look": "Score histograms for old and new model on the same labeled tickets.",
+      "confirm": "Accuracy is similar and the new scores sit lower overall.",
+      "fix": "Recalibrate the threshold for the new version; gate releases on escalation rate."
+    },
+    {
+      "symptom": "After approval, the agent creates a duplicate ticket or charge",
+      "causes": [
+        "The node reruns from its start on resume",
+        "A side effect sits before the interrupt"
+      ],
+      "look": "The node's code before the interrupt call, and the side-effect log around the resume time.",
+      "confirm": "Two records share a run id, one before the pause and one on resume.",
+      "fix": "Move side effects after the interrupt or make them idempotent with a key."
+    },
+    {
+      "symptom": "Customers get no reply after Relay escalates at night",
+      "causes": [
+        "Handoff message disabled or generic",
+        "No staffed queue overnight and no fallback"
+      ],
+      "look": "Escalation timestamps against staffing hours, and the handoff message configuration.",
+      "confirm": "Unanswered escalations cluster outside staffed hours.",
+      "fix": "State the reply time, collect details, and add staffing-aware boundary behavior to the domain."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Assist",
+      "def": "A level of autonomy where the system suggests or drafts and a person decides and acts."
+    },
+    {
+      "term": "Delegate",
+      "def": "A level where the system executes a bounded step a person assigned, and a person checks before or after."
+    },
+    {
+      "term": "Own",
+      "def": "A level where the system runs an ongoing task end to end, exceptions included, under a named human owner."
+    },
+    {
+      "term": "Operational design domain (ODD)",
+      "def": "The conditions a system is designed to operate in, borrowed from automated driving: requests, environments and limits."
+    },
+    {
+      "term": "Boundary behavior",
+      "def": "What the system does when a request falls outside its domain: no writes, an honest reply, a logged handoff."
+    },
+    {
+      "term": "Missed handoff",
+      "def": "A case that needed a person and was not escalated."
+    },
+    {
+      "term": "False handoff",
+      "def": "A case escalated to a person that the system could have handled correctly."
+    },
+    {
+      "term": "Context packet",
+      "def": "Structured data sent with an escalation: reason, collected facts, what was tried, a suggested action, and what not to ask again."
+    },
+    {
+      "term": "Automation bias",
+      "def": "The tendency to accept a machine's output without real checking, stronger when the machine is usually right."
+    },
+    {
+      "term": "Canary item",
+      "def": "A seeded item with a known error placed in a review queue to measure whether reviewers catch errors."
+    },
+    {
+      "term": "Acceptance criteria",
+      "def": "Measurable evidence, agreed before launch, that the system works within its domain, rechecked after every change."
+    },
+    {
+      "term": "Interrupt",
+      "def": "A pause in an agent graph that persists state and waits for a person to resume it with a decision."
+    }
+  ],
+  "apply": {
+    "title": "Set the autonomy level and domain for one agent you run",
+    "minutes": 20,
+    "steps": [
+      "List every tool your agent can call. For each, write cost of error, reversibility and verifiability, then the level: assist, delegate or own.",
+      "Write a ten-line operating domain for the agent: intents, limits, required conditions, out-of-scope cases and boundary behavior.",
+      "Search your logs or traces for the last week of actions and count any that fall outside what you just wrote.",
+      "Pick one escalation trigger your agent uses, label 50 past cases as needed a person or not, and count missed and false handoffs at the current threshold."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d56-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "autonomy-level"
+      ],
+      "diagnostic": true,
+      "q": "Which property of an action most argues for approval by a person before it runs, even when the model is usually right?",
+      "options": [
+        "The action happens many times a day",
+        "The action cannot be undone and its result is hard to check",
+        "The action uses a large and expensive model",
+        "The customer would like an instant answer"
+      ],
+      "answer": 1,
+      "explain": "When an action is irreversible and hard to verify, a rare error becomes permanent and may go unnoticed, so the check must come first. Frequency is the tempting answer, but high volume argues for sampling after the fact, not approval of each item.",
+      "why": [
+        "Frequency argues for sampling, not for approving each item.",
+        "",
+        "Model size changes cost, not the consequence of an error.",
+        "Customer impatience argues against approval, not for it."
+      ]
+    },
+    {
+      "id": "d56-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "escalation",
+        "queues"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "Escalation queues, last 24 hours",
+        "code": "queue            created  assigned  resolved  unassigned  age_p90\nstore-refunds         96        95        90           1     1h40\nrest-guest-msgs      158       157       150           1     0h40\nrest-refunds         131        22        19         109    19h30"
+      },
+      "q": "What is the most likely problem with rest-refunds?",
+      "options": [
+        "Relay escalates restaurant refunds far too often",
+        "Reviewers in that queue work too slowly",
+        "The assignment rule for that queue reaches no available staff",
+        "The dashboard double counts created tickets"
+      ],
+      "answer": 2,
+      "explain": "Created volume is in line with the other queues, so detection is not the issue. Almost nothing is assigned, and assignment happens before any reviewer works, so routing or staffing is broken. Over-escalation is tempting because 131 looks large, yet the same model sends similar volumes to queues that work.",
+      "why": [
+        "131 is comparable with other queues; the gap is in assignment, not creation.",
+        "Slow reviewers would show assigned items aging, not 109 unassigned.",
+        "",
+        "A counting bug would not explain a 19-hour age at p90."
+      ]
+    },
+    {
+      "id": "d56-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "review",
+        "automation-bias"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "Refund draft review, last 30 days",
+        "code": "reviewer  items  approved  median_s  canaries_caught\nr_ana       410     92.4%        38   9/10\nr_ben       388     95.1%        29   8/10\nr_cho      1260     99.8%         4   1/10"
+      },
+      "q": "What is the best next step?",
+      "options": [
+        "Remove r_cho from the rotation and keep everything else as it is",
+        "Raise r_cho's quota, since that reviewer is the most productive",
+        "Stop seeding canaries, since they slow the queue down",
+        "Rebalance the queue, cap items per reviewer, and show evidence on the review screen"
+      ],
+      "answer": 3,
+      "explain": "Four-second reviews with one canary in ten caught show items are not being read, and the cause is usually the setup: volume, screen design, targets. Removing one person leaves the conditions that produced the behavior, which is the tempting but shallow fix.",
+      "why": [
+        "The conditions that produced rubber-stamping stay in place for the next reviewer.",
+        "Throughput here is approval without reading, so more of it is worse.",
+        "Canaries are the only evidence of whether review catches errors.",
+        ""
+      ]
+    },
+    {
+      "id": "d56-q04",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "thresholds",
+        "escalation"
+      ],
+      "context": "Relay's escalation rate went from 7 percent to 21 percent overnight. The only change was a new version of the triage model; the escalation threshold stayed at 0.70. On the labeled set, the new model's accuracy is slightly higher than the old one's.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "The new model's scores are distributed lower, so more fall under an unchanged threshold",
+        "The new model is worse and correctly escalates more uncertain cases",
+        "Customers started asking for a person more often that day",
+        "The queue dashboard is counting each escalation three times"
+      ],
+      "answer": 0,
+      "explain": "Accuracy did not drop, so the model is not worse; its scores moved. A threshold is tuned for one model's score distribution and has to be recalibrated with each version. Blaming quality is tempting because the rate jumped, but the labels say otherwise.",
+      "why": [
+        "",
+        "The labeled set shows accuracy slightly up, not down.",
+        "A demand change would not line up exactly with a model release.",
+        "A counting bug would not depend on the model version."
+      ]
+    },
+    {
+      "id": "d56-q05",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "autonomy-level",
+        "review"
+      ],
+      "context": "Restaurant groups want Relay to refund delivery orders when food is missing. Most claims are under $40, they arrive by the hundreds each week, and refunds to cards can be reversed within a day if a mistake is found.",
+      "q": "Which design fits?",
+      "options": [
+        "Relay refunds within the cap alone, a sample is reviewed after, larger claims go for approval",
+        "Every refund is drafted and a manager approves it first",
+        "Relay refunds every claim of any amount without review",
+        "Relay declines refunds and directs guests to call the restaurant"
+      ],
+      "answer": 0,
+      "explain": "Small, frequent, reversible actions suit review after the fact on a sample, while larger ones keep approval before. Approving every refund is the tempting safe choice, but at hundreds a week it adds delay and invites rubber-stamping.",
+      "why": [
+        "",
+        "Approval of every small, reversible refund adds latency and breeds rubber stamps.",
+        "No cap and no review leaves large errors unbounded.",
+        "Refusing removes the value the restaurants asked for."
+      ]
+    },
+    {
+      "id": "d56-q06",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "handoff",
+        "escalation"
+      ],
+      "context": "Guests escalated by Relay complain that the staff member asks for the order number, the missing items and a photo again. Relay's trace shows it collected all three before escalating. The helpdesk ticket shows the conversation as a link to the transcript.",
+      "q": "What fixes the cause?",
+      "options": [
+        "Tell Relay to summarize more clearly before handing off",
+        "Train staff to open the transcript link first",
+        "Send the collected facts as structured ticket fields with a do-not-ask list",
+        "Escalate earlier so less information is collected"
+      ],
+      "answer": 2,
+      "explain": "The facts exist and do not reach the screen the person works from. Mapping them into ticket fields makes them visible without a click. Training staff to open the link is tempting and fragile, because a busy person will skip it.",
+      "why": [
+        "A better summary still sits behind the same unopened link.",
+        "Relies on every person opening a link under time pressure.",
+        "",
+        "Collecting less makes the repeat questions worse, not better."
+      ]
+    },
+    {
+      "id": "d56-q07",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "operating-domain"
+      ],
+      "q": "Which of these belong in Relay's operating domain for restaurant refunds? Select all that apply.",
+      "options": [
+        "The intents it handles, such as missing or wrong items",
+        "The largest refund it may issue alone",
+        "The requirement that the POS feed is less than 15 minutes old",
+        "The behavior when a request is out of scope",
+        "The parameter count of the triage model",
+        "The number of tokens in the system prompt"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "explain": "A domain states which requests, limits and environmental conditions the system is built for, and what happens at the edge. Model size and prompt length describe the implementation; they say nothing about where it may act."
+    },
+    {
+      "id": "d56-q08",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "operating-domain",
+        "rollout"
+      ],
+      "q": "Put the steps of widening an operating domain in order.",
+      "items": [
+        "Name the new slice and its acceptance thresholds",
+        "Label real examples from the out-of-domain log",
+        "Run the agent offline on them and score the results",
+        "Run it in shadow mode on live traffic without writes",
+        "Enable it at one location with review after every action",
+        "Update the domain file and its monitors for all locations"
+      ],
+      "explain": "Thresholds come first so data cannot move the goalposts. Offline evaluation is cheapest, shadow mode tests live conditions without risk, and a single location limits the blast radius before the domain is formally widened."
+    },
+    {
+      "id": "d56-q09",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "autonomy-level",
+        "review"
+      ],
+      "q": "Match each situation to the pattern it shows.",
+      "pairs": [
+        [
+          "Relay drafts a complaint reply; the manager sends it",
+          "Assist: the person decides and acts"
+        ],
+        [
+          "Relay refunds up to $40; a sample is reviewed later",
+          "Delegate with review after the action"
+        ],
+        [
+          "Relay keeps menus in sync and handles its own exceptions",
+          "Own, under a named process owner"
+        ],
+        [
+          "A catering request gets no writes and a handoff",
+          "Boundary behavior outside the domain"
+        ],
+        [
+          "A clinician signs a drafted note before it is filed",
+          "Professional verification in the record"
+        ]
+      ],
+      "explain": "The first three are levels of autonomy, set per action. The fourth is about where the system may act at all, and the fifth is about whose judgment makes the output authoritative."
+    },
+    {
+      "id": "d56-q10",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "acceptance",
+        "operating-handoff"
+      ],
+      "context": "A consulting team built Relay's restaurant refund automation as a pilot at two locations. They leave in two weeks, and the group wants to run it at all thirty locations.",
+      "q": "What must be in place before the handoff, and why?",
+      "rubric": [
+        "Acceptance evidence measured inside the stated domain: error, escalation and missed-handoff rates",
+        "Named owners for the process, the model and prompt, the domain file, and queue staffing",
+        "Monitors with paging: queue age, out-of-domain actions, reviewer dwell time and canaries",
+        "Change control that reruns acceptance after any model, prompt or threshold change",
+        "A staged rollout plan rather than thirty locations at once"
+      ],
+      "model": "Agree acceptance thresholds and show the pilot meets them inside the stated domain, including missed handoffs. Name owners for the refund process, the model and prompt, the domain file and queue staffing. Set monitors that page someone on queue age, out-of-domain actions and reviewer dwell time. Require acceptance reruns after any model or threshold change. Roll out in stages, because thirty locations bring new menus, staff and POS setups."
+    },
+    {
+      "id": "d56-q11",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "review",
+        "sampling"
+      ],
+      "q": "Which of these outputs needs review of every item, rather than a sample?",
+      "options": [
+        "Order-status answers that quote the order system",
+        "Menu descriptions rewritten for online listings",
+        "A drafted clinical note before it enters the patient record",
+        "Help-center answers with high claim-support scores"
+      ],
+      "answer": 2,
+      "explain": "A clinical note becomes authoritative documentation, and each one needs a clinician's sign-off for accuracy and omissions. The others are reversible or checkable in aggregate. High support scores are tempting as a reason to skip review, and they are already a sampling-friendly signal.",
+      "why": [
+        "Quoted from a system of record and cheap to correct; sampling suffices.",
+        "Reversible and low stakes; sampling suffices.",
+        "",
+        "Already backed by a measured support score; sampling suffices."
+      ]
+    },
+    {
+      "id": "d56-q12",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "operating-domain",
+        "policy"
+      ],
+      "artifact": {
+        "lang": "log",
+        "title": "Relay action log",
+        "code": "19:02:11 triage intent=order_food lang=en conf=0.91\n19:02:11 domain_check request ok (intent in scope)\n19:04:40 tool place_order location=harbor party_size=40 total=1860.00\n19:04:41 policy allow (rule: order_food)\n19:04:41 order 77310 created"
+      },
+      "q": "Which change prevents this class of incident?",
+      "options": [
+        "Retrain the triage model to label catering requests correctly",
+        "Add a sentence to the prompt saying catering is out of scope",
+        "Raise the triage confidence threshold to 0.95",
+        "Check the domain limits on tool arguments, such as party size, at the policy step"
+      ],
+      "answer": 3,
+      "explain": "The request passed the domain check on intent, and the out-of-domain fact, a party of 40, appeared only in the tool arguments. A rule at the tool boundary catches it whatever the classifier said. Retraining the classifier is tempting and still leaves any misclassified case free to act.",
+      "why": [
+        "Helps, but any future misclassification still reaches the tool unchecked.",
+        "A prompt line changes behavior on average and enforces nothing.",
+        "The classification had 0.91 confidence and was simply wrong; a higher bar would not catch confident errors.",
+        ""
+      ]
+    }
+  ],
+  "drills": [
+    {
+      "id": "d56-x1",
+      "title": "Escalations tripled after the triage upgrade",
+      "brief": "On Tuesday the team deployed a new version of the self-hosted triage model. By Wednesday morning, the online store's escalation rate had gone from 7 percent to 21 percent and the support lead is asking for a rollback. A teammate says the new model is plainly worse.",
+      "artifact": {
+        "lang": "text",
+        "title": "Escalations by reason, Monday vs Wednesday",
+        "code": "reason            monday  wednesday\ncustomer_request      18         19\npolicy_trigger        21         20\nout_of_domain         11         12\nlow_confidence        20        159\ntotal escalated       70        210\ntickets             1000       1000"
+      },
+      "steps": [
+        {
+          "q": "What does the breakdown tell you first?",
+          "options": [
+            "The new model mishandles every kind of ticket",
+            "Only the low-confidence trigger changed",
+            "Customers became more demanding on Wednesday",
+            "Out-of-domain traffic grew sharply"
+          ],
+          "answer": 1,
+          "explain": "Every other reason is flat, so the change is confined to the one trigger that reads the model's score. That narrows the question from \"is the model worse\" to \"did its scores move\".",
+          "reveal": "low_confidence went from 20 to 159 per 1,000 tickets. The others stayed within one or two."
+        },
+        {
+          "q": "What do you check next?",
+          "options": [
+            "Roll back the model now and investigate afterward",
+            "Lower the threshold until the rate is back at 7 percent",
+            "Read twenty escalated transcripts chosen at random",
+            "Compare old and new models on the same labeled tickets"
+          ],
+          "answer": 3,
+          "explain": "Labels separate a quality drop from a score shift, and the comparison is cheap with the eval harness. Lowering the threshold blindly may hide a real quality drop; rolling back loses the evidence.",
+          "reveal": "On 1,000 labeled tickets, accuracy is 91.2 percent for the old model and 91.6 percent for the new one. The median score fell from 0.86 to 0.74, much closer to the 0.70 threshold.",
+          "artifact": {
+            "lang": "text",
+            "title": "Labeled set comparison",
+            "code": "model     accuracy  median_score  share_below_0.70\nold         91.2%          0.86              2.1%\nnew         91.6%          0.74             16.2%"
+          }
+        },
+        {
+          "q": "What is the right fix?",
+          "options": [
+            "Roll back, since a 21 percent rate is unacceptable",
+            "Keep the new model and recalibrate its threshold on labels",
+            "Keep the new model and set the threshold to 0.50 to be safe",
+            "Use the model's self-reported confidence instead"
+          ],
+          "answer": 1,
+          "explain": "The model is no worse, and its scores need their own threshold. Picking it from the labeled table balances missed handoffs against staffing. A guessed 0.50 may swing too far and raise missed handoffs; self-reported confidence is less calibrated than the score you have.",
+          "reveal": "Recalibrated on the labeled set, a threshold of 0.62 gives an escalation rate of 7.5 percent, with fewer missed handoffs than the old model had at 0.70."
+        },
+        {
+          "q": "How do you stop this from recurring?",
+          "options": [
+            "Freeze the triage model version permanently",
+            "Ask the support lead to approve every deploy by hand",
+            "Version the threshold with the model and gate releases on it",
+            "Add an alert for escalation rates above 30 percent"
+          ],
+          "answer": 2,
+          "explain": "The threshold is part of the model's behavior and should be versioned and tested with it. A release gate on the labeled set would have shown 21 percent before deploy. An alert at 30 percent would never have fired."
+        }
+      ],
+      "debrief": "Root cause: a new triage model with similar accuracy produced lower scores, and the escalation threshold tuned for the old model was left unchanged. The obvious cause, a worse model, was wrong. The fix is to recalibrate per model version, ship the threshold with the model, and gate releases on escalation and missed-handoff rates measured on labeled tickets."
+    },
+    {
+      "id": "d56-x2",
+      "title": "Design review: letting Relay own menu and listing sync",
+      "brief": "Restaurant groups want Relay to keep menus, prices, hours and dish descriptions current on their website and delivery platforms, from the point-of-sale system. Managers currently do it by hand and listings are often wrong. Some changes are routine; some touch allergens or holiday hours.",
+      "steps": [
+        {
+          "q": "How do you set the level of autonomy?",
+          "options": [
+            "Own every change type, since all changes are reversible",
+            "Assist only, with a draft of every change for a manager",
+            "Set a level per change type, by risk and verifiability",
+            "Delegate every change type with approval before each one"
+          ],
+          "answer": 2,
+          "explain": "Change types differ in cost of error and verifiability. Prices copied from the POS are verifiable against it; allergen text can harm a guest before anyone notices. One level for all either wastes review or exposes guests.",
+          "reveal": "The team agrees: prices and hours from POS run alone with monitors, allergen and ingredient text needs manager approval, descriptions are sampled weekly."
+        },
+        {
+          "q": "The POS feed sometimes stalls for hours. What is the boundary behavior?",
+          "options": [
+            "Pause writes, keep listings as they are, alert the owner",
+            "Keep publishing changes from the last known POS data",
+            "Estimate today's prices from last week's pattern",
+            "Mark every menu item unavailable until the feed returns"
+          ],
+          "answer": 0,
+          "explain": "A stale feed takes the system out of its domain, so it should stop writing and tell someone. Marking everything unavailable is a write with large consequences, made on no new evidence.",
+          "reveal": "The domain file now requires feed age under 30 minutes, and a stall pages the location's operations owner."
+        },
+        {
+          "q": "Managers approve allergen edits. How do you keep that review real?",
+          "options": [
+            "Show old text, new text and recipe change; seed canaries",
+            "Have managers approve in a batch at the end of each week",
+            "Auto-approve when a manager has not answered in 24 hours",
+            "Auto-approve when the model reports very high confidence"
+          ],
+          "answer": 0,
+          "explain": "Reviewers catch errors when the evidence is on screen and when someone measures whether they catch them. Auto-approval on timeout or confidence turns approval-before into no approval.",
+          "reveal": "The review screen shows a diff and the recipe change. Two canaries a month go to each location, and catch rates are reported to the group."
+        },
+        {
+          "q": "What must exist before launch beyond the pilot locations?",
+          "options": [
+            "A launch announcement sent to every location manager",
+            "A written accuracy commitment from the model vendor",
+            "A larger model for writing the dish descriptions",
+            "Acceptance evidence, named owners, paging monitors, change rules"
+          ],
+          "answer": 3,
+          "explain": "Owning a task means someone owns it after launch: evidence that it works, people paged when it does not, and a rule that changes rerun acceptance."
+        }
+      ],
+      "debrief": "Owning the sync is safe only when each change type has its own level, the domain includes the health of the POS feed, approval for risky edits stays attentive, and named owners inherit the monitors. The general lesson: autonomy is a set of per-action decisions inside a stated domain, plus an operating handoff that keeps those decisions true after launch."
+    }
+  ],
+  "uses": [
+    {
+      "when": "An agent gains a new tool with real consequences, such as cancelling a booking or changing a price.",
+      "reach": "Score the tool on cost of error, reversibility and verifiability, and set assist, delegate or own for it alone.",
+      "why": "The level follows the action's risk, so one risky tool does not force review on everything else.",
+      "skip": "Read-only tools; they need permissions, not an autonomy level."
+    },
+    {
+      "when": "An agent handles common cases well and makes strange decisions on rare ones.",
+      "reach": "Write an operating domain with in-scope requests, limits, required conditions and boundary behavior, and check it at the tool boundary.",
+      "why": "Rare cases are often outside what the system was built for; naming the domain turns them into logged handoffs.",
+      "skip": "Prototypes with a single internal user who watches every run."
+    },
+    {
+      "when": "Customers complain that escalated conversations start over with a person.",
+      "reach": "A structured context packet mapped to ticket fields, with a do-not-ask list.",
+      "why": "The facts the agent collected become visible where the person works.",
+      "skip": "Channels where the person reads the full transcript in the same view anyway."
+    },
+    {
+      "when": "The escalation rate swings with every model or prompt change.",
+      "reach": "A labeled threshold table per model version and a release gate on escalation and missed-handoff rates.",
+      "why": "Thresholds belong to one score distribution, so they must be recalibrated and tested with it.",
+      "skip": "Escalation by fixed rules only, with no model score involved."
+    },
+    {
+      "when": "A team reviews every AI output and approval rates are near 100 percent.",
+      "reach": "Seed canaries, measure dwell time, show evidence on the review screen, and move reversible items to sampled review.",
+      "why": "Canaries tell you whether review catches errors, and sampling keeps reviewers attentive.",
+      "skip": "Outputs that need a professional signature by rule, such as clinical notes, where every item stays reviewed."
+    },
+    {
+      "when": "A vendor or internal pilot team is about to hand an AI workflow to operations.",
+      "reach": "Acceptance thresholds inside the domain, named owners, paging monitors and change control, organized with NIST AI RMF.",
+      "why": "After handoff, someone must own the evidence and be paged when it degrades.",
+      "skip": "Throwaway experiments that will be switched off after the pilot."
+    }
+  ],
+  "resources": [
+    {
+      "title": "AI Risk Management Framework",
+      "by": "NIST",
+      "kind": "spec",
+      "url": "https://www.nist.gov/itl/ai-risk-management-framework",
+      "why": "The Govern, Map, Measure and Manage functions and the generative AI profile. Use them as a checklist for owners and monitors, not as reading for its own sake."
+    },
+    {
+      "title": "Interrupts",
+      "by": "LangGraph documentation",
+      "kind": "docs",
+      "url": "https://docs.langchain.com/oss/python/langgraph/interrupts",
+      "why": "How an agent pauses for a person and resumes, including the rerun-on-resume rule that causes duplicate side effects."
+    },
+    {
+      "title": "Annotation Queues",
+      "by": "Langfuse documentation",
+      "kind": "docs",
+      "url": "https://langfuse.com/docs/evaluation/evaluation-methods/annotation-queues",
+      "why": "A concrete review queue on top of traces, with score definitions and assignment. Short."
+    },
+    {
+      "title": "Manage Fin AI Agent's escalation guidance and rules",
+      "by": "Intercom Fin help center",
+      "kind": "docs",
+      "url": "https://fin.ai/help/en/articles/13976161-manage-fin-ai-agent-s-escalation-guidance-and-rules",
+      "why": "A clear product example of separating when to escalate from where the case goes. Ten minutes."
+    },
+    {
+      "title": "J3016_202104 Taxonomy and Definitions for Terms Related to Driving Automation Systems for On-Road Motor Vehicles",
+      "by": "SAE International",
+      "kind": "spec",
+      "url": "https://saemobilus.sae.org/content/j3016_202104",
+      "why": "The source of the levels of driving automation and the operational design domain. The summary page is enough; the full standard is paid."
+    },
+    {
+      "title": "Message passing",
+      "by": "Temporal Python SDK documentation",
+      "kind": "docs",
+      "url": "https://docs.temporal.io/develop/python/message-passing",
+      "why": "Signals and updates, the mechanism a long-running workflow uses to wait for a human decision. Read the signals section."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-copilot-vs-agent",
+      "note": "Your three degrees of responsibility become a per-action score of cost, reversibility and verifiability."
+    },
+    {
+      "id": "concept-human-review",
+      "note": "You saved that review alone proves nothing; here you measure it with canaries and dwell time."
+    },
+    {
+      "id": "concept-service-escalation-policy",
+      "note": "The split between detecting and delivering now has a metric for each: missed handoffs, and created versus assigned."
+    },
+    {
+      "id": "concept-operational-design-domain",
+      "note": "You carry the driving idea into an agent's domain file, with environmental conditions and boundary behavior."
+    },
+    {
+      "id": "concept-workflow-ownership",
+      "note": "Owning a workflow, in operating terms, means a named owner, monitors and exceptions that reach someone."
+    },
+    {
+      "id": "concept-photo-to-claim-assessment",
+      "note": "An example of automating the draft: the estimate informs an adjuster who keeps the decision."
+    },
+    {
+      "id": "concept-ambient-clinical-documentation",
+      "note": "The case for reviewing every item, with the clinician's signature and edits stored as part of the record."
+    },
+    {
+      "id": "concept-teacher-in-the-loop",
+      "note": "Another draft-then-adapt design; the teacher's changes are the quality signal for the draft."
+    },
+    {
+      "id": "concept-ai-operating-model-handoff",
+      "note": "This day turns your acceptance and handoff checklist into owners, monitors and rerun-on-change rules."
+    }
+  ]
+}

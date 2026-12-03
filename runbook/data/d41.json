@@ -1,0 +1,1289 @@
+{
+  "id": "d41",
+  "day": 41,
+  "phase": "p8",
+  "title": "Retrieval in depth: hybrid search, fusion, reranking",
+  "tagline": "Past basic RAG: getting the right evidence into the top five, and only what the user is allowed to see.",
+  "minutes": 55,
+  "why": "Day 25 showed that most wrong RAG answers start with retrieval. This day covers the parts that decide whether the right passage reaches the model: which signals find it, how two ranked lists become one, what a reranker buys, how engine settings and filters silently drop results, and how permissions trim the list. Each of these fails without an error message, so you need to know the symptom and the measurement that exposes it.",
+  "objectives": [
+    "Name the query types that dense and keyword retrieval each miss, and say which signal serves each one.",
+    "Fuse two ranked lists with reciprocal rank fusion by hand and explain why weighted score fusion needs normalization.",
+    "Choose first-stage k, reranker depth and final context size from a recall table and a latency budget.",
+    "Diagnose a filtered vector query that returns too few results, and pick between filtering before and after the search.",
+    "Design permission trimming for a shared index and build a retrieval eval set that measures recall at k, reciprocal rank and nDCG."
+  ],
+  "lessons": [
+    {
+      "id": "d41-l1",
+      "title": "Why one retriever is not enough",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Dense retrieval and keyword retrieval fail on different questions. **Dense retrieval** embeds the query and the chunks and finds chunks with nearby vectors, so it matches meaning across different wording. **Keyword retrieval** scores chunks by the query's words, weighting rare words heavily, so it matches exact strings. Relay's customers send both kinds of question, often in the same message, which is why day 25 ended on hybrid search."
+        },
+        {
+          "t": "p",
+          "text": "Dense retrieval misses exact identifiers because an embedding model turns `40-118-B` into a handful of subword pieces and blends them into a vector about boots in general. The vector for `40-118-B` sits close to `40-118-A` and `40-120-B`, so the wrong product page often wins. Keyword retrieval misses paraphrase: 'my parcel never showed up' shares no words with an article titled 'Lost deliveries'."
+        },
+        {
+          "t": "compare",
+          "caption": "Query types and the signal that serves each",
+          "columns": [
+            "Query type",
+            "Example",
+            "Signal that finds it"
+          ],
+          "rows": [
+            [
+              "Exact identifier",
+              "`PAY-402`, `SKU 40-118-B`, order 90412",
+              "Keyword, or an exact-match field; dense blurs codes together"
+            ],
+            [
+              "Paraphrase",
+              "'my parcel never showed up'",
+              "Dense; keyword needs shared words"
+            ],
+            [
+              "Rare product or brand name",
+              "'Trailmaster Gore boots'",
+              "Both; keyword is precise, dense handles misspellings poorly too"
+            ],
+            [
+              "Constraint or negation",
+              "'returns for items that are not final sale'",
+              "Neither ranks it well; a reranker reads the constraint"
+            ],
+            [
+              "Long pasted email",
+              "A forwarded carrier notice with tracking text",
+              "Dense on a rewritten query; keyword drowns in boilerplate words"
+            ]
+          ],
+          "verdict": "Most real traffic mixes types, so run both signals and combine them. Route on query type only when one type clearly dominates a channel."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Retrieval log, ticket T-60214, dense only",
+          "code": "query=\"does SKU 40-118-B come in a wide fit?\"\nretriever=pgvector  k=5\nrank  score  chunk_id     title\n1     0.83   help-402#c1  40-118-A Trailmaster boot: sizes and fit\n2     0.82   help-118#c2  Boot sizing guide\n3     0.81   help-405#c1  40-120-B Trailmaster mid: sizes and fit\n4     0.79   help-118#c3  Wide and narrow fits explained\n5     0.78   help-402#c2  40-118-A Trailmaster boot: care\n\nexpected: help-401#c1  40-118-B Trailmaster wide: sizes and fit\nkeyword search for '40-118-B': help-401#c1 at rank 1",
+          "notes": [
+            "Every result is about the right kind of product. None is the right product. That is the signature of dense retrieval on an identifier.",
+            "Scores from 0.78 to 0.83 are tightly bunched, so a similarity threshold cannot separate the right page from its neighbors.",
+            "One keyword query confirms the page exists and is indexed. The miss is a retrieval signal problem, not an ingestion problem."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "An exact product code is never retrieved",
+          "text": "First search for the code with keyword search alone. If keyword finds it, add the keyword branch to the hybrid query. If keyword also misses, check the analyzer: in Postgres, `SELECT to_tsvector('english', 'SKU 40-118-B')` shows the tokens the index stores, and analyzers that split on hyphens or drop numbers break codes. Index identifiers in a separate exact-match field."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Dense, keyword or hybrid retrieval",
+          "options": [
+            {
+              "name": "Dense only",
+              "gain": [
+                "Handles paraphrase and other languages",
+                "One index, one query"
+              ],
+              "cost": [
+                "Misses codes, SKUs, rare names",
+                "Depends on the embedding model's domain fit"
+              ],
+              "choose": "Choose this when queries are conversational and contain almost no identifiers."
+            },
+            {
+              "name": "Keyword only",
+              "gain": [
+                "Exact and explainable matches",
+                "Cheap, mature engines such as Elasticsearch and OpenSearch with BM25"
+              ],
+              "cost": [
+                "Misses paraphrase",
+                "Needs synonyms and analyzers tuned per language"
+              ],
+              "choose": "Choose this for search over codes, logs or catalogs where users type the exact terms."
+            },
+            {
+              "name": "Hybrid, fused",
+              "gain": [
+                "Covers both failure modes",
+                "Usually the largest single recall gain"
+              ],
+              "cost": [
+                "Two indexes to keep fresh",
+                "A fusion step to tune and explain"
+              ],
+              "choose": "Choose this when traffic mixes identifiers and natural language, which is most support and product search."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "In a real stack, Relay runs pgvector for the dense branch and Postgres full-text search for the keyword branch, in the same database. Postgres ranks text matches with `ts_rank`, which is not BM25 but is good enough to generate candidates. Elasticsearch and OpenSearch use BM25 by default. Qdrant can run dense, sparse and full-text branches in one request, and Pinecone documents hybrid search by combining a ranking with a filter or fusing separate searches."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Picking an embedding model from a leaderboard alone",
+          "text": "MTEB ranks embedding models on public tasks, which makes it a fair shortlist. It does not contain your SKUs, your policy wording or your customers' phrasing. Run the shortlisted models on your own labeled queries before choosing, and expect the order to change."
+        },
+        {
+          "t": "check",
+          "q": "A customer writes 'charged twice, error PAY-402 on checkout, can I get one back?'. Which retrieval setup is most likely to put both the PAY-402 article and the duplicate-charge refund article in the top five?",
+          "options": [
+            "Dense retrieval with a larger embedding model",
+            "Keyword retrieval with a synonym list for refund words",
+            "Hybrid retrieval with both branches fused by rank",
+            "Dense retrieval with a higher similarity threshold"
+          ],
+          "answer": 2,
+          "explain": "The message mixes an exact code, which keyword retrieval finds, with a paraphrased refund request, which dense retrieval finds. Fusing both lists covers both halves. A larger embedding model still blurs the code, and synonyms never cover all paraphrases."
+        }
+      ]
+    },
+    {
+      "id": "d41-l2",
+      "title": "Fusion and reranking",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Hybrid retrieval returns two ranked lists, and the model needs one short list. **Fusion** merges the lists. A **reranker** then reads each candidate together with the query and reorders them by relevance. Together they form a two-stage design: a wide, cheap first stage for recall, then a narrow, expensive second stage for precision."
+        },
+        {
+          "t": "p",
+          "text": "**Reciprocal rank fusion** (RRF) ignores scores and uses positions. Each chunk gets 1 divided by (k plus its rank) from every list it appears in, and the sums decide the order. The constant k sets how much the top ranks dominate; Elasticsearch defaults it to 60, and Qdrant uses a much smaller default. **Weighted score fusion** normalizes each list's scores to a common range and adds them with weights. Qdrant offers both, calling its normalized method distribution-based score fusion."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Before fusion: two first-stage lists, query 'can I return 40-118-B boots if I wore them once?'",
+          "code": "relevant (labeled): help-401#c1, help-212#c5   (* below)\n\nrank  dense (pgvector)                  keyword (Postgres FTS)\n1     help-212#c3  returns: general     help-401#c1  40-118-B: final sale *\n2     help-212#c5  returns: worn items * help-401#c3  40-118-B: care\n3     help-305#c1  sale and clearance   help-212#c5  returns: worn items *\n4     help-212#c4  returns: how to      help-212#c3  returns: general\n5     help-118#c2  boot sizing          help-402#c1  40-118-A: final sale\n6     help-219#c2  final sale items     help-118#c2  boot sizing",
+          "notes": [
+            "Dense found the general returns rule and the worn-items rule but never the product page that says 40-118-B is final sale.",
+            "Keyword found the product page at rank 1 because `40-118-B` is a rare token, and also returned its care page, which is irrelevant."
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "After fusion (RRF, k = 60) and after reranking",
+          "code": "fused  chunk         from        RRF score\n1      help-212#c3   d1 + k4     1/61 + 1/64 = 0.03202\n2      help-212#c5 * d2 + k3     1/62 + 1/63 = 0.03200\n3      help-118#c2   d5 + k6     1/65 + 1/66 = 0.03054\n4      help-401#c1 * k1          1/61        = 0.01639\n5      help-401#c3   k2          1/62        = 0.01613\n6      help-305#c1   d3          1/63        = 0.01587\n7      help-212#c4   d4          1/64        = 0.01563\n8      help-402#c1   k5          1/65        = 0.01538\n9      help-219#c2   d6          1/66        = 0.01515\n\ncross-encoder over all 9, keep top 3 for the prompt\nfinal  chunk         rerank score\n1      help-401#c1 *     0.94\n2      help-212#c5 *     0.81\n3      help-219#c2       0.62",
+          "notes": [
+            "Chunks found by both branches rise. Boot sizing, which is irrelevant, reaches rank 3 only because it appeared low in both lists. RRF rewards agreement, not relevance.",
+            "Fusion lifts the final-sale product page into the top five, at rank 4. It would not reach a top-3 prompt on fusion alone.",
+            "The reranker reads the question and each chunk together and puts both relevant chunks first. Both labeled chunks reach the prompt."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Rank fusion or weighted score fusion",
+          "options": [
+            {
+              "name": "Reciprocal rank fusion",
+              "gain": [
+                "No score normalization needed",
+                "Robust when score scales differ or drift",
+                "One constant to tune"
+              ],
+              "cost": [
+                "Throws away how confident each branch was",
+                "Rewards chunks that appear in both lists even if weak"
+              ],
+              "choose": "Choose this as the default, especially when a reranker follows and fixes the order anyway."
+            },
+            {
+              "name": "Weighted score fusion",
+              "gain": [
+                "Keeps score strength, so a strong single-branch hit can win",
+                "Weights can favor one branch per channel"
+              ],
+              "cost": [
+                "Needs per-list normalization",
+                "Weights tuned on one query mix break on another",
+                "Raw scores on different scales let one branch dominate"
+              ],
+              "choose": "Choose this when you have a labeled set to tune weights on and no reranker after fusion."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Adding raw scores from two engines",
+          "text": "Cosine similarity lives between about -1 and 1 and text-match scores can run far higher, so a plain sum is decided by whichever engine has the bigger numbers. The symptom is a hybrid setup that behaves exactly like one of its branches. Normalize first, or fuse by rank."
+        },
+        {
+          "t": "p",
+          "text": "A **cross-encoder reranker** feeds the query and one chunk through a model together and outputs a relevance score. It reads the interaction between them, so it notices that 'not final sale' changes the meaning. It costs one model pass per candidate. Options include open models served yourself, such as those in Sentence Transformers, and hosted rerank APIs from providers such as Cohere and Pinecone."
+        },
+        {
+          "t": "flow",
+          "title": "Relay's retrieval path with budgets (illustrative)",
+          "steps": [
+            {
+              "actor": "API",
+              "label": "Rewrite the query",
+              "detail": "A small model turns a follow-up into a standalone question and extracts codes. Tens to a few hundred milliseconds.",
+              "fail": "Rewrite drops the order number, so every later stage searches for the wrong thing."
+            },
+            {
+              "actor": "Postgres",
+              "label": "Dense and keyword branches, k = 50 each",
+              "detail": "pgvector and full-text search run in parallel. Tens of milliseconds at Relay's size.",
+              "fail": "The relevant chunk ranks below 50 in both branches and is gone for good."
+            },
+            {
+              "actor": "API",
+              "label": "Fuse with RRF",
+              "detail": "Merge up to 100 candidates into one list. Under a millisecond.",
+              "fail": "Rarely the culprit; check it last."
+            },
+            {
+              "actor": "Reranker",
+              "label": "Score the top 50 fused",
+              "detail": "One cross-encoder pass per candidate, batched. Often the slowest retrieval step.",
+              "fail": "Timeouts under load; a fallback that skips reranking silently lowers quality."
+            },
+            {
+              "actor": "API",
+              "label": "Keep the top 5 for the prompt",
+              "detail": "Best chunk first, with chunk ids logged for every request.",
+              "fail": "Keeping 20 instead of 5 recreates the lost-in-the-middle failure from day 25."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Add a reranker or raise k",
+          "options": [
+            {
+              "name": "Raise k into the prompt",
+              "gain": [
+                "No new component",
+                "Recall in the prompt goes up"
+              ],
+              "cost": [
+                "More input tokens on every request",
+                "Relevant chunks land mid-context and get ignored"
+              ],
+              "choose": "Choose this only when the model reliably uses long contexts and cost per request is not a concern."
+            },
+            {
+              "name": "Wide first stage plus reranker",
+              "gain": [
+                "Recall from the wide stage, precision in a short prompt",
+                "Fewer tokens per request"
+              ],
+              "cost": [
+                "Added latency and a model to run or pay for",
+                "A new failure point under load"
+              ],
+              "choose": "Choose this when the right chunk is usually in the top 50 but often outside the top 5."
+            }
+          ]
+        },
+        {
+          "t": "check",
+          "q": "Relay's retrieval eval shows the labeled chunk is in the first-stage top 20 for 89 percent of queries, in the top 50 for 95 percent, and in the top 5 after reranking the top 20 for 87 percent. Where is the next gain most likely to come from?",
+          "options": [
+            "Keeping 20 reranked chunks in the prompt instead of 5",
+            "Feeding the top 50 into the reranker instead of the top 20",
+            "Replacing RRF with weighted score fusion",
+            "Switching to a larger generation model"
+          ],
+          "answer": 1,
+          "explain": "With only the top 20 reranked, the reranker can never surface the 6 percent of labeled chunks sitting at ranks 21 to 50. It already moves nearly everything it sees into the top 5, 87 percent against the 89 percent in its input. Widening its input is the cheap gain; stuffing 20 chunks into the prompt brings back lost-in-the-middle."
+        }
+      ]
+    },
+    {
+      "id": "d41-l3",
+      "title": "Vector engines and filters",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An approximate nearest neighbor index, introduced on day 25, trades a little recall for a lot of speed, and the trade is set by knobs that are easy to turn and hard to notice. Filters add a second trap: depending on where the filter runs, a query can return far fewer results than match. Both failures look like a normal, slightly worse search."
+        },
+        {
+          "t": "p",
+          "text": "For an HNSW index, the build settings decide how well connected the graph is, and a search setting decides how many candidates the search keeps while walking it. pgvector calls that search setting `hnsw.ef_search` and documents a default of 40. Quantization stores compressed vectors to save memory, and loses some recall unless the engine rescores the top candidates with full vectors. The only way to know what a setting costs is to compare against exact search on real queries."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "ANN recall against exact search, 500 logged Relay queries (illustrative)",
+          "code": "setting               overlap@10 with exact   p95 search ms\nef_search = 200              0.99                  21\nef_search = 100              0.98                  12\nef_search =  40              0.94                   6\nef_search =  20              0.86                   4\nef_search =  40 + binary\n  quantization, no rescore   0.81                   3\nef_search =  40 + binary\n  quantization, rescore 100  0.93                   5",
+          "notes": [
+            "Dropping from 100 to 20 saves 8 milliseconds and loses 12 points of overlap with exact search. At Relay's scale the saving is invisible to users and the loss is not.",
+            "Quantization without rescoring costs more recall than any ef_search change. Rescoring recovers most of it for 2 milliseconds.",
+            "Overlap with exact search measures the index, not relevance. Exact search can still return the wrong chunk; that is the labeled eval's job."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Recall fell after an index setting was changed for speed",
+          "text": "Run a fixed sample of logged queries with exact search, which in pgvector means running them without the index, and compare the top 10 with what the index returns at the old and new settings. Keep this check in the nightly job so the next 'small speedup' shows up as a number."
+        },
+        {
+          "t": "h",
+          "text": "Filtering before or after the search"
+        },
+        {
+          "t": "p",
+          "text": "Relay filters every search by locale and visibility. With **post-filtering**, the index returns its nearest candidates and the filter removes the ones that do not match. pgvector's documentation gives the arithmetic: if a filter matches 10 percent of rows and the search keeps 40 candidates, about 4 survive. With **pre-filtering**, the filter restricts the search to matching rows first, which keeps the count right but can make the index walk slower or fall back to a scan."
+        },
+        {
+          "t": "code",
+          "lang": "sql",
+          "title": "A German customer gets two results",
+          "code": "-- help-center chunks: 40,000; locale = 'de' AND visibility = 'public': 1,900 (4.75%)\nSET hnsw.ef_search = 40;\n\nSELECT chunk_id, title\nFROM help_chunks\nWHERE locale = 'de' AND visibility = 'public'\nORDER BY embedding <=> $1\nLIMIT 10;\n\n-- returned rows: 2\n-- 40 candidates from the index x 4.75% matching = about 1.9 expected survivors\n\n-- fixes, in order of effort:\n-- 1. raise ef_search for filtered queries, or enable iterative index scans\n-- 2. a partial HNSW index WHERE locale = 'de' AND visibility = 'public'\n-- 3. partition help_chunks by locale",
+          "notes": [
+            "Nothing errors. The query asks for 10 rows and gets 2, and the model answers from two weak chunks.",
+            "The expected survivor count is the candidate count times the share of rows that match. Small filtered slices are where this bites.",
+            "Newer pgvector releases add iterative index scans, which keep scanning until enough rows pass the filter or a limit is reached."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Filter before the search or after it",
+          "options": [
+            {
+              "name": "Filter after the search",
+              "gain": [
+                "Fast, uses the ANN index unchanged",
+                "Fine when the filter matches most rows"
+              ],
+              "cost": [
+                "Selective filters return too few rows",
+                "Recall depends on how many candidates the search keeps"
+              ],
+              "choose": "Choose this when filters are broad, such as excluding a small archived share."
+            },
+            {
+              "name": "Filter before or during the search",
+              "gain": [
+                "Correct result count for any filter",
+                "Required for tenant and permission filters"
+              ],
+              "cost": [
+                "Needs engine support or a partial index or partition",
+                "Can be slower for very selective filters"
+              ],
+              "choose": "Choose this for selective filters and for anything that enforces who may see what."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Dedicated engines build filtering into the index. Qdrant uses payload indexes on filtered fields, adds filter-aware links to its HNSW graph when those indexes exist before data is loaded, and estimates how selective a filter is to choose a strategy. Pinecone applies metadata filters to narrow candidates before ranking and recommends namespaces to isolate tenants. In pgvector, the tools are partial indexes, partitions and iterative scans."
+        },
+        {
+          "t": "compare",
+          "caption": "Where Relay's vectors could live",
+          "columns": [
+            "",
+            "pgvector in Postgres",
+            "Qdrant",
+            "Pinecone"
+          ],
+          "rows": [
+            [
+              "What it is",
+              "Extension to the database Relay already runs",
+              "Open-source vector engine, self-hosted or managed",
+              "Managed vector database service"
+            ],
+            [
+              "Filtering",
+              "SQL WHERE; after the index scan unless partial index, partition or iterative scan",
+              "Payload indexes with filter-aware HNSW",
+              "Metadata filters that narrow candidates before ranking"
+            ],
+            [
+              "Hybrid",
+              "Join with full-text search, fuse in SQL or app code",
+              "Dense, sparse and full-text branches fused with RRF or DBSF",
+              "Filter plus ranking, or client-side RRF over separate searches"
+            ],
+            [
+              "Tenancy",
+              "Partitions or separate tables per tenant",
+              "Tenant-keyed payload index or separate collections",
+              "Namespaces, stored separately"
+            ],
+            [
+              "Cost to operate",
+              "Same backups, permissions and transactions as the rest",
+              "A second system to run, sync and secure",
+              "No servers, but a second copy to sync"
+            ]
+          ],
+          "verdict": "At tens of thousands of chunks with filters and permissions living in Postgres, pgvector avoids a sync job and a stale permission copy. Move to a dedicated engine when index size, query rate or filtered hybrid search outgrow one database, and plan the sync and permission story first."
+        },
+        {
+          "t": "check",
+          "q": "Relay adds a B2B product where each business sees only its own documents. Fifty tenants share one HNSW index with a tenant filter. Small tenants report that search misses their documents while large tenants are fine. What is the most likely cause?",
+          "options": [
+            "Small tenants' documents are embedded with a different model",
+            "Post-filtering on a shared index leaves few candidates for small tenants",
+            "The reranker is biased toward large tenants' writing style",
+            "Small tenants write shorter queries than large tenants"
+          ],
+          "answer": 1,
+          "explain": "A small tenant's rows are a tiny share of the shared index, so almost none of the nearest candidates pass the tenant filter. Large tenants hold most rows, so their filters rarely bite. pgvector's documentation recommends partitions or separate tables for tenant isolation; Pinecone recommends namespaces."
+        }
+      ]
+    },
+    {
+      "id": "d41-l4",
+      "title": "Permissions, query rewriting, and measuring retrieval",
+      "minutes": 12,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Permission-trimmed retrieval** means search returns only chunks the requesting user may open. It has to happen inside retrieval, before anything reaches the model, because once text is in the prompt no instruction reliably keeps it out of the answer. Relay needs it as soon as the index holds more than public articles: internal playbooks, or B2B order documents shared within one customer's team."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Permissions applied at index time or at query time",
+          "options": [
+            {
+              "name": "Index time: ACL copied onto chunks",
+              "gain": [
+                "Fast filtered search in one query",
+                "Works with pre-filtering and partitions"
+              ],
+              "cost": [
+                "The copy goes stale when sharing changes",
+                "Revocations wait for the next sync"
+              ],
+              "choose": "Choose this for permissions that change rarely, such as public, internal and per-tenant visibility."
+            },
+            {
+              "name": "Query time: check each result live",
+              "gain": [
+                "Always matches the source system",
+                "Revocation is immediate"
+              ],
+              "cost": [
+                "An authorization call per candidate",
+                "Heavy trimming leaves too few results"
+              ],
+              "choose": "Choose this for fine-grained or fast-changing sharing, usually on top of an index-time tenant filter."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Why a customer saw a line from another team's invoice",
+          "code": "10:42:07 doc=inv-88231 owner=acct-551 acl_source=[team:551-ops, user:u-7310]\n10:42:07 sharing change: user:u-7310 removed from team:551-ops\n10:42:09 cdc event queued for index sync (lag p95 = 14 min)\n10:49:31 search user=u-7310 tenant=acct-551 query=\"last invoice total\"\n10:49:31 filter tenant=acct-551 AND acl && {user:u-7310, team:551-ops}\n10:49:31 hit inv-88231#c2 acl_index=[team:551-ops, user:u-7310]\n10:49:32 snippet returned: \"Invoice total: 1,240.00 ...\"\n10:49:33 user u-7310 opens inv-88231 -> 403 Forbidden\n10:56:12 index sync applied for inv-88231",
+          "notes": [
+            "The source system revoked access at 10:42. The index still carried the old ACL until 10:56, and the search at 10:49 trusted it.",
+            "The document link returned 403 while the snippet had already been shown. The two paths enforce permissions from different copies.",
+            "The fix is a live authorization check on each result before any text leaves retrieval, kept alongside the index-time tenant filter."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "A user sees a snippet from a document they cannot open",
+          "text": "Compare the ACL stored on the chunk with the source system's ACL at the time of the request, and check the sync lag. Also look for any cache or summary keyed by query alone instead of query and user. Then add a query-time check, such as Relay's OPA policy call, before snippets or chunks leave retrieval."
+        },
+        {
+          "t": "h",
+          "text": "Rewriting and expanding queries"
+        },
+        {
+          "t": "compare",
+          "caption": "Query rewriting techniques",
+          "columns": [
+            "Technique",
+            "Helps when",
+            "Risk"
+          ],
+          "rows": [
+            [
+              "Standalone rewrite",
+              "Follow-ups like 'what about sale items?'",
+              "Drops or invents details; log original and rewrite"
+            ],
+            [
+              "Multi-query expansion",
+              "Short or vague queries; generate a few variants and fuse",
+              "Several searches per question; variants drift off topic"
+            ],
+            [
+              "Hypothetical answer embedding",
+              "Questions phrased nothing like the articles",
+              "A wrong hypothetical answer retrieves wrong chunks confidently"
+            ],
+            [
+              "Filter extraction",
+              "'German return policy for boots' becomes locale and category filters",
+              "A wrongly extracted filter silently hides the right chunks"
+            ],
+            [
+              "Decomposition",
+              "Multi-part questions needing separate evidence",
+              "More latency; parts lose the context of the whole"
+            ]
+          ],
+          "verdict": "Start with a standalone rewrite and identifier extraction. Add expansion only where your eval shows short or vague queries missing, because every technique adds a model call and a new way to drift."
+        },
+        {
+          "t": "h",
+          "text": "Measuring retrieval"
+        },
+        {
+          "t": "p",
+          "text": "Day 25 introduced recall at k and reciprocal rank. **Recall at k** asks whether a relevant chunk is in the top k. **Reciprocal rank** is 1 divided by the position of the first relevant chunk, so rank 1 scores 1 and rank 4 scores 0.25, averaged as MRR. **nDCG** handles graded relevance, such as 'answers it' against 'related', and discounts relevant chunks that appear lower down. Use recall at the first-stage k to judge the first stage, and nDCG or MRR at the prompt cutoff to judge the final order."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Relay retrieval eval, 200 labeled queries, recall at 5",
+          "code": "                        identifier   natural     all        recall@5\n                        (60)         (140)       (200)\ndense                     21           119         140         70.0%\nkeyword                   54            84         138         69.0%\nhybrid RRF                55           122         177         88.5%\nhybrid RRF + rerank       57           126         183         91.5%\n\nceiling: hybrid RRF recall@50   59 / 131 / 190 = 95.0%\n\nby type, recall@5:  dense  35% identifier, 85% natural\n                    keyword 90% identifier, 60% natural",
+          "notes": [
+            "Dense and keyword look equal overall, 70 and 69 percent, and fail on completely different queries. The overall number hides that.",
+            "Hybrid fixes most misses on both types. The reranker adds 6 more queries by pulling chunks from ranks 6 to 50 into the top 5.",
+            "The reranker cannot exceed the 95 percent ceiling. The last 10 queries need better chunking, rewriting or a second index, not more reranking."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Build the eval set from logged queries, stratified by type: identifiers, paraphrases, multi-part, other languages. Label relevant passages by article and text, not chunk id, so re-chunking does not break labels. Add unanswerable queries, and permission cases where a user without access must get zero internal chunks. BEIR shows the same method across public datasets and why models that look good on one domain slip on another."
+        },
+        {
+          "t": "check",
+          "q": "For one query, the only relevant chunk is at rank 4 in the final list. What are its recall at 5 and its reciprocal rank?",
+          "options": [
+            "Recall at 5 is 1 and reciprocal rank is 0.25",
+            "Recall at 5 is 0.8 and reciprocal rank is 0.25",
+            "Recall at 5 is 1 and reciprocal rank is 4",
+            "Recall at 5 is 0.2 and reciprocal rank is 1"
+          ],
+          "answer": 0,
+          "explain": "The single relevant chunk is inside the top 5, so recall at 5 is 1. Reciprocal rank is 1 divided by 4. Confusing reciprocal rank with the rank itself gives 4, which is the most common slip."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "An exact product code or error code is never retrieved, though the page exists",
+      "causes": [
+        "Dense-only retrieval blurs identifiers together",
+        "The keyword analyzer splits or drops the code"
+      ],
+      "look": "Run the code through keyword search alone, and inspect the tokens the text analyzer produces for it.",
+      "confirm": "Keyword finds the page at the top while dense returns sibling products.",
+      "fix": "Add or repair the keyword branch, and index identifiers in an exact-match field. Costs a second index to keep fresh."
+    },
+    {
+      "symptom": "The right document sits at rank 30 and never reaches the model",
+      "causes": [
+        "First-stage k or reranker depth is smaller than its rank",
+        "The reranker only sees the top 20 fused"
+      ],
+      "look": "The retrieval log's full candidate list and the rank of the labeled chunk in each branch and after fusion.",
+      "confirm": "Raising reranker depth to 50 on the eval set lifts recall at 5.",
+      "fix": "Widen the first stage and the reranker input, keep the prompt short. Costs reranker latency per request."
+    },
+    {
+      "symptom": "A filtered query returns two results where hundreds match",
+      "causes": [
+        "Post-filtering after an ANN search with a selective filter",
+        "Search keeps too few candidates for the filter's share of rows"
+      ],
+      "look": "The filter's share of rows, the search candidate setting, and the query plan.",
+      "confirm": "The same query without the index, or with a much higher candidate setting, returns a full page.",
+      "fix": "Iterative scans, a partial index or partition, or an engine with filter-aware search."
+    },
+    {
+      "symptom": "A user sees a snippet from a document they cannot open",
+      "causes": [
+        "Index-time ACL copy is stale after a sharing change",
+        "A snippet or result cache is keyed without the user"
+      ],
+      "look": "Chunk ACL against the source ACL at request time, the sync lag, and cache keys.",
+      "confirm": "The source revoked access before the request and the index updated after it.",
+      "fix": "Add a query-time authorization check before text leaves retrieval; alert on ACL sync lag."
+    },
+    {
+      "symptom": "Recall fell after an index setting was changed for speed",
+      "causes": [
+        "Search candidate setting lowered",
+        "Quantization enabled without rescoring"
+      ],
+      "look": "Overlap with exact search on a fixed query sample, before and after the change.",
+      "confirm": "Overlap drops at the new setting and recovers when the old one is restored.",
+      "fix": "Restore or pick the setting from a recall-latency table; keep the overlap check in the nightly job."
+    },
+    {
+      "symptom": "Hybrid search behaves exactly like keyword search alone",
+      "causes": [
+        "Raw scores summed without normalization",
+        "Keyword weight set far above dense"
+      ],
+      "look": "The fusion code: whether it adds raw scores, and the score ranges from each branch.",
+      "confirm": "Final order matches the keyword list's order on most queries.",
+      "fix": "Fuse by rank, or normalize each list before weighting, and tune on a labeled set."
+    },
+    {
+      "symptom": "p95 latency doubled after adding a reranker, and some answers lost quality under load",
+      "causes": [
+        "Too many candidates reranked per query",
+        "A timeout fallback skips reranking silently"
+      ],
+      "look": "Reranker span duration and candidate count in traces, and how often the fallback path runs.",
+      "confirm": "Quality drops line up with fallback activations during traffic peaks.",
+      "fix": "Cap candidates, batch, scale the reranker, and count fallbacks as a metric."
+    },
+    {
+      "symptom": "Answers suddenly concern a different product than the customer asked about",
+      "causes": [
+        "Query rewrite dropped or changed the identifier",
+        "Filter extraction picked the wrong category"
+      ],
+      "look": "Original and rewritten query side by side in the retrieval log.",
+      "confirm": "Searching with the original query retrieves the right chunk.",
+      "fix": "Copy identifiers from the original verbatim; evaluate the rewriter on its own labeled set."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Dense retrieval",
+      "def": "Search that embeds queries and chunks as vectors and returns chunks with the nearest vectors. Good at meaning across wording, weak on exact identifiers."
+    },
+    {
+      "term": "Keyword retrieval",
+      "def": "Search that scores chunks by the query's terms, weighting rare terms more. BM25 is the standard scoring function. Good at exact strings, weak on paraphrase."
+    },
+    {
+      "term": "Hybrid retrieval",
+      "def": "Running dense and keyword search for the same query and combining their candidates into one list."
+    },
+    {
+      "term": "Reciprocal rank fusion",
+      "def": "Merging ranked lists by giving each item 1 divided by (k plus its rank) from each list and summing. Uses positions, not scores."
+    },
+    {
+      "term": "Weighted score fusion",
+      "def": "Merging lists by normalizing each list's scores to a common range and adding them with weights. Keeps score strength, needs tuning."
+    },
+    {
+      "term": "Cross-encoder reranker",
+      "def": "A model that reads the query and one candidate together and outputs a relevance score. More accurate than vector similarity, and costs a model pass per candidate."
+    },
+    {
+      "term": "ef_search",
+      "def": "The HNSW search setting for how many candidates are kept while walking the graph. Higher means better recall and slower queries."
+    },
+    {
+      "term": "Post-filtering",
+      "def": "Applying a metadata filter to the candidates an approximate search returned. Selective filters leave too few results."
+    },
+    {
+      "term": "Pre-filtering",
+      "def": "Restricting the search to rows that match the filter before or during the index walk, so the result count stays right."
+    },
+    {
+      "term": "Permission-trimmed retrieval",
+      "def": "Retrieval that returns only content the requesting user may open, enforced before any text reaches the model or the user."
+    },
+    {
+      "term": "Query rewriting",
+      "def": "Transforming a user's message before search: making it standalone, expanding it, extracting filters or splitting it into parts."
+    },
+    {
+      "term": "Recall at k",
+      "def": "The share of queries for which a relevant chunk appears in the top k results."
+    },
+    {
+      "term": "Reciprocal rank",
+      "def": "1 divided by the position of the first relevant result. Averaged over queries, it is mean reciprocal rank (MRR)."
+    },
+    {
+      "term": "nDCG",
+      "def": "Normalized discounted cumulative gain: a ranking score that supports graded relevance and counts relevant results less the lower they appear."
+    }
+  ],
+  "apply": {
+    "title": "Fuse two retrievers on your own corpus by hand",
+    "minutes": 20,
+    "steps": [
+      "Pick five real questions for a RAG or search feature in your project, including at least one with an exact identifier and one paraphrase. Note the passage that should answer each.",
+      "For each question, list the top 10 from your current retriever and the top 10 from a second signal: keyword search if you use vectors, or vectors if you use keywords.",
+      "Fuse the two lists with reciprocal rank fusion using k = 60 in a few lines of Python or a spreadsheet, and record the rank of the expected passage in each list and after fusion.",
+      "Compute recall at 5 and reciprocal rank for the single list and for the fused list, and write one sentence on which query types each signal missed."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d41-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "hybrid-retrieval",
+        "fusion"
+      ],
+      "diagnostic": true,
+      "q": "A search system combines a vector search list and a BM25 list by adding their raw scores. Results look identical to the BM25 list on almost every query. What is the most likely reason?",
+      "options": [
+        "The vector index is returning empty results",
+        "The BM25 scores are on a much larger scale than the vector similarities",
+        "The embedding model is too small for the domain",
+        "BM25 is more accurate than vector search on this corpus"
+      ],
+      "answer": 1,
+      "explain": "Cosine similarities sit near the range -1 to 1 while BM25 scores can be many times larger, so the sum is decided by BM25. Normalizing first or fusing by rank fixes it. Concluding that BM25 is simply better is the tempting mistake, since the vector list never had a chance to count.",
+      "why": [
+        "An empty vector list would show in the logs; with raw-score addition the vector results are present but outweighed.",
+        "",
+        "A weak embedding model would change the vector list, but it would still get swamped by the larger scores.",
+        "The fusion arithmetic, not relative accuracy, explains why one list always wins."
+      ]
+    },
+    {
+      "id": "d41-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "filtering",
+        "pgvector"
+      ],
+      "context": "Relay's help center has 40,000 chunks. Searches from Dutch customers filter on locale = 'nl', which matches 800 chunks. They often get one or two results.",
+      "artifact": {
+        "lang": "sql",
+        "code": "SET hnsw.ef_search = 40;\nSELECT chunk_id FROM help_chunks\nWHERE locale = 'nl' AND visibility = 'public'\nORDER BY embedding <=> $1 LIMIT 10;\n-- rows returned: 1"
+      },
+      "q": "What is the most likely cause?",
+      "options": [
+        "Dutch chunks were embedded with a different model",
+        "The Dutch articles are missing from the index",
+        "The HNSW index is corrupted and needs a rebuild",
+        "The filter is applied after an approximate search that keeps 40 candidates"
+      ],
+      "answer": 3,
+      "explain": "800 of 40,000 rows is 2 percent, so 40 candidates yield about 0.8 matching rows on average. The filter runs after the index scan. Missing articles is tempting, but a query without the index would return 10 Dutch rows and prove they are there.",
+      "why": [
+        "A model mismatch would return poor Dutch matches, not a single row.",
+        "The filter count shows 800 Dutch chunks exist; they are just not among the 40 nearest candidates.",
+        "Corruption would affect every locale, not mostly the small one.",
+        ""
+      ]
+    },
+    {
+      "id": "d41-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "reranking",
+        "recall-at-k"
+      ],
+      "context": "After a latency push, a teammate changed the reranker input from the top 50 fused candidates to the top 15. End-to-end answer accuracy fell from 86 to 79 percent. Recall at 50 of the first stage is unchanged.",
+      "q": "What explains the drop?",
+      "options": [
+        "Relevant chunks at fused ranks 16 to 50 can no longer reach the prompt",
+        "The reranker model got worse with the smaller batch size",
+        "The generation model is now seeing too many chunks",
+        "Fusion now returns fewer candidates from the keyword branch"
+      ],
+      "answer": 0,
+      "explain": "The reranker can only promote chunks it sees. Any relevant chunk fused at rank 16 or below now never reaches the top 5, even though the first stage still finds it. The model, the prompt size and fusion did not change.",
+      "why": [
+        "",
+        "Reranker scores do not depend on how many candidates are in the batch.",
+        "The prompt still holds the same number of chunks; only the reranker's input shrank.",
+        "Fusion output did not change; recall at 50 is the same."
+      ]
+    },
+    {
+      "id": "d41-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "vector-engine",
+        "pgvector"
+      ],
+      "context": "Relay's help center is about 40,000 chunks. Filters on locale and visibility, and permission data, live in Postgres. A teammate proposes moving vectors to a dedicated managed vector database.",
+      "q": "What is the strongest argument for staying on pgvector for now?",
+      "options": [
+        "pgvector always has higher recall than dedicated engines",
+        "Dedicated engines cannot filter by metadata",
+        "One database avoids a sync job and a second, stale copy of permissions",
+        "Managed services cannot run hybrid search"
+      ],
+      "answer": 2,
+      "explain": "At this size the main cost of a second system is keeping its data and permissions in step with Postgres. Dedicated engines filter and run hybrid search well, and recall depends on settings, not on the product name.",
+      "why": [
+        "Recall depends on index settings and filtering strategy, not on the product.",
+        "Qdrant and Pinecone both document metadata filtering.",
+        "",
+        "Qdrant and Pinecone both document hybrid search."
+      ]
+    },
+    {
+      "id": "d41-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "permissions",
+        "freshness"
+      ],
+      "context": "A B2B customer's user was removed from a team at 09:10. At 09:18 their search showed a snippet from a team document. Clicking it returned 403. The ACL sync to the search index has a p95 lag of 15 minutes.",
+      "q": "What is the best fix?",
+      "options": [
+        "Tell the model in the system prompt not to quote documents the user cannot open",
+        "Add a live authorization check on each result before snippets leave retrieval",
+        "Lower the reranker's score for team documents",
+        "Remove snippets from search results entirely"
+      ],
+      "answer": 1,
+      "explain": "The index-time ACL was correct but stale, so only a query-time check against the source of truth closes the window. A prompt instruction is a request the model can ignore, and the snippet here never passed through the model anyway.",
+      "why": [
+        "The snippet came from retrieval, not the model, and a prompt cannot enforce access.",
+        "",
+        "Ranking does not enforce access; a strong match still appears.",
+        "This hides the symptom and removes a useful feature while leaked chunks still reach the model."
+      ]
+    },
+    {
+      "id": "d41-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "reranking",
+        "context-size"
+      ],
+      "context": "Relay's labeled chunk is in the first-stage top 50 for 95 percent of queries but in the top 5 for only 72 percent. The prompt holds 5 chunks.",
+      "q": "Which change fits best?",
+      "options": [
+        "Put 20 chunks in the prompt instead of 5",
+        "Switch to a larger embedding model",
+        "Lower ef_search to cut latency and spend it elsewhere",
+        "Rerank the top 50 with a cross-encoder and keep the top 5"
+      ],
+      "answer": 3,
+      "explain": "The evidence is usually found but ranked too low, which is exactly what a reranker fixes. Raising the prompt to 20 chunks recovers some recall but costs tokens and buries chunks mid-context. A new embedding model targets a first-stage problem the numbers do not show.",
+      "why": [
+        "More chunks in the prompt costs tokens on every request and invites lost-in-the-middle errors.",
+        "The first stage already finds 95 percent; the gap is in ordering.",
+        "Lower ef_search reduces first-stage recall, the part that already works.",
+        ""
+      ]
+    },
+    {
+      "id": "d41-q07",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "query-rewriting",
+        "diagnosis"
+      ],
+      "artifact": {
+        "lang": "log",
+        "title": "Retrieval log, ticket T-61877",
+        "code": "original=\"and the 40-118-B in wide, same deal?\"\nrewritten=\"What is the return policy for Trailmaster wide boots?\"\nfilters={category: boots}\ntop1=help-212#c3 Returns: general policy\nanswer=\"Yes, you can return them within 14 days.\"\nexpected=help-401#c1 40-118-B: final sale, no returns"
+      },
+      "q": "Where did this go wrong?",
+      "options": [
+        "The keyword index does not contain the help-401 product page at all",
+        "The generation model read the final-sale chunk and ignored it",
+        "The rewrite dropped the product code, so keyword search had nothing exact to match",
+        "The category filter on boots excluded the 40-118-B product page"
+      ],
+      "answer": 2,
+      "explain": "The original message has the exact code and the rewrite replaced it with a description, so the rare token that keyword search depends on was gone. The final-sale chunk never reached the model. Rewriters should copy identifiers verbatim.",
+      "why": [
+        "Nothing suggests help-401 is missing; the query that would match it was never sent.",
+        "The final-sale chunk is not in the context, so the model had nothing to ignore.",
+        "",
+        "The product page is in the boots category, so the filter would keep it."
+      ]
+    },
+    {
+      "id": "d41-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "recall-at-k",
+        "ann-settings"
+      ],
+      "q": "Which of these changes can lower first-stage recall without raising any error? Select all that apply.",
+      "options": [
+        "Lowering the HNSW search candidate setting",
+        "Enabling quantization without rescoring",
+        "Adding a selective filter that is applied after the index scan",
+        "Shortening the system prompt",
+        "Switching the generation model",
+        "A query rewriter that drops identifiers"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        5
+      ],
+      "explain": "Index settings, quantization, post-filtering and lossy rewrites all change which chunks come back, and none of them fails loudly. The system prompt and the generation model act after retrieval, so they cannot change first-stage recall."
+    },
+    {
+      "id": "d41-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "hybrid-retrieval",
+        "reranking"
+      ],
+      "q": "Put the stages of Relay's retrieval path in order.",
+      "items": [
+        "Rewrite the message into a standalone query, keeping identifiers",
+        "Run dense and keyword branches with tenant and visibility filters",
+        "Fuse the two candidate lists with reciprocal rank fusion",
+        "Rerank the top fused candidates with a cross-encoder",
+        "Check each remaining result against live permissions",
+        "Place the top few chunks in the prompt, best first"
+      ],
+      "explain": "Filters that define the searchable set run inside the first stage. The live permission check runs on the short list just before any text leaves retrieval, which keeps it cheap. Prompt assembly comes last."
+    },
+    {
+      "id": "d41-q10",
+      "type": "match",
+      "level": 1,
+      "tags": [
+        "retrieval-metrics"
+      ],
+      "q": "Match each metric to the question it answers.",
+      "pairs": [
+        [
+          "Recall at 50",
+          "Did the first stage find a relevant chunk at all?"
+        ],
+        [
+          "Reciprocal rank",
+          "How high is the first relevant chunk?"
+        ],
+        [
+          "nDCG at 5",
+          "Are the most relevant chunks, by grade, near the top?"
+        ],
+        [
+          "Overlap with exact search",
+          "How much does the ANN index lose against brute force?"
+        ],
+        [
+          "Zero internal chunks for unentitled users",
+          "Does retrieval respect permissions?"
+        ]
+      ],
+      "explain": "Each metric isolates one part of the path. Recall at the first-stage k judges candidate generation, reciprocal rank and nDCG judge final order, overlap with exact search judges index settings, and permission cases judge trimming."
+    },
+    {
+      "id": "d41-q11",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "ann-settings",
+        "recall-at-k"
+      ],
+      "context": "Last Tuesday a teammate lowered `hnsw.ef_search` from 100 to 20 to cut p95 retrieval latency. Since then, the nightly retrieval eval's recall at 5 fell from 91 to 84 percent, and no errors appear anywhere.",
+      "q": "How do you confirm the cause, and how do you choose the setting going forward?",
+      "rubric": [
+        "Compares ANN results with exact search on a fixed sample of logged queries at both settings",
+        "Checks that the recall drop lines up with the setting change and not with a re-index or model change",
+        "Builds a small table of recall against latency for several settings",
+        "Picks the setting by a recall floor and a latency budget, not by latency alone",
+        "Keeps the overlap check in the nightly job so future changes show up"
+      ],
+      "model": "I would run a fixed sample of logged queries with exact search and with the index at 100 and at 20, and measure overlap of the top 10. If overlap drops at 20 and nothing else changed that day, the setting is the cause. Then I would build a short table of overlap and p95 latency for several settings, pick the lowest setting that keeps recall above an agreed floor within the latency budget, and add the overlap check to the nightly job."
+    },
+    {
+      "id": "d41-q12",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "permissions",
+        "tenancy"
+      ],
+      "context": "Relay's B2B product stores documents for 300 business accounts. Sharing inside an account changes several times a day. Across accounts, nothing is ever shared.",
+      "q": "Which permission design fits best?",
+      "options": [
+        "Index-time account filter, plus a live check of in-account sharing on each result",
+        "Query-time live checks on every candidate, with no account filter in the index",
+        "Index-time ACLs copied onto every chunk, refreshed by a nightly sync job",
+        "A separate embedding model and vector index for each business account"
+      ],
+      "answer": 0,
+      "explain": "Account boundaries never change, so an index-time filter or partition enforces them cheaply. In-account sharing changes often, so a live check on the short result list keeps it exact. Live checks alone waste most candidates on other accounts' documents.",
+      "why": [
+        "",
+        "Without an account filter, most candidates belong to other accounts and get trimmed, leaving too few results.",
+        "Nightly sync leaves revoked users seeing documents for up to a day.",
+        "Separate models add cost and do nothing for permissions."
+      ]
+    }
+  ],
+  "drills": [
+    {
+      "id": "d41-x1",
+      "title": "German customers get worse answers after the speedup",
+      "brief": "Since Wednesday, support leads report that Relay's German answers are vague and often say 'I could not find information about that'. English answers seem fine. On Wednesday the platform team shipped a 'retrieval speedup' and also re-indexed the help center to add a new visibility column. A teammate suspects the new German embedding text is broken.",
+      "artifact": {
+        "lang": "log",
+        "title": "Retrieval log, German ticket T-62040",
+        "code": "query=\"Kann ich Stiefel zurückgeben, die ich einmal getragen habe?\"\nfilters={locale: de, visibility: public}\nchunks_returned=2 requested=10\n1  help-de-212#c5  Rückgabe: getragene Artikel   0.71\n2  help-de-118#c2  Stiefelgrößen                 0.64"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Re-embed the German articles with a multilingual model",
+            "Run the same query without the vector index and count matching rows",
+            "Read the German help articles for quality",
+            "Roll back the re-index and the speedup together"
+          ],
+          "answer": 1,
+          "explain": "Ten were requested and two came back, which points at filtering or search depth, not embedding quality. Running without the index shows whether matching rows exist. Re-embedding assumes the conclusion, and rolling back both changes teaches you nothing about which one hurt.",
+          "reveal": "Without the index, the same filters return 1,900 German public chunks and a full page of 10 relevant results. The rows exist."
+        },
+        {
+          "q": "What did the speedup change?",
+          "options": [
+            "It replaced the embedding model used for German text",
+            "It removed the keyword branch from the hybrid query",
+            "It lowered ef_search and turned off the iterative scan for filtered queries",
+            "It cut the prompt from 5 chunks down to 2 to save tokens"
+          ],
+          "answer": 2,
+          "explain": "A filtered query returning far fewer rows than requested is the post-filtering signature, and it gets worse when the search keeps fewer candidates. The config diff shows exactly that. A new embedding model would lower quality without cutting the row count.",
+          "reveal": "German public chunks are 4.75 percent of the index. With 40 candidates, about 1.9 survive the filter on average, which matches the two rows in the log. English public chunks are about 60 percent, so English queries still fill the page.",
+          "artifact": {
+            "lang": "diff",
+            "code": "-SET hnsw.ef_search = 100;\n-SET hnsw.iterative_scan = relaxed_order;\n+SET hnsw.ef_search = 40;"
+          }
+        },
+        {
+          "q": "Which fix is most durable?",
+          "options": [
+            "Revert the diff exactly and treat the incident as closed",
+            "Raise LIMIT from 10 to 50 so that more German rows survive the filter",
+            "Restore the iterative scan for filtered queries and alert on rows returned per locale",
+            "Move German content into its own dedicated vector database"
+          ],
+          "answer": 2,
+          "explain": "Iterative scanning keeps searching until enough rows pass the filter, which fixes every small slice, and an alert on returned versus requested rows catches the next regression. Raising LIMIT does not change how many candidates the index walks. A separate database is a large change for a settings problem.",
+          "reveal": "With the iterative scan restored, German queries return 10 rows at a p95 of 9 milliseconds, against 6 with the speedup. English latency is unchanged."
+        },
+        {
+          "q": "The teammate still wants to check the new visibility column. Is that worth doing?",
+          "options": [
+            "No, the cause is found and fixed, so further checks waste time",
+            "Yes, count rows per locale and visibility before and after the re-index",
+            "Yes, re-embed every chunk in the index to be on the safe side",
+            "No, a new visibility column cannot change what retrieval returns"
+          ],
+          "answer": 1,
+          "explain": "The re-index shipped the same day, and a wrong default on the new column could hide chunks in a way the fix would mask. Counting rows per slice is cheap and closes the question. Re-embedding is expensive and unrelated.",
+          "reveal": "Counts match the source tables for every locale. The re-index was clean."
+        }
+      ],
+      "debrief": "Root cause: the speedup lowered the HNSW search setting and removed iterative scans, and filters run after the index scan, so small slices such as German public chunks returned one or two rows. Nothing errored. The fix restored iterative scans for filtered queries and added an alert on returned against requested rows per locale. The lesson: a filtered vector query that returns fewer rows than asked is almost always search depth against filter selectivity, and the arithmetic of candidates times match share predicts it."
+    },
+    {
+      "id": "d41-x2",
+      "title": "Design review: should Relay move to a dedicated vector engine?",
+      "brief": "Relay's team is weighing a dedicated vector engine. Today: about 40,000 help-center chunks in pgvector, hybrid with Postgres full-text search, RRF, a cross-encoder reranker. Planned: a B2B product with 300 accounts, each indexing its own documents, about 6 million chunks in total within a year, with in-account sharing that changes daily.",
+      "steps": [
+        {
+          "q": "What should the decision rest on first?",
+          "options": [
+            "Which engine tops a public vector benchmark",
+            "A retrieval eval and load test with Relay's own queries, filters and tenant mix",
+            "Which engine the team has heard most about",
+            "Whether the engine supports the current embedding model's dimension"
+          ],
+          "answer": 1,
+          "explain": "Filtered and tenant-heavy workloads behave very differently from benchmark setups, so only your own queries, filters and tenant sizes answer the question. Dimension support is a basic check every candidate passes.",
+          "reveal": "On a copy with 6 million synthetic-sized chunks across 300 tenants, the shared pgvector index meets latency, but small tenants' recall at 5 drops to 61 percent against 90 for large tenants."
+        },
+        {
+          "q": "What explains the small tenants' recall, and what fixes it in pgvector?",
+          "options": [
+            "Their documents are shorter; fix with larger chunks",
+            "Post-filtering on a shared index; fix with list partitioning by account",
+            "The reranker prefers large tenants; fix by retraining it",
+            "HNSW cannot handle 6 million rows; fix by switching to exact search"
+          ],
+          "answer": 1,
+          "explain": "A small tenant's rows are a sliver of a shared index, so filtering after the scan leaves almost nothing. pgvector's documentation recommends list partitioning or separate tables for tenant isolation. Exact search over 6 million rows would be far too slow.",
+          "reveal": "With list partitioning by account, small-tenant recall at 5 rises to 88 percent. Operating 300 partitions adds migration and monitoring work the team estimates at a few days."
+        },
+        {
+          "q": "How should in-account sharing be enforced?",
+          "options": [
+            "Copy ACLs onto every chunk and refresh them with a nightly sync",
+            "Rely on the system prompt to keep restricted content out of answers",
+            "Account partition at index time, plus a live check on the reranked short list",
+            "Build a separate vector index for every individual user in each account"
+          ],
+          "answer": 2,
+          "explain": "The account boundary never changes, so the partition enforces it. Sharing changes daily, so only a live check against the source keeps revocations immediate. A nightly copy leaves revoked users with access for up to a day, and per-user indexes multiply storage.",
+          "reveal": "A live OPA check on the top 20 reranked results adds about 15 milliseconds at p95."
+        },
+        {
+          "q": "Given these results, what do you recommend?",
+          "options": [
+            "Migrate everything to a dedicated engine now, before the B2B launch",
+            "Stay on pgvector with partitions and live checks, and write down triggers for moving",
+            "Stay on pgvector with one shared index, since latency already meets the target",
+            "Run pgvector and a dedicated engine in parallel indefinitely and compare"
+          ],
+          "answer": 1,
+          "explain": "pgvector with partitions meets recall and latency at the planned size and keeps permissions in one place. Writing down the triggers, such as index size beyond what one database handles or filtered hybrid latency over budget, turns 'maybe later' into a measured decision. Running two engines doubles sync and permission work.",
+          "reveal": "The team records triggers: p95 retrieval over 150 milliseconds at peak, index growth beyond one database's comfortable memory, or a need for features Postgres lacks. Each is checked monthly."
+        }
+      ],
+      "debrief": "Outcome: Relay stays on pgvector, partitions by account, enforces in-account sharing with a live check on the short list, and writes down the triggers for moving to a dedicated engine such as Qdrant or Pinecone. The deciding evidence was a load test with Relay's own tenant mix, which exposed the post-filtering recall loss for small tenants. The lesson: choose a vector engine by testing your filters and tenancy, and count the sync and permission copy as part of the cost of any second system."
+    }
+  ],
+  "uses": [
+    {
+      "when": "Customers paste order numbers, SKUs or error codes and the assistant answers about a sibling product.",
+      "reach": "Add a keyword branch, fuse with reciprocal rank fusion, and index identifiers in an exact-match field.",
+      "why": "Rare tokens dominate keyword scores, while embeddings blur similar codes together.",
+      "skip": "Purely conversational traffic with no identifiers, where dense retrieval alone already meets your recall target."
+    },
+    {
+      "when": "The right passage is usually somewhere in the top 50 but often outside the top 5 the model sees.",
+      "reach": "Rerank the top 50 with a cross-encoder, self-hosted or as a hosted API, and keep a short prompt.",
+      "why": "A reranker reads query and passage together, so it promotes passages that answer the question rather than merely resemble it.",
+      "skip": "When the passage is missing from the top 50 too; fix the first stage, since a reranker cannot add what it never sees."
+    },
+    {
+      "when": "Searches with a narrow filter, such as one locale or one small tenant, return a handful of results.",
+      "reach": "Filter before or during the search: iterative scans, partial indexes or partitions in pgvector, or an engine with filter-aware search.",
+      "why": "Filtering after an approximate search keeps only the share of candidates that match, which is tiny for selective filters.",
+      "skip": "Broad filters that match most rows, where post-filtering loses almost nothing."
+    },
+    {
+      "when": "One index serves many business customers whose documents must never mix.",
+      "reach": "Partition or namespace by tenant at index time, and check fine-grained sharing live on the short result list.",
+      "why": "Tenant boundaries are static and cheap to enforce in the index; sharing inside a tenant changes and needs the source of truth.",
+      "skip": "A single-tenant internal tool with one visibility level; a plain filter is enough."
+    },
+    {
+      "when": "Someone wants to cut retrieval latency by changing index settings or turning on quantization.",
+      "reach": "Measure overlap with exact search and labeled recall at several settings, and pick by a recall floor within a latency budget.",
+      "why": "These settings trade recall silently, and only a comparison against exact search shows the cost.",
+      "skip": "Small corpora where exact search is already fast enough; drop the index instead."
+    },
+    {
+      "when": "Follow-up questions and vague queries retrieve noise.",
+      "reach": "Rewrite into a standalone query that copies identifiers verbatim, and log original and rewrite side by side.",
+      "why": "The search sees a complete question, and the log shows when the rewrite changed the meaning.",
+      "skip": "Single-shot search boxes where users already type complete, specific queries."
+    },
+    {
+      "when": "Your team argues about whether a retrieval change helped.",
+      "reach": "Keep a labeled retrieval eval stratified by query type, reporting recall at the first-stage k and nDCG or MRR at the prompt cutoff.",
+      "why": "Separate numbers for finding and ordering show which stage a change actually moved.",
+      "skip": "Early prototypes with a few dozen documents, where reading the results for twenty queries is faster."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Hybrid Queries",
+      "by": "Qdrant documentation",
+      "kind": "docs",
+      "url": "https://qdrant.tech/documentation/search/hybrid-queries/",
+      "why": "Clear explanations of RRF and distribution-based score fusion and of multi-stage queries with a rerank step. Read the fusion sections even if you never use Qdrant."
+    },
+    {
+      "title": "Indexing",
+      "by": "Qdrant documentation",
+      "kind": "docs",
+      "url": "https://qdrant.tech/documentation/manage-data/indexing/",
+      "why": "The payload index and filterable HNSW sections explain why filtered vector search needs more than a vector index, and why index order at load time matters."
+    },
+    {
+      "title": "Implement multitenancy",
+      "by": "Pinecone documentation",
+      "kind": "docs",
+      "url": "https://docs.pinecone.io/guides/index-data/implement-multitenancy",
+      "why": "A worked guide to isolating tenants with namespaces and the cost and isolation trade against metadata filtering. Useful for any engine's tenancy design."
+    },
+    {
+      "title": "Reciprocal rank fusion",
+      "by": "Elasticsearch Reference",
+      "kind": "docs",
+      "url": "https://www.elastic.co/docs/reference/elasticsearch/rest-apis/reciprocal-rank-fusion",
+      "why": "The RRF formula, the rank constant and the window size in one short page. Read it to understand the two knobs every RRF implementation has."
+    },
+    {
+      "title": "Retrieve & Re-Rank",
+      "by": "Sentence Transformers documentation",
+      "kind": "docs",
+      "url": "https://sbert.net/examples/sentence_transformer/applications/retrieve_rerank/README.html",
+      "why": "The two-stage pattern explained by the library that ships many open cross-encoders, with why a bi-encoder retrieves and a cross-encoder reranks. Fifteen minutes."
+    },
+    {
+      "title": "BEIR: A Heterogenous Benchmark for Zero-shot Evaluation of Information Retrieval Models",
+      "by": "Thakur and others",
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/2104.08663",
+      "why": "Shows across many domains that BM25 stays a strong baseline and that rerankers add the most. Read the abstract and results tables to calibrate what to expect from your own eval."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-hybrid-retrieval",
+      "note": "Your entry says fusion cannot rescue a missing candidate; the recall-at-50 ceiling in this day's table puts a number on that limit."
+    },
+    {
+      "id": "concept-reranking",
+      "note": "This day sizes the reranker: how deep its input should be, what it costs in latency, and how to tell it is starved."
+    },
+    {
+      "id": "concept-embeddings",
+      "note": "You see the specific weakness that matters most in support search, identifiers blurred together, and the keyword branch that covers it."
+    },
+    {
+      "id": "concept-vector-database",
+      "note": "This day turns your entry into settings and failure modes: candidate depth, quantization, and filters that drop results."
+    },
+    {
+      "id": "concept-rag",
+      "note": "Day 25 covered the pipeline; this day deepens the retrieval half, where most of the debugging happens."
+    },
+    {
+      "id": "concept-permission-trimmed-retrieval",
+      "note": "You get the index-time and query-time designs, and the stale-ACL incident that shows why most systems need both."
+    },
+    {
+      "id": "product-qdrant-engine",
+      "note": "This day shows what its fusion and filter-aware indexing actually change, so you can judge when it earns a second system."
+    },
+    {
+      "id": "company-pinecone",
+      "note": "Namespaces and pre-ranking filters are the parts of its offering this day uses, in the tenancy decision."
+    },
+    {
+      "id": "retrieval-memory",
+      "note": "Your funnel model is the spine of this day; each stage now has a metric and a failure you can recognize."
+    },
+    {
+      "id": "concept-context-budget",
+      "note": "Reranking to a short prompt is how this day spends the context budget on evidence instead of padding."
+    }
+  ]
+}

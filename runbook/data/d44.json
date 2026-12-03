@@ -1,0 +1,1240 @@
+{
+  "id": "d44",
+  "day": 44,
+  "phase": "p8",
+  "title": "Adapting a model: fine-tuning, LoRA, preferences, distillation",
+  "tagline": "When prompting is not enough: the tuning methods, what each one needs, and how to tell it worked.",
+  "minutes": 56,
+  "why": "Sooner or later someone proposes fine-tuning to fix a quality problem, and the person who tests and evaluates is the one who has to say whether it worked. Most tuning failures are visible before launch: an eval loss that turns upward, a slice that got worse, a fresh test set that erases the gain. This day is a decision guide: when tuning is the right move, which method, what data it needs, and what evidence to demand.",
+  "objectives": [
+    "Decide whether a problem calls for prompting, retrieval or tuning, and say what tuning cannot fix",
+    "Choose between full fine-tuning and a LoRA adapter, and between hosted tuning and your own run",
+    "Read a training log and pick the checkpoint to ship, or say why none should ship",
+    "Pick supervised tuning or preference optimization for a goal, and say where the pairs come from",
+    "Plan a distillation with a slice-level before-and-after eval, a fresh test set and a rollback route"
+  ],
+  "lessons": [
+    {
+      "id": "d44-l1",
+      "title": "Decide whether to tune at all",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Fine-tuning** continues training an existing model on your own examples so that its weights, not its prompt, carry a behavior. Day 23 placed it in the pipeline that makes a model. Here the question is practical: when is it the right fix for a problem you have, and when is it an expensive way to avoid writing a better prompt or adding retrieval?"
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "**Prompt**: state the task, the format and the constraints clearly. Measure on your eval set.",
+            "**Examples**: add a handful of worked examples to the prompt. Measure again.",
+            "**Retrieval or tools**: if answers need facts, fetch them at request time, as on day 25.",
+            "**Tuning**: only when the rungs above plateau on a behavior, or when you need the same behavior from a smaller, cheaper model."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Every rung needs the same eval set, so you can see which one moved the number. Google's tuning documentation recommends starting with prompting, and OpenAI's model optimization guide recommends building evals to set a baseline first. Without a baseline score from the best prompt, a tuned model's improvement has nothing to be measured against."
+        },
+        {
+          "t": "compare",
+          "caption": "What tuning fixes and what it does not",
+          "columns": [
+            "",
+            "Prompting and retrieval",
+            "Fine-tuning"
+          ],
+          "rows": [
+            [
+              "Strict output format or schema",
+              "Usually enough; structured output modes help",
+              "Fixes the last few percent of breaks"
+            ],
+            [
+              "Tone and style",
+              "Works, but long style guides cost tokens on every call",
+              "Bakes the style in, shortening the prompt"
+            ],
+            [
+              "A narrow skill, such as your own triage labels",
+              "Plateaus when labels are subtle",
+              "Good fit with a few thousand labeled examples"
+            ],
+            [
+              "Same quality from a smaller, cheaper model",
+              "Small models often fall short on prompts alone",
+              "Distillation, in lesson four"
+            ],
+            [
+              "Facts that change: policies, prices, stock",
+              "Fetch them each time; updates are instant",
+              "Poor fit: stale after the next change, and hard to remove"
+            ]
+          ],
+          "verdict": "Tune for how the model behaves; retrieve what it needs to know."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Prompting or retrieval versus fine-tuning",
+          "options": [
+            {
+              "name": "Prompting and retrieval",
+              "gain": [
+                "Change ships in minutes and rolls back as fast",
+                "Works with any hosted model, including the next one",
+                "Facts stay current"
+              ],
+              "cost": [
+                "Long prompts cost tokens on every call",
+                "Plateaus on subtle or narrow behaviors"
+              ],
+              "choose": "Choose this first, always, and stay here while the eval keeps improving."
+            },
+            {
+              "name": "Fine-tuning",
+              "gain": [
+                "Consistent behavior with a short prompt",
+                "Lets a smaller model take over a narrow task"
+              ],
+              "cost": [
+                "Needs clean labeled data and an eval to trust",
+                "A training pipeline to rerun when the base model changes",
+                "Can degrade skills you did not test"
+              ],
+              "choose": "Choose this when a behavior plateaus under good prompting, or when cost and latency push a narrow task to a small model."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "The data is most of the work. Plan for a few hundred to a few thousand clean examples of the exact behavior, written in the same format the model will see in production. Hold out an eval set split by slice, such as ticket category, and keep a second test set from a later time period. Labels need the agreement checks from day 40, and personal data should be removed before anything leaves your systems."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Tuning in facts that will change",
+          "text": "A team tunes Relay on hundreds of answers about a 30-day return window. Next quarter the window becomes 14 days. The tuned model can keep saying 30, confidently, even when the new policy is retrieved into its context, because the old answer is now its habit. Policies belong in retrieval, where an edit takes effect on the next request."
+        },
+        {
+          "t": "check",
+          "q": "Which Relay problem is the best fit for fine-tuning?",
+          "options": [
+            "Answers quote last quarter's shipping rates",
+            "Triage labels from the 8B model plateau at 74 percent under every prompt tried",
+            "The agent does not know about a product launched yesterday",
+            "Replies cite help articles that were deleted"
+          ],
+          "answer": 1,
+          "explain": "A narrow labeling skill that plateaus under good prompting is what tuning fixes. The other three are about current facts, which retrieval and tools fix immediately and tuning would freeze into the weights."
+        },
+        {
+          "t": "reveal",
+          "prompt": "A colleague says 'the base model got 74 percent, the tuned one gets 89 percent, so tuning worked'. What do you ask before agreeing?",
+          "answer": "Whether 74 percent came from the best prompt you can write or a bare one, whether the eval set is separate from the training data with no near-duplicates, how each slice moved and not just the average, and whether a regression suite of general tasks held steady. Without those, 89 percent may be leakage or a better prompt in disguise."
+        }
+      ]
+    },
+    {
+      "id": "d44-l2",
+      "title": "Supervised fine-tuning and LoRA",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Supervised fine-tuning** (SFT) learns from demonstrations: each example is an input paired with the output you want. The model is trained to make that output more likely. In TRL's SFT trainer, a prompt-completion dataset computes the loss on the completion only by default, so the model learns to produce answers rather than to imitate your prompts."
+        },
+        {
+          "t": "p",
+          "text": "**LoRA**, low-rank adaptation, freezes the base weights and trains a small set of added matrices, the **adapter**. Hugging Face's PEFT library implements it, and the adapter can be kept separate or merged into the base. Because the base never changes, one base model can carry several adapters for different tasks. Full fine-tuning updates every weight instead."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Full fine-tune or LoRA adapter",
+          "options": [
+            {
+              "name": "Full fine-tune",
+              "gain": [
+                "Most capacity for large behavior changes",
+                "One self-contained set of weights to serve"
+              ],
+              "cost": [
+                "Needs far more GPU memory to train",
+                "A full copy of the model per variant",
+                "More room to overwrite general skills"
+              ],
+              "choose": "Choose this when the change is large, such as a new language or domain, and you can afford a separate model per variant."
+            },
+            {
+              "name": "LoRA adapter",
+              "gain": [
+                "Trains on modest hardware, often one GPU for an 8B model",
+                "Small files, many adapters on one base",
+                "Base stays intact for rollback"
+              ],
+              "cost": [
+                "Less capacity for big shifts",
+                "Tied to the exact base revision it was trained on"
+              ],
+              "choose": "Choose this as the default for narrow tasks, format and tone, especially when several variants share one served base."
+            }
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Settings you will be asked about",
+          "columns": [
+            "",
+            "What it controls",
+            "Too low",
+            "Too high"
+          ],
+          "rows": [
+            [
+              "Learning rate",
+              "Size of each update",
+              "Loss barely moves",
+              "Loss spikes, general skills degrade"
+            ],
+            [
+              "Epochs",
+              "Passes over the training data",
+              "Behavior not learned yet",
+              "Eval loss rises, phrases memorized"
+            ],
+            [
+              "LoRA rank `r`",
+              "Capacity of the adapter",
+              "Plateaus below the target",
+              "More memory, more room to overfit"
+            ],
+            [
+              "Max sequence length",
+              "Longest example kept, the rest truncated",
+              "Long tickets cut off, endings never learned",
+              "Memory use and step time rise"
+            ]
+          ],
+          "verdict": "Change one setting at a time and compare eval loss and slice scores, not training loss."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "LoRA SFT on the 8B triage model: 3,200 examples, batch 16",
+          "code": "step  epoch  train_loss  eval_loss  eval_label_acc\n 100   0.5     1.21        1.15        0.81\n 200   1.0     0.88        0.92        0.87\n 300   1.5     0.71        0.86        0.89\n 400   2.0     0.58        0.85        0.90\n 500   2.5     0.41        0.90        0.89\n 600   3.0     0.27        1.01        0.87\n 700   3.5     0.16        1.18        0.85\n 800   4.0     0.09        1.37        0.84\nsaved: checkpoint-400 ... checkpoint-800  final=checkpoint-800",
+          "notes": [
+            "200 steps per epoch: 3,200 examples divided by a batch of 16.",
+            "Eval loss is lowest at step 400 and label accuracy peaks there too.",
+            "After step 400, training loss keeps falling while eval loss rises: the model is memorizing the training set.",
+            "The job saved the last checkpoint as final. Ship checkpoint-400, or rerun with two epochs."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Reading an overfit run",
+          "text": "Put train and eval loss on one chart. When they part, with train falling and eval rising, the checkpoints after the split are memorizing. Confirm by sampling outputs from a late checkpoint on eval inputs: memorized runs repeat exact phrases from training examples, such as a stock greeting that appeared in a third of them."
+        },
+        {
+          "t": "p",
+          "text": "You can tune through a hosted service or run training yourself. Together AI's fine-tuning defaults to LoRA, offers full fine-tuning and preference tuning, and lets you serve on a dedicated endpoint or download the result. Google's Gemini tuning offers supervised, preference and reinforcement tuning on supported Gemini models. Running yourself usually means TRL and PEFT, or wrappers such as Unsloth and Axolotl that package the same steps."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Hosted fine-tuning or your own training run",
+          "options": [
+            {
+              "name": "Hosted fine-tuning service",
+              "gain": [
+                "Upload data, get a model; no GPU operations",
+                "Serving is often included"
+              ],
+              "cost": [
+                "Limited to the models and settings offered",
+                "Data leaves your environment",
+                "Your tuned model lives and dies with the provider's base model"
+              ],
+              "choose": "Choose this when the base model is one the provider offers, data may leave your account, and nobody wants to run GPUs."
+            },
+            {
+              "name": "Your own run",
+              "gain": [
+                "Any open-weight base, any method, full control",
+                "You keep the weights and the exact recipe"
+              ],
+              "cost": [
+                "GPU capacity, drivers, checkpoints, failures",
+                "You own reproducibility and serving"
+              ],
+              "choose": "Choose this when you already serve the open-weight model yourself, as Relay does with its 8B triage model."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A hosted tuned model has the base model's lifetime",
+          "text": "OpenAI's model optimization guide now describes its fine-tuning as winding down, and says inference on a tuned model ends when its base model shuts down. Whatever the provider, keep your training data, eval set and recipe so you can retrain elsewhere."
+        },
+        {
+          "t": "check",
+          "q": "In the log above, which checkpoint would you ship?",
+          "options": [
+            "checkpoint-800, because its training loss is lowest",
+            "checkpoint-400, where eval loss is lowest and accuracy peaks",
+            "checkpoint-200, the earliest one past the first epoch",
+            "None, because eval loss rose during the run"
+          ],
+          "answer": 1,
+          "explain": "Eval loss and eval accuracy both point to step 400. Training loss measures fit to examples the model has already seen, so the lowest one is the most memorized. Rising eval loss late in the run does not condemn the earlier checkpoints."
+        }
+      ]
+    },
+    {
+      "id": "d44-l3",
+      "title": "Learning from preferences and rewards",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Supervised tuning needs someone to write the ideal answer. For many goals, such as tone, concision and helpfulness, people can easily say which of two answers is better but cannot agree on one ideal. **Preference optimization** trains on that judgment: a prompt, a **chosen** response and a **rejected** response. **DPO**, direct preference optimization, is the common method, available in TRL and in hosted services."
+        },
+        {
+          "t": "code",
+          "lang": "json",
+          "title": "One preference pair from a support agent's edit",
+          "code": "{\n  \"prompt\": [{\"role\": \"user\", \"content\":\n    \"Tracking says delivered but nothing is here. Order 88213.\"}],\n  \"chosen\": [{\"role\": \"assistant\", \"content\":\n    \"Sorry about that. The carrier marked 88213 delivered at 2:14 pm.\n     Please check with neighbors or your mail room. If it has not\n     turned up by tomorrow, reply here and I will open a claim.\"}],\n  \"rejected\": [{\"role\": \"assistant\", \"content\":\n    \"Thank you so much for reaching out! We completely understand\n     how frustrating this must be. Rest assured that your\n     satisfaction is our top priority. Could you please confirm\n     your order number so we can look into this?\"}],\n  \"meta\": {\"source\": \"agent_edit\", \"ticket\": \"T-80211\",\n           \"rater\": \"support_agent_17\", \"policy_rev\": \"2026-10\"}\n}",
+          "notes": [
+            "The rejected reply is Relay's original draft. The chosen one is what a human agent sent after editing it.",
+            "The difference teaches two things at once: use the order number already given, and drop the filler.",
+            "`meta` is not used in training but lets you audit pairs by source, rater and policy version later.",
+            "A thousand pairs like this teach a direction; they do not need the perfect reply, only the better one."
+          ]
+        },
+        {
+          "t": "list",
+          "items": [
+            "**Users**: thumbs up or down, regenerate clicks, accepting a suggestion. High volume, noisy, biased toward whoever bothers to click.",
+            "**Raters**: trained people comparing two outputs with a rubric. Slower and costly, but you can measure their agreement as on day 40.",
+            "**LLM judges**: a calibrated judge from day 53 picks the better of two. Cheap and fast, and inherits the judge's biases, such as preferring longer answers.",
+            "**Edits**: a human rewrites a draft before sending, so the draft and the sent version form a pair for free."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Supervised fine-tuning or preference optimization",
+          "options": [
+            {
+              "name": "Supervised fine-tuning",
+              "gain": [
+                "Simple data: input and ideal output",
+                "Teaches formats and new skills directly"
+              ],
+              "cost": [
+                "Someone must write or approve each ideal output",
+                "Copies the quirks of whoever wrote them"
+              ],
+              "choose": "Choose this when a correct answer can be written down, such as a label, a schema or a fixed procedure."
+            },
+            {
+              "name": "Preference optimization",
+              "gain": [
+                "Learns from comparisons, which are easier to collect",
+                "Pushes away from known bad patterns"
+              ],
+              "cost": [
+                "Learns whatever bias the preferences carry",
+                "Works best on a model that already does the task, usually after SFT"
+              ],
+              "choose": "Choose this when quality is a matter of judgment, such as tone or concision, and you have or can collect comparisons."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Google's tuning documentation describes preference tuning as building on supervised tuning, and that is the usual order: SFT teaches the task, preferences refine it. While DPO trains, TRL logs `rewards/accuracies`, the share of pairs where the model now favors the chosen answer. A value near 1.0 early in training on a small set often means the pairs are too easy or the model is memorizing them."
+        },
+        {
+          "t": "p",
+          "text": "Rewards can also be computed from outcomes instead of preferences: the answer matched a known result, the code passed tests, the ticket was not reopened. Google documents reinforcement tuning for such verifiable tasks, and Together points to a separate post-training product for reinforcement learning. Day 28's warning applies in full: the model optimizes what you measured. Reward 'ticket closed without reopening' and a model can learn to discourage customers from replying."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "The judge's bias becomes the model's habit",
+          "text": "If your LLM judge mildly prefers longer replies, pairs built from it reward length, and DPO turns that into a model that pads every answer. Before training, check whether the chosen side is systematically longer. After training, compare mean reply length with the base. A large jump without a quality gain is the signature."
+        },
+        {
+          "t": "compare",
+          "caption": "Where the signal comes from",
+          "columns": [
+            "",
+            "Cost per example",
+            "Typical bias",
+            "Check before training"
+          ],
+          "rows": [
+            [
+              "User feedback",
+              "Near zero",
+              "Who clicks, and mood",
+              "Balance across slices and customer types"
+            ],
+            [
+              "Rater comparisons",
+              "High",
+              "Rubric drift between raters",
+              "Agreement on an overlap set"
+            ],
+            [
+              "LLM judge",
+              "Low",
+              "Length and style preferences",
+              "Judge agreement with a human-labeled sample"
+            ],
+            [
+              "Computed outcome",
+              "Low once built",
+              "Gaps in what the check measures",
+              "Read the highest-reward samples by hand"
+            ]
+          ],
+          "verdict": "Prefer edits and rater comparisons for tone; use outcomes only where the check truly captures success."
+        },
+        {
+          "t": "check",
+          "q": "After DPO on judge-built pairs, Relay's replies score higher with the judge, mean length rose from 70 to 160 words, and human raters prefer the base model. What happened?",
+          "options": [
+            "The learning rate was too low to change behavior",
+            "The model learned the judge's preference for length",
+            "The preference pairs were swapped, chosen for rejected",
+            "The base model was upgraded during training"
+          ],
+          "answer": 1,
+          "explain": "Judge score up, length more than doubled and humans unimpressed is the signature of a proxy bias being optimized. Swapped pairs would push the judge score down, not up, and a too-low learning rate would change nothing."
+        }
+      ]
+    },
+    {
+      "id": "d44-l4",
+      "title": "Distillation, and shipping a tuned model",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Distillation** trains a small **student** model on outputs from a large **teacher**. In practice for an application team, it is supervised tuning where the teacher writes the demonstrations. Relay's triage runs on the hosted frontier model today; a distilled 8B model on the vLLM pool would cost a fraction per ticket and answer faster. Day 34 treats a distilled model as something you choose; here you make one."
+        },
+        {
+          "t": "flow",
+          "title": "Distilling Relay's triage into the 8B model",
+          "steps": [
+            {
+              "actor": "Data team",
+              "label": "Sample real tickets by category",
+              "detail": "Pull recent tickets from the warehouse, stratified so rare categories are not drowned out.",
+              "fail": "A random sample of 3,200 holds only a handful of rare-category tickets, and the student never learns them."
+            },
+            {
+              "actor": "Teacher",
+              "label": "Label each ticket",
+              "detail": "The frontier model, with the production prompt, produces the label and a short reason.",
+              "fail": "Teacher mistakes become training truth."
+            },
+            {
+              "actor": "Filter",
+              "label": "Drop doubtful labels",
+              "detail": "Remove items where the teacher disagrees with a rule or a second run, and send a sample to human review.",
+              "fail": "Unfiltered noise caps student accuracy below the teacher's."
+            },
+            {
+              "actor": "Trainer",
+              "label": "LoRA SFT on the student",
+              "detail": "TRL and PEFT on the 8B base, keeping the checkpoint with the lowest eval loss.",
+              "fail": "Training too long memorizes the sample, as in lesson two."
+            },
+            {
+              "actor": "Eval harness",
+              "label": "Score student, teacher and base by slice",
+              "detail": "Same frozen eval set, plus a regression suite and a fresh set from a later month.",
+              "fail": "An average hides a slice that collapsed."
+            },
+            {
+              "actor": "Gateway",
+              "label": "Shadow, then canary",
+              "detail": "LiteLLM sends copies of live tickets to the student, then a small share of real traffic, with the teacher as fallback route.",
+              "fail": "Without a fallback route, rollback means a redeploy."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Distill to a small model or keep the large one",
+          "options": [
+            {
+              "name": "Distill to a small model",
+              "gain": [
+                "Much lower cost per call at high volume",
+                "Lower latency, and the model runs where you choose"
+              ],
+              "cost": [
+                "Weaker on rare and novel inputs",
+                "A pipeline to rerun as tickets and teacher change",
+                "Check the teacher's terms allow training on its outputs"
+              ],
+              "choose": "Choose this for a narrow, high-volume task where the student reaches the quality bar on every slice that matters."
+            },
+            {
+              "name": "Keep the large model",
+              "gain": [
+                "Best quality on the long tail",
+                "No training pipeline; upgrades arrive with the provider"
+              ],
+              "cost": [
+                "Higher cost and latency per call",
+                "Depends on an external API"
+              ],
+              "choose": "Choose this for open-ended or low-volume work, and for any slice where the student falls short."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Triage accuracy before and after distillation",
+          "code": "slice              n    base-8B  student-8B  teacher\nshipping         412     71%       93%        94%\nreturns          305     68%       91%        92%\nbilling          198     64%       88%        90%\naccount_access   121     59%       84%        88%\nrare_other        64     41%       52%        79%\n-- regression suite --\njson_valid       500     97%      99.6%       99%\ngeneral_instr    200     82%       66%         -\n-- fresh set, tickets from the month after training --\nall_slices       300     66%       74%        90%",
+          "notes": [
+            "The four large slices nearly reach the teacher. The 64 rare tickets do not: 52 percent against 79.",
+            "Valid JSON went up while general instruction following fell from 82 to 66: the student is narrower than the base.",
+            "On the fresh set the gain shrinks from over 20 points on the large slices to 8 overall. Check for near-duplicate tickets shared between train and eval.",
+            "A ship decision reads every row: send the four large slices to the student, keep rare tickets on the teacher."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The gain vanishes on a fresh test set",
+          "text": "When a tuned model shines on the eval set and fades on later data, look for leakage first: the same customer thread, or templated tickets, split across train and eval. Search eval items for near-duplicates in the training set. Split by time or by customer next time, so the eval looks like tomorrow's traffic."
+        },
+        {
+          "t": "p",
+          "text": "Serving adapters is cheap if the base stays fixed. vLLM can load LoRA adapters next to the base model and choose one per request by the name in the `model` field, so the triage adapter and its previous version can run side by side. Rollback becomes a routing change in LiteLLM, from `triage-v3` back to `triage-v2`, with no new image and no restart."
+        },
+        {
+          "t": "p",
+          "text": "An adapter is only valid on the exact base it was trained on. When the base changes, rerun the eval: a new base can beat your old tuned model outright, and an old adapter on a new base can degrade badly. The same holds for hosted tuning, where a provider's upgraded base improves while your tuned model stays on the old one. Day 45 covers pinning the revisions."
+        },
+        {
+          "t": "callout",
+          "kind": "rule",
+          "title": "Tuning is a recurring cost",
+          "text": "Budget for rerunning the pipeline every time the base model, the teacher or the ticket mix changes. If nobody can rerun it in a day from versioned data and a written recipe, the tuned model will slowly fall behind."
+        },
+        {
+          "t": "check",
+          "q": "Based on the eval table, what is the best ship decision?",
+          "options": [
+            "Ship the student for all triage traffic, since JSON validity improved",
+            "Route the four large slices to the student and keep rare tickets on the teacher",
+            "Keep the teacher everywhere, because the fresh set gain is small",
+            "Retrain with more epochs until rare_other matches the teacher"
+          ],
+          "answer": 1,
+          "explain": "The student matches the teacher closely on the high-volume slices, where the cost saving is, and falls far short on rare tickets. Routing by slice keeps quality and still saves most of the cost. More epochs would deepen the memorization the fresh set already hints at."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Training loss falls while eval loss rises",
+      "causes": [
+        "Too many epochs or too high a learning rate for the dataset size",
+        "A small dataset with many near-duplicates"
+      ],
+      "look": "Train and eval loss on one chart, and the step where they part.",
+      "confirm": "Late checkpoints repeat training phrases on eval inputs; the earliest low-eval-loss checkpoint does not.",
+      "fix": "Ship the checkpoint with the lowest eval loss, or retrain with fewer epochs and deduplicated data."
+    },
+    {
+      "symptom": "The tuned model nails the format and gets worse at everything else",
+      "causes": [
+        "Narrow training data overwrote general skills",
+        "Learning rate or rank too high for the task"
+      ],
+      "look": "A regression suite of general tasks scored on base and tuned models.",
+      "confirm": "Format and target slice scores up, general instruction scores down.",
+      "fix": "Mix some general examples into training, lower the learning rate, or use a smaller adapter. Costs some target-task gain."
+    },
+    {
+      "symptom": "Outputs repeat phrases from the training set word for word",
+      "causes": [
+        "Templated or duplicated examples",
+        "Overtraining past the eval-loss minimum"
+      ],
+      "look": "The share of training examples that contain the repeated phrase, and the epoch count.",
+      "confirm": "The phrase appears in a large fraction of training completions and in late checkpoints far more than early ones.",
+      "fix": "Deduplicate and vary the examples, stop earlier, and add a repetition check to the eval."
+    },
+    {
+      "symptom": "The improvement vanishes on a fresh test set",
+      "causes": [
+        "Leakage: near-duplicates or the same threads in train and eval",
+        "The eval set came from the same period as training and the traffic shifted"
+      ],
+      "look": "Near-duplicate search between eval and training items; the dates and customers in each split.",
+      "confirm": "Removing overlapping eval items cuts the measured gain toward the fresh-set number.",
+      "fix": "Split by time or by customer, and gate on a fresh set from after the training window."
+    },
+    {
+      "symptom": "The tuned model lags the base model after the provider upgrades it",
+      "causes": [
+        "The tuned model is frozen on the old base",
+        "The new base learned the behavior you tuned for"
+      ],
+      "look": "The same eval run on the new base with the production prompt, and on the tuned model.",
+      "confirm": "The new base with prompting matches or beats the tuned model on your slices.",
+      "fix": "Retire the tuned model, or retune on the new base from versioned data. Keep the pipeline runnable."
+    },
+    {
+      "symptom": "Replies got much longer after preference tuning, and humans do not prefer them",
+      "causes": [
+        "Preference pairs favored longer answers, often from an LLM judge"
+      ],
+      "look": "Mean length of chosen versus rejected responses in the pairs; mean reply length before and after.",
+      "confirm": "Chosen responses are systematically longer, and human raters do not prefer the tuned model.",
+      "fix": "Rebalance pairs by length, calibrate the judge against humans, or use edit-based pairs."
+    },
+    {
+      "symptom": "A tuned model's rare categories collapse while the common ones improve",
+      "causes": [
+        "Rare classes barely present in a random training sample"
+      ],
+      "look": "Per-class counts in the training data and per-slice eval scores.",
+      "confirm": "The collapsed slices have a few dozen or fewer training examples.",
+      "fix": "Stratify or oversample rare classes and gate on a per-slice minimum, not the average."
+    },
+    {
+      "symptom": "Garbled or run-on output from a model that scored well in training",
+      "causes": [
+        "Served with a different chat template or stop tokens than it was trained with",
+        "Adapter loaded on a different base revision"
+      ],
+      "look": "The chat template and base revision used in training versus the serving config.",
+      "confirm": "Formatting the same prompt with the training template fixes the output.",
+      "fix": "Version the template and base revision with the adapter, as day 45 describes."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Fine-tuning",
+      "def": "Continuing to train an existing model on your own examples so its weights carry a behavior."
+    },
+    {
+      "term": "Supervised fine-tuning (SFT)",
+      "def": "Tuning on demonstrations: inputs paired with the output you want the model to produce."
+    },
+    {
+      "term": "LoRA",
+      "def": "Low-rank adaptation. Freezes the base weights and trains small added matrices, an adapter, that can be swapped or merged."
+    },
+    {
+      "term": "Adapter",
+      "def": "The small set of trained weights produced by LoRA or a similar method, valid only on the base model it was trained on."
+    },
+    {
+      "term": "PEFT",
+      "def": "Parameter-efficient fine-tuning: methods that train a small set of added or selected parameters. Also the Hugging Face library that implements them."
+    },
+    {
+      "term": "Preference pair",
+      "def": "A prompt with a chosen and a rejected response, used to teach which of two answers is better."
+    },
+    {
+      "term": "DPO",
+      "def": "Direct preference optimization: trains directly on preference pairs, without a separate reward model, to favor chosen over rejected responses."
+    },
+    {
+      "term": "Distillation",
+      "def": "Training a smaller student model on outputs produced by a larger teacher model."
+    },
+    {
+      "term": "Eval loss",
+      "def": "The training loss measured on held-out examples. It rising while training loss falls is the classic overfitting signal."
+    },
+    {
+      "term": "Catastrophic forgetting",
+      "def": "Loss of general skills after narrow tuning, visible on a regression suite that the training data did not cover."
+    },
+    {
+      "term": "Regression suite",
+      "def": "A fixed set of general tasks scored before and after tuning to catch skills the tuning damaged."
+    },
+    {
+      "term": "Fresh test set",
+      "def": "Eval data drawn from after the training window, so leakage and period effects cannot inflate the score."
+    }
+  ],
+  "apply": {
+    "title": "Write the case for or against tuning one of your tasks",
+    "minutes": 15,
+    "steps": [
+      "Pick one task in your project where quality frustrates you. Write down whether the problem is behavior (format, tone, a narrow skill) or knowledge (facts that change).",
+      "Run your best prompt, with three worked examples, on 30 to 50 inputs and record the score by slice. This is the baseline any tuning must beat.",
+      "Count how many clean examples of the exact behavior you have today, and how many per slice. Note slices with fewer than about 50.",
+      "Write three lines: the method you would use (none, SFT, preference pairs or distillation), the data source, and the eval result that would make you ship or stop."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d44-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "tune-or-not",
+        "retrieval"
+      ],
+      "diagnostic": true,
+      "q": "A store's return policy changes every quarter, and its assistant keeps quoting an old return window. A colleague proposes fine-tuning on the new policy. What is the better fix?",
+      "options": [
+        "Fine-tune quarterly on answers that state the current policy",
+        "Retrieve the current policy text into the prompt at request time",
+        "Raise the sampling temperature so the model reconsiders its answer",
+        "Distill the policy into a smaller model that is easier to retrain"
+      ],
+      "answer": 1,
+      "explain": "Changing facts belong in retrieval, where an update applies on the next request. Tuning bakes in whatever policy was current at training time and can keep overriding newer text in the context, so it would need retraining every quarter and still lag.",
+      "why": [
+        "Each change needs a new training run, and the old answer can persist as habit.",
+        "",
+        "Temperature changes randomness, not what the model knows.",
+        "Distillation is still training, with the same staleness problem."
+      ]
+    },
+    {
+      "id": "d44-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "overfitting",
+        "training-log"
+      ],
+      "context": "A teammate reports that the tuned triage model got worse in production than in the training dashboard suggested. The job saved its final checkpoint as the model.",
+      "artifact": {
+        "lang": "log",
+        "code": "step  epoch  train_loss  eval_loss\n 150   1.0     0.92        0.95\n 300   2.0     0.61        0.88\n 450   3.0     0.33        0.97\n 600   4.0     0.14        1.22\n 750   5.0     0.05        1.49\nfinal=checkpoint-750"
+      },
+      "q": "What is the most likely explanation, and the fix?",
+      "options": [
+        "The learning rate is too low; raise it and train longer",
+        "The eval set is too small; enlarge it and rerun the same job",
+        "The model overfit after epoch 2; ship checkpoint-300 or retrain for 2 epochs",
+        "The base model is wrong for the task; switch to a larger base"
+      ],
+      "answer": 2,
+      "explain": "Training loss keeps falling while eval loss bottoms out at step 300 and then climbs, the overfitting signature. The final checkpoint is the most memorized one. A low learning rate would show both losses stuck high, not training loss near zero.",
+      "why": [
+        "Training loss reaching 0.05 shows the model learned the training set easily.",
+        "A larger eval set would show the same upward trend more precisely.",
+        "",
+        "The model learns the task well by step 300; nothing points at the base."
+      ]
+    },
+    {
+      "id": "d44-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "forgetting",
+        "regression-suite"
+      ],
+      "context": "Relay tuned its 8B model on 4,000 triage examples that all ask for a JSON label.",
+      "artifact": {
+        "lang": "text",
+        "code": "suite              base   tuned\ntriage_label        74%    90%\njson_valid          97%   99.8%\nsummarize_ticket    81%    58%\nextract_order_ids   88%    71%"
+      },
+      "q": "The same model also summarizes tickets and extracts order IDs. What do you do next?",
+      "options": [
+        "Ship it, since the target task improved by 16 points and JSON is valid",
+        "Mix the other tasks into training, or load triage as its own adapter",
+        "Raise the LoRA rank so the model has room to hold every task at once",
+        "Lower the sampling temperature for summaries and for ID extraction"
+      ],
+      "answer": 1,
+      "explain": "Narrow data taught triage and degraded the other tasks the model performs, which is forgetting. Either include those tasks in training, or keep the base for them and load the triage adapter only for triage requests. More rank adds capacity for the same narrow data.",
+      "why": [
+        "Two other production tasks lost 17 to 23 points, which the average would hide.",
+        "",
+        "A larger adapter trained on the same data can overwrite even more.",
+        "The loss is in the weights; sampling settings do not restore it."
+      ]
+    },
+    {
+      "id": "d44-q04",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "memorization",
+        "training-data"
+      ],
+      "context": "After SFT on 2,000 support replies for 6 epochs, 40 percent of Relay's replies open with 'Thanks for reaching out to Relay support! Your satisfaction is our top priority.' A search shows 31 percent of the training completions open with that sentence.",
+      "q": "What is the best fix?",
+      "options": [
+        "Deduplicate and vary the openings in the data, and train fewer epochs",
+        "Add 'do not use stock greetings' to the system prompt",
+        "Increase the LoRA rank to give the model more capacity",
+        "Post-process replies to strip the first sentence"
+      ],
+      "answer": 0,
+      "explain": "The model copied a phrase that dominates the training data and was reinforced by many epochs. Fixing the data and stopping earlier removes the cause. A prompt instruction fights the weights, and stripping sentences breaks replies that open with real content.",
+      "why": [
+        "",
+        "The habit is in the weights; a prompt instruction only partly suppresses it.",
+        "More capacity makes memorization easier, not harder.",
+        "It hides one phrase and cuts legitimate first sentences."
+      ]
+    },
+    {
+      "id": "d44-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "leakage",
+        "fresh-test-set"
+      ],
+      "context": "A tuned model scored 92 percent on a random 10 percent split of last quarter's tickets, up from 70. On 300 tickets from the following month it scores 74 percent. Many customers write several tickets about the same order.",
+      "q": "What is the most likely reason the gain shrank?",
+      "options": [
+        "The model degraded in production after deployment",
+        "The following month had an unusual mix of categories",
+        "Threads from the same customer fell on both sides of the random split",
+        "The fresh set is too small to measure anything"
+      ],
+      "answer": 2,
+      "explain": "A random split puts near-identical tickets from one customer in both train and eval, so the eval rewards memory. The fresh set has no such overlap and shows the real gain. Splitting by customer or by time prevents it. A category shift could contribute, but the overlap explains most of a drop this size.",
+      "why": [
+        "Both scores came from offline evals; production did not touch either.",
+        "Possible, but you would check overlap first since a random split of threaded tickets almost guarantees it.",
+        "",
+        "300 tickets is enough to see an 18-point gap."
+      ]
+    },
+    {
+      "id": "d44-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "lora",
+        "serving"
+      ],
+      "context": "Relay wants three variants of its self-served 8B model: triage, a reply style for EU stores, and one for US stores. It has one 48 GB accelerator per replica and wants each variant to roll back independently.",
+      "q": "Which approach fits?",
+      "options": [
+        "Three full fine-tunes, each on its own replica pool",
+        "One full fine-tune trained on all three tasks together",
+        "Three LoRA adapters served on the same base, chosen per request",
+        "Prompting only, with three system prompts"
+      ],
+      "answer": 2,
+      "explain": "Adapters share one base on each replica, are selected per request by name, and roll back by routing to the previous adapter. Three full copies triple the serving fleet, and one combined model cannot roll back one variant alone.",
+      "why": [
+        "It triples GPU memory and fleet size for three variants.",
+        "A combined model ties all three behaviors to one rollback.",
+        "",
+        "Possible as a first step, but the team already chose tuning for behaviors prompting did not reach."
+      ]
+    },
+    {
+      "id": "d44-q07",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "preference-tuning",
+        "sft"
+      ],
+      "q": "Relay's replies are accurate but raters say many feel cold. Raters reliably agree on which of two replies is warmer, but cannot agree on how one ideal reply should read. Which method fits?",
+      "options": [
+        "Supervised tuning on replies written by one senior agent",
+        "Preference optimization, such as DPO, on rater comparisons",
+        "Distillation from the hosted frontier model's replies",
+        "Reward tuning on whether the ticket was reopened"
+      ],
+      "answer": 1,
+      "explain": "When people agree on comparisons but not on an ideal, the comparisons are the reliable signal, which is what preference optimization learns from. SFT on one person's writing copies that person's style, and reopen rate measures resolution, not warmth."
+    },
+    {
+      "id": "d44-q08",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "hosted-vs-own",
+        "training-platforms"
+      ],
+      "context": "Relay serves its open-weight 8B model on its own vLLM pool. Ticket data may not leave the company's cloud account, and the team wants to keep the trained weights.",
+      "q": "Where should the tuning run?",
+      "options": [
+        "A hosted fine-tuning API that serves the result on its endpoint",
+        "Its own run with TRL and PEFT on GPUs in its account",
+        "A hosted service that tunes a different closed model",
+        "No tuning; use a longer prompt with more examples"
+      ],
+      "answer": 1,
+      "explain": "Both constraints, data stays in the account and the team keeps the weights, point to running training itself on the same open-weight base it already serves. Hosted services are attractive when data may leave and nobody wants to run GPUs.",
+      "why": [
+        "Data would leave the account, and the model would live on the provider's endpoint.",
+        "",
+        "It changes the base model and still sends data out.",
+        "The question assumes tuning was chosen; this ignores the constraints rather than meeting them."
+      ]
+    },
+    {
+      "id": "d44-q09",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "tune-or-not"
+      ],
+      "q": "Which of these are good reasons to fine-tune? Select all that apply.",
+      "options": [
+        "A well-prompted model still breaks a strict output schema on a few percent of calls",
+        "A high-volume classification task should move to a smaller, cheaper model",
+        "A subtle in-house labeling scheme plateaus under prompting, and thousands of labeled examples exist",
+        "The product catalog changes weekly and answers must reflect it",
+        "The agent states an order's status without calling the lookup tool",
+        "A new refund policy takes effect next month"
+      ],
+      "answers": [
+        0,
+        1,
+        2
+      ],
+      "explain": "Format consistency, moving a narrow task to a small model, and a narrow skill with data are what tuning does well. Changing catalogs and policies belong in retrieval, and skipping a tool is fixed in the harness and prompt, where the rule can be enforced."
+    },
+    {
+      "id": "d44-q10",
+      "type": "order",
+      "level": 1,
+      "tags": [
+        "shipping",
+        "evals"
+      ],
+      "q": "Put the steps of shipping a tuned adapter in order.",
+      "items": [
+        "Record the base model's scores on the frozen eval set and regression suite",
+        "Train the adapter on the training split",
+        "Score the adapter on the same eval slices, regression suite and a fresh set",
+        "Run it in shadow on live traffic, replies not shown to customers",
+        "Send a small share of real traffic, with a route back to the base"
+      ],
+      "explain": "The baseline must exist before training so the comparison is fair, offline evals gate shadow traffic, and shadow gates real exposure. The route back is what makes the last step safe to try."
+    },
+    {
+      "id": "d44-q11",
+      "type": "match",
+      "level": 3,
+      "tags": [
+        "diagnosis",
+        "overfitting"
+      ],
+      "q": "Match each symptom to its most likely cause.",
+      "pairs": [
+        [
+          "Train loss falls while eval loss rises",
+          "Overtraining: the model memorizes the training set"
+        ],
+        [
+          "Format perfect, other tasks worse",
+          "Narrow data overwrote general skills"
+        ],
+        [
+          "Replies repeat a training sentence word for word",
+          "A templated phrase dominates the training data"
+        ],
+        [
+          "Gain disappears on next month's tickets",
+          "Near-duplicates shared between train and eval"
+        ],
+        [
+          "Tuned model trails the provider's new base",
+          "Tuning is frozen on the old base model"
+        ]
+      ],
+      "explain": "Each symptom points at a different part of the pipeline: the training schedule, the data mix, the data content, the eval split, and the base model lifecycle. Knowing which part lets you fix the cause instead of retraining blindly."
+    },
+    {
+      "id": "d44-q12",
+      "type": "open",
+      "level": 3,
+      "context": "Relay tuned a hosted model eight months ago for reply style. The provider has since released a new version of the base model. A quick test suggests the new base with the current prompt now writes replies raters prefer over the tuned model's.",
+      "tags": [
+        "base-upgrade",
+        "evals"
+      ],
+      "q": "How do you decide what to do, and what do you set up so this decision is easy next time?",
+      "rubric": [
+        "Runs the full eval by slice on the new base with the production prompt and on the tuned model",
+        "Considers retiring the tuned model if the new base matches or beats it",
+        "Considers retuning on the new base from the saved data and recipe if a gap remains",
+        "Checks cost and latency as well as quality",
+        "Keeps training data, eval set and recipe versioned so retuning is routine"
+      ],
+      "model": "Run the frozen eval set and regression suite by slice on three candidates: the tuned model, the new base with the current prompt, and the new base with an improved prompt. If the new base matches or beats the tuned model on every slice that matters at acceptable cost, retire the tuned model. If a gap remains, retune on the new base from the saved data and compare again. Keep data, eval and recipe versioned so this is a routine rerun."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d44-x1",
+      "title": "Account takeovers routed to billing",
+      "brief": "Last Tuesday Relay replaced prompt-only triage on its 8B model with a LoRA-tuned adapter. Valid JSON rose from 97 percent to 99.8 percent. Since then the security team says account-takeover tickets are landing in the billing queue. The same day, the platform team upgraded vLLM on the triage pool, and several people blame the upgrade.",
+      "artifact": {
+        "lang": "log",
+        "title": "security queue intake, daily",
+        "code": "date        tickets_to_security  tickets_total\n2026-11-17         38                 41,210\n2026-11-18         36                 40,880\n2026-11-19 (adapter + vLLM upgrade)\n2026-11-19         14                 41,530\n2026-11-20         12                 40,950"
+      },
+      "steps": [
+        {
+          "q": "What do you do first?",
+          "options": [
+            "Roll back the vLLM upgrade on the triage pool and watch the security queue",
+            "Replay the frozen eval through base and adapter on the upgraded server",
+            "Retrain the adapter for more epochs so it learns the security category",
+            "Read a few misrouted tickets and rewrite the triage prompt to match"
+          ],
+          "answer": 1,
+          "explain": "Running base and adapter side by side on the same server separates the two changes in one cheap step. If the base scores as before on the upgraded server, vLLM is cleared. Rolling back first costs a deploy and still leaves you guessing if the adapter is the cause.",
+          "reveal": "On the upgraded server the base model scores what it always did. The adapter improves the large slices and collapses on account takeover.",
+          "artifact": {
+            "lang": "text",
+            "code": "slice              n    base   adapter\nshipping         412    71%     93%\nbilling          198    64%     89%\naccount_takeover  58    72%     31%\njson_valid       500    97%    99.8%"
+          }
+        },
+        {
+          "q": "Why would tuning make one slice so much worse?",
+          "options": [
+            "The upgraded vLLM handles LoRA adapters incorrectly",
+            "The training data had very few account-takeover examples",
+            "The LoRA rank was too low to learn any of the slices",
+            "Sampling temperature was raised by the adapter"
+          ],
+          "answer": 1,
+          "explain": "The other slices improved on the same server, so the serving stack and rank are not the problem. A slice that collapses while others improve points at the training data for that slice.",
+          "reveal": "The training set was a random sample of one month: 3,200 tickets, 9 of them account takeovers. Most of those were labeled billing because they mentioned a charge.",
+          "artifact": {
+            "lang": "text",
+            "code": "label              train_count\nshipping                1,240\nreturns                   880\nbilling                   706\naccount_access            365\naccount_takeover            9"
+          }
+        },
+        {
+          "q": "What is the right fix?",
+          "options": [
+            "Oversample relabeled takeover tickets, retrain, and gate on that slice",
+            "Add 'route takeovers to security' to the prompt sent to the adapter",
+            "Switch to a full fine-tune so the model has more capacity to learn",
+            "Lower the learning rate and retrain on exactly the same training data"
+          ],
+          "answer": 0,
+          "explain": "The adapter learned that takeover-like tickets are billing because that is what its data said. Only better data fixes that, and a per-slice gate makes sure the fix holds. More capacity or a gentler schedule learns the same wrong lesson.",
+          "reveal": "With 400 relabeled takeover tickets added, the retrained adapter scores 86 percent on that slice and keeps its gains elsewhere."
+        },
+        {
+          "q": "Until the retrained adapter ships, what do you do today?",
+          "options": [
+            "Leave the adapter in place, since most slices improved",
+            "Route traffic back to the base model through the gateway",
+            "Roll back the vLLM upgrade as a precaution",
+            "Send every ticket to the security queue for manual review"
+          ],
+          "answer": 1,
+          "explain": "Misrouted takeovers are a security risk, so the safe state is the previous model, and with adapters that is a routing change, not a redeploy. The vLLM upgrade was already cleared, and flooding security with every ticket breaks their queue."
+        }
+      ],
+      "debrief": "Root cause: a random one-month sample left the adapter with 9 account-takeover examples, most mislabeled as billing, so it learned to send takeovers to billing. The vLLM upgrade on the same day was a coincidence, cleared by running base and adapter on the same server. The fix was stratified, relabeled data and a per-slice ship gate. The general lesson is that an average and a format score can both improve while a small, important slice collapses."
+    },
+    {
+      "id": "d44-x2",
+      "title": "Design review: distill triage to the 8B model",
+      "brief": "Relay sends about 40,000 tickets a day to the hosted frontier model just for triage. Finance asks whether the self-served 8B model could take this over. The team must keep the weights, serve on its existing vLLM pool, and not lower triage quality on any slice that matters. You lead the review.",
+      "steps": [
+        {
+          "q": "What do you establish before generating any training data?",
+          "options": [
+            "Human-labeled recent tickets, scored for the teacher and the prompted base",
+            "50,000 teacher labels on old tickets, so training can start immediately",
+            "The LoRA rank, learning rate and epoch count for the first training run",
+            "A purchase order for more GPUs, since the triage pool will need them"
+          ],
+          "answer": 0,
+          "explain": "Without scores for the teacher and the base on the same human-labeled set, there is no target and no baseline, and no way to tell whether distillation is worth it. Data and settings come after the bar is known.",
+          "reveal": "On 1,100 human-labeled tickets the teacher scores 91 percent and the base 8B with the best prompt scores 72 percent. Rare categories are 6 percent of tickets."
+        },
+        {
+          "q": "How do you build the training data?",
+          "options": [
+            "Teacher labels on every historical ticket, kept unfiltered for volume",
+            "Teacher labels on a stratified sample of real tickets, filtered and spot-checked",
+            "Synthetic tickets written by the teacher model for each category",
+            "Only the 1,100 human-labeled tickets, reused for training and eval"
+          ],
+          "answer": 1,
+          "explain": "Real tickets match production, stratifying protects the rare categories, and filtering removes teacher errors before they become truth. The eval set must stay out of training, and synthetic tickets miss the quirks of real customers.",
+          "reveal": "The team samples 12,000 tickets, stratified by category, drops 7 percent where two teacher runs disagree, and has people review a sample of the rare ones."
+        },
+        {
+          "q": "Where and how do you train?",
+          "options": [
+            "A hosted service that serves the tuned model only on its endpoint",
+            "A LoRA adapter trained with TRL and PEFT, loaded into the existing vLLM pool by name",
+            "A full fine-tune that needs a new, larger serving pool",
+            "Skip training and give the base model a longer prompt"
+          ],
+          "answer": 1,
+          "explain": "The constraints say keep the weights and serve on the existing pool. A LoRA adapter on the same 8B base fits both and rolls back by routing. A hosted endpoint gives up the weights, and a full fine-tune needs serving capacity the brief rules out.",
+          "reveal": "The adapter comes within a few points of the teacher on the four large slices and trails it badly on rare ones."
+        },
+        {
+          "q": "How does it go live?",
+          "options": [
+            "Switch all triage to the student as soon as the offline evals pass",
+            "Shadow, then route large slices to the student with the teacher as fallback",
+            "Run student and teacher on every ticket and keep the more confident answer",
+            "Let support agents choose per ticket which of the two models to use"
+          ],
+          "answer": 1,
+          "explain": "Shadow traffic checks the student on live inputs without risk, and routing by slice with a teacher fallback keeps quality where the student is weak while saving cost on most traffic. Running both forever erases the savings.",
+          "reveal": "Most traffic moves to the student. The teacher still handles rare categories and the small share of tickets the student is unsure about."
+        }
+      ],
+      "debrief": "Distillation is supervised tuning with a teacher writing the labels, and its success is decided by the eval, not the training run. Establish the bar and baseline first, build stratified, filtered data from real inputs, train an adapter that fits the serving constraints, and route by slice with a fallback. Keep the data and recipe versioned, because the teacher, the base and the ticket mix will all change."
+    }
+  ],
+  "uses": [
+    {
+      "when": "A well-prompted model still breaks a strict output schema on a small share of high-volume calls.",
+      "reach": "A small SFT run, often a LoRA adapter, on a few thousand correct examples in the production format.",
+      "why": "Training makes the format the model's default, so the last few percent of breaks go away with a shorter prompt.",
+      "skip": "When structured output or constrained decoding in the API already guarantees the schema."
+    },
+    {
+      "when": "A narrow, high-volume task runs on a large hosted model and costs too much.",
+      "reach": "Distill into a small model: teacher labels on stratified real inputs, filtered, then LoRA SFT, routed by slice.",
+      "why": "The small model only has to learn one narrow behavior, which it can do far more cheaply per call.",
+      "skip": "Low-volume or open-ended tasks, where the training pipeline costs more than it saves."
+    },
+    {
+      "when": "Replies are correct but the tone is off, and people agree on which reply is better more easily than on an ideal one.",
+      "reach": "Preference optimization such as DPO on pairs from agent edits or rater comparisons, after SFT if needed.",
+      "why": "Comparisons are the signal people can give reliably, and the method pushes away from the rejected pattern.",
+      "skip": "When a clear style guide in the prompt already gets raters' approval; try that first."
+    },
+    {
+      "when": "Answers must reflect policies or prices that change often.",
+      "reach": "Retrieval or tool calls at request time, not tuning.",
+      "why": "Retrieved text is current on the next request; tuned weights hold whatever was true at training time.",
+      "skip": "Facts that never change and appear in every reply, where a line in the prompt is simpler still."
+    },
+    {
+      "when": "Several teams want their own variant of the same self-served open model.",
+      "reach": "One LoRA adapter per variant on a shared base, served by an engine that selects adapters per request.",
+      "why": "Adapters share GPU memory with one base and roll back independently by changing the requested name.",
+      "skip": "Variants that need large changes, such as a new language, where an adapter lacks capacity."
+    },
+    {
+      "when": "A provider releases a new version of the base model your tuned model is built on.",
+      "reach": "Rerun your eval on the new base with prompting before retuning anything.",
+      "why": "A newer base often closes the gap your tuning filled, and retuning costs data, time and a new rollout.",
+      "skip": "When the old base remains supported and nothing about quality or cost is pressing."
+    }
+  ],
+  "resources": [
+    {
+      "title": "SFT Trainer",
+      "by": "Hugging Face TRL documentation",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/trl/main/en/sft_trainer",
+      "why": "Dataset formats, completion-only loss, assistant-only loss and the metrics the trainer logs. Read the first half to know what a teammate's run is doing."
+    },
+    {
+      "title": "LoRA",
+      "by": "Hugging Face PEFT documentation",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/peft/main/en/conceptual_guides/lora",
+      "why": "What an adapter is, which settings matter, and how merging and unloading work. Fifteen minutes."
+    },
+    {
+      "title": "DPO Trainer",
+      "by": "Hugging Face TRL documentation",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/trl/main/en/dpo_trainer",
+      "why": "The preference-pair format and the logged reward metrics. Skip the loss variants table unless you are running it."
+    },
+    {
+      "title": "LoRA Adapters",
+      "by": "vLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.vllm.ai/en/latest/features/lora/",
+      "why": "How adapters are served next to a base model and chosen per request, which is what makes rollback a routing change."
+    },
+    {
+      "title": "Overview",
+      "by": "Together AI documentation",
+      "kind": "docs",
+      "url": "https://docs.together.ai/docs/fine-tuning-overview",
+      "why": "A hosted fine-tuning service end to end: LoRA or full, SFT or preference, serve or download. Read it to know what hosted tuning gives and takes."
+    },
+    {
+      "title": "Introduction to tuning",
+      "by": "Google Cloud documentation",
+      "kind": "docs",
+      "url": "https://docs.cloud.google.com/vertex-ai/generative-ai/docs/models/tune-models",
+      "why": "A clear comparison of supervised, preference and reinforcement tuning for Gemini, with when to use each. Ten minutes."
+    },
+    {
+      "title": "Unsloth Docs",
+      "by": "Unsloth",
+      "kind": "docs",
+      "url": "https://docs.unsloth.ai/",
+      "why": "Practical guides for running LoRA and QLoRA tuning on one GPU. Use it when you run your own small tuning job."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-sft",
+      "note": "You move from what SFT is to when to run it yourself, which settings to watch, and which checkpoint to ship."
+    },
+    {
+      "id": "concept-peft",
+      "note": "This day turns adapters into an operating choice: many variants on one base, rollback by routing, and the base-revision tie."
+    },
+    {
+      "id": "concept-dpo",
+      "note": "You learn where preference pairs come from in a real product and how a judge's bias becomes the tuned model's habit."
+    },
+    {
+      "id": "concept-distillation",
+      "note": "You run distillation as a project: stratified teacher labels, filtering, slice evals and routing by slice."
+    },
+    {
+      "id": "concept-pretraining",
+      "note": "You see why tuning changes behavior far more reliably than knowledge, which stays the job of pretraining and retrieval."
+    },
+    {
+      "id": "concept-reinforcement-learning",
+      "note": "You apply day 28's reward-hacking warning to outcome-based tuning of a support model."
+    },
+    {
+      "id": "product-together-fine-tuning",
+      "note": "You weigh a hosted tuning service against your own run on data control, weights and base-model lifetime."
+    },
+    {
+      "id": "product-vertex-ai",
+      "note": "Google's tuning documentation gives you a vendor's own map of supervised, preference and reinforcement tuning."
+    },
+    {
+      "id": "product-sagemaker-hyperpod",
+      "note": "Managed training clusters matter for large full fine-tunes; most adapter work in this day fits on one GPU instead."
+    },
+    {
+      "id": "training-platforms",
+      "note": "You use this sector's idea of a recoverable, evaluated artifact as the bar a tuned model must clear before it ships."
+    }
+  ]
+}
