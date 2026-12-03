@@ -166,12 +166,12 @@
           "t": "check",
           "q": "A teammate wants to compare reply quality between prompt v41 and v42 next week. Which field must be on every generation span today for that to work?",
           "options": [
-            "The prompt version that produced the input",
             "The customer email address",
             "The full system prompt text",
+            "The prompt version that produced the input",
             "The HTTP status of the API request"
           ],
-          "answer": 0,
+          "answer": 2,
           "explain": "Grouping by prompt version is what lets you compare two versions over the same week of traffic. Storing the full text is heavier and still needs a version to group on, and the email address is personal data with no role in the comparison."
         }
       ]
@@ -286,12 +286,12 @@
           "t": "check",
           "q": "In trace 2b8d, which span is the first wrong step?",
           "options": [
-            "The first `lookup_order` call, with the argument `#88213`",
             "The twelfth `lookup_order` call, when the harness limit fired",
+            "The first `lookup_order` call, with the argument `#88213`",
             "The final generation, which promised a follow-up",
             "The output guardrail, which let the reply through"
           ],
-          "answer": 0,
+          "answer": 1,
           "explain": "The first call carried a malformed argument and every later span follows from it. The twelfth call and the final reply are consequences. The guardrail did its job, since the reply contains nothing unsafe."
         },
         {
@@ -425,12 +425,12 @@
           "t": "check",
           "q": "Relay samples 20 percent of traces at the start of each trace. A rare refund failure occurs in about 1 of every 2,000 runs. What happens to those failures in the tracing backend?",
           "options": [
-            "About four in five are never recorded at all",
             "All of them are kept because they end in an error",
             "They are kept but have no token counts",
-            "They are recorded twice, once per retry"
+            "They are recorded twice, once per retry",
+            "About four in five are never recorded at all"
           ],
-          "answer": 0,
+          "answer": 3,
           "explain": "Head sampling decides before the run starts, so an error later in the run cannot rescue the trace. Keeping every failure needs a decision made after the trace ends, which is what tail-based sampling in a collector does."
         }
       ]
@@ -809,16 +809,16 @@
       "diagnostic": true,
       "q": "Agent runs overlap on several workers, and each step writes a log line with a timestamp. What does a structured trace give you that these log lines cannot?",
       "options": [
-        "A parent and child tree tying every step to its run",
         "Exact token counts for each model call",
+        "A parent and child tree tying every step to its run",
         "The model's hidden reasoning at each step",
         "Automatic quality scores for every reply"
       ],
-      "answer": 0,
+      "answer": 1,
       "explain": "The trace id and parent links let you group interleaved steps into runs and sum their durations and cost. Token counts can go in log lines too, so they are not the difference. No trace exposes hidden reasoning, and quality scores need an evaluator.",
       "why": [
-        "",
         "A log line can carry token counts just as well as a span can.",
+        "",
         "A trace records observable calls and results, never internal model reasoning.",
         "Scores come from evaluators or people; tracing alone does not grade anything."
       ]
@@ -838,17 +838,17 @@
       },
       "q": "What do you investigate first?",
       "options": [
-        "Why the reranker now scores 200 candidates",
         "Whether the frontier model got slower this week",
         "Whether pgvector needs a better index",
+        "Why the reranker now scores 200 candidates",
         "Whether `lookup_order` should be cached"
       ],
-      "answer": 0,
+      "answer": 2,
       "explain": "The rerank child takes 3,430 of the 3,640 ms retrieval span, which is more than half the run. The healthy runs reranked 40 candidates, so a configuration change is the likely cause. The model calls and the vector query are short and not worth chasing first.",
       "why": [
-        "",
         "The two generations take 2.7 seconds together, a normal share for this agent.",
         "The pgvector query takes 190 ms; speeding it up saves almost nothing.",
+        "",
         "The tool span takes 175 ms and is off the slow part of the path."
       ]
     },
@@ -888,18 +888,18 @@
       "context": "Relay's platform team already sends HTTP, Postgres and Kafka spans over OpenTelemetry to their APM tool. The AI team wants LLM spans in Langfuse, and both teams want one trace per ticket.",
       "q": "Which instrumentation approach fits?",
       "options": [
-        "OpenTelemetry instrumentation with GenAI attributes, exported over OTLP to both",
         "The Langfuse decorator SDK alone, with no OpenTelemetry context",
         "Log lines with a ticket id, joined later in BigQuery",
-        "Separate vendor SDKs for each team, compared by timestamp"
+        "Separate vendor SDKs for each team, compared by timestamp",
+        "OpenTelemetry instrumentation with GenAI attributes, exported over OTLP to both"
       ],
-      "answer": 0,
+      "answer": 3,
       "explain": "One OpenTelemetry context lets LLM spans and infrastructure spans share a trace id, and an exporter or collector can send copies to both backends. A standalone SDK path would break the single trace, and joining by timestamp or ticket id rebuilds the structure by hand.",
       "why": [
-        "",
         "A separate context would give the AI spans their own trace ids, splitting each ticket in two.",
         "Joining logs in a warehouse loses the parent and child structure and arrives hours late.",
-        "Timestamps cannot reliably match spans from concurrent runs."
+        "Timestamps cannot reliably match spans from concurrent runs.",
+        ""
       ]
     },
     {
@@ -918,17 +918,17 @@
       },
       "q": "What is the best next step?",
       "options": [
-        "Filter v42 traces with low scores and find their first wrong step",
         "Roll back the model to last month's version",
         "Retrain the judge on this week's traffic",
+        "Filter v42 traces with low scores and find their first wrong step",
         "Raise the sample rate to 100 percent and wait a week"
       ],
-      "answer": 0,
+      "answer": 2,
       "explain": "The drop sits on one prompt version, so the cause is in what v42 changed. Reading its low scorers against the same ticket types on v41 finds the pattern, and a few reads also rule out a judge quirk. The model did not change, and waiting adds data without an explanation.",
       "why": [
-        "",
         "The model is unchanged and v41 still scores 0.86 on it.",
         "Nothing shows the judge is wrong yet; read traces before touching the instrument.",
+        "",
         "More data of the same kind will not say why v42 scores lower."
       ]
     },
@@ -943,16 +943,16 @@
       "context": "Relay is adding EU customers. Their messages include names, addresses and order details. The team debugs from Langfuse cloud traces daily and builds eval cases from them.",
       "q": "Which capture policy fits best?",
       "options": [
-        "Mask personal fields in the SDK before export and keep structure, tokens and tool names",
         "Store full content and rely on the vendor's access controls",
+        "Mask personal fields in the SDK before export and keep structure, tokens and tool names",
         "Store only span names and durations, with no attributes",
         "Redact in the vendor UI after ingestion when someone asks"
       ],
-      "answer": 0,
+      "answer": 1,
       "explain": "Masking before export keeps personal data out of the vendor while leaving the spans debuggable. Full content puts EU personal data in another system, metadata only makes daily debugging and case building very hard, and redacting after ingestion means the data already left.",
       "why": [
-        "",
         "Access controls do not change that the data now sits in a third system with its own duties.",
+        "",
         "Without tokens, tool names or arguments, the traces stop answering debugging questions.",
         "Redacting after ingestion means the personal data already crossed to the vendor."
       ]
@@ -968,18 +968,18 @@
       "context": "For tickets triaged by Relay's worker fleet, the API trace ends at `queue publish triage`. The triage work, including the vLLM call, appears in Langfuse as separate traces with no parent, created about 200 ms later.",
       "q": "What is the most likely cause?",
       "options": [
-        "The trace context was not carried in the queue message headers",
         "The worker samples traces at a lower rate than the API",
         "The vLLM server does not support OpenTelemetry",
-        "The Langfuse backend is ingesting worker spans late"
+        "The Langfuse backend is ingesting worker spans late",
+        "The trace context was not carried in the queue message headers"
       ],
-      "answer": 0,
+      "answer": 3,
       "explain": "The worker traces exist, so instrumentation and ingestion work. They have no parent because the consumer found no trace context in the message and started a new trace. Injecting context on publish and extracting it on consume joins them.",
       "why": [
-        "",
         "Sampling would drop worker traces, not create unparented ones.",
         "The vLLM call is a client span made by the worker; the server does not need to emit anything.",
-        "Late ingestion delays spans but keeps their parent ids."
+        "Late ingestion delays spans but keeps their parent ids.",
+        ""
       ]
     },
     {
@@ -1118,11 +1118,11 @@
           "q": "What do you do first?",
           "options": [
             "Check the provider status page and wait for latency to recover",
-            "Split last evening's traces by prompt version and compare them",
             "Roll back prompt v42 and the model alias together",
+            "Split last evening's traces by prompt version and compare them",
             "Raise the agent timeout so that slow runs can finish"
           ],
-          "answer": 1,
+          "answer": 2,
           "explain": "Runs are flat and per-call latency at the gateway is steady at about 4 seconds, while model calls per run more than doubled, so the provider is not the story. Splitting traces by prompt version is one filter and halves the search. Rolling back everything at once would hide which change mattered.",
           "reveal": "v41 runs average 2.1 model calls and $0.040. v42 runs average 6.9 calls and $0.110, and the difference is all on order-status tickets."
         },
@@ -1130,11 +1130,11 @@
           "q": "You open a slow v42 trace. What do you look at first?",
           "options": [
             "The wording and tone of the final reply",
-            "The single longest span in the waterfall",
             "Span counts by name, and repeated spans' arguments",
+            "The single longest span in the waterfall",
             "The verdict recorded on the output guardrail"
           ],
-          "answer": 2,
+          "answer": 1,
           "explain": "Six or more calls per run means repetition, and repeated spans with their arguments show what the loop is. The reply and the guardrail look normal by construction, and no single span here is long.",
           "reveal": "Twelve `lookup_order` spans, all with `{\"order_id\": \"#88213\"}`, each returning `not_found`. The run ends when the harness limit fires.",
           "artifact": {
@@ -1146,23 +1146,23 @@
           "q": "Which span is the first wrong step?",
           "options": [
             "The final generation, which escalated",
-            "The first `lookup_order` call and its argument",
             "The twelfth call, when the limit fired",
-            "The input guardrail at the start"
+            "The input guardrail at the start",
+            "The first `lookup_order` call and its argument"
           ],
-          "answer": 1,
+          "answer": 3,
           "explain": "The first call carried a malformed id and every later span follows from it. The final generation and the limit are consequences of the loop.",
           "reveal": "The v42 diff adds: \"Quote the order number exactly as the customer wrote it.\" Customers often type `#88213`. The tool accepts digits only and returns `not_found` with no reason."
         },
         {
           "q": "What do you change?",
           "options": [
+            "Fix the tool's input handling and error, cap repeats, add a case",
             "Roll back v42 and leave the tool and harness alone",
             "Raise the tool call limit so the agent keeps trying",
-            "Fix the tool's input handling and error, cap repeats, add a case",
             "Move order-status tickets to a faster, cheaper model"
           ],
-          "answer": 2,
+          "answer": 0,
           "explain": "Rolling back removes today's trigger but leaves a tool that loops on any malformed id. Fixing the tool and capping identical calls makes the system robust, and the eval case proves it stays fixed. A higher limit or a faster model makes the loop longer or cheaper, not shorter.",
           "reveal": "With the tool fix, v42 averages 2.2 calls and $0.041 per run. The new case fails on the old tool and passes on the new one."
         }
@@ -1190,35 +1190,35 @@
           "q": "Where should the traces be stored?",
           "options": [
             "A cloud tracing service with redaction turned on",
-            "A self-hosted tracing backend inside the account",
             "The warehouse only, queried with SQL",
+            "A self-hosted tracing backend inside the account",
             "Each service's local disk"
           ],
-          "answer": 1,
+          "answer": 2,
           "explain": "The constraint is that customer text never leaves the account, so the backend must live inside it. Redaction lowers the risk but still sends text when it misses something. The warehouse is good for long-term analysis but has no trace viewer.",
           "reveal": "They plan self-hosted Langfuse on their Kubernetes cluster, with ClickHouse and blob storage, and give the two engineers ownership of upgrades and backups."
         },
         {
           "q": "How should they sample 300,000 runs a day?",
           "options": [
+            "Tail sampling: keep failures and refunds, sample the rest",
             "Keep every trace and never delete any of them",
             "Head sampling at 5 percent in every service",
-            "Tail sampling: keep failures and refunds, sample the rest",
             "No sampling, with a 24-hour retention window"
           ],
-          "answer": 2,
+          "answer": 0,
           "explain": "Tail sampling in the collector keeps the traces you will need and bounds volume. Head sampling discards rare failures before anyone knows they failed. Keeping everything forever is the cost problem they are trying to solve, and a 24-hour window is too short for complaints that arrive days later.",
           "reveal": "The collector buffers spans per trace and keeps about 12 percent of traces, including every error and every refund."
         },
         {
           "q": "What content policy do they apply inside the account?",
           "options": [
-            "Full content kept for 30 days in a restricted project, metadata for a year",
             "Full content forever, since it never leaves the account",
             "Metadata only, with no content anywhere",
-            "Full content, readable by every engineer"
+            "Full content, readable by every engineer",
+            "Full content kept for 30 days in a restricted project, metadata for a year"
           ],
-          "answer": 0,
+          "answer": 3,
           "explain": "Keeping content in-account solves the vendor question but not access or retention. A short window for content and a long one for metadata supports debugging and trend analysis while limiting what can leak or must be deleted on request.",
           "reveal": "Content is masked for card-like and email patterns even in-account, and the warehouse export carries only metadata and scores."
         }
