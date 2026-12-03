@@ -185,7 +185,8 @@
             "KV size grows with context length times concurrent sequences. Doubling one halves the other.",
             "The per-token figure depends on the architecture. It already assumes grouped-query attention, 8 key and value heads shared by 32 query heads; a model that stores all 32 would need four times as much per token.",
             "Weights are a fixed cost. Everything after them is the concurrency budget, which is why smaller weights buy more users.",
-            "vLLM prints the KV cache size and the maximum concurrency for the configured context length when it starts. Read that line instead of guessing."
+            "vLLM prints the KV cache size and the maximum concurrency for the configured context length when it starts. Read that line instead of guessing.",
+            "Activations are measured at warmup from a full-size step, so raising `--max-num-batched-tokens` grows that line and shrinks the KV cache. The 0.90 share is set explicitly here; current vLLM on CUDA uses all free memory after warmup unless you cap it."
           ]
         },
         {
@@ -204,8 +205,8 @@
             },
             {
               "name": "Activations and workspace",
-              "role": "Temporary tensors for the current step, largest during big batched prefills.",
-              "breaks": "Spikes past the reserved share: CUDA out of memory during a burst of long prompts."
+              "role": "Temporary tensors for the current step, largest during big batched prefills. The engine measures them at warmup from a full-size step.",
+              "breaks": "A larger per-step token budget reserves more here, so the KV cache printed at startup is smaller and peak traffic waits sooner."
             },
             {
               "name": "Runtime overhead",
@@ -221,17 +222,17 @@
         },
         {
           "t": "p",
-          "text": "vLLM manages the cache with **PagedAttention**: memory is split into blocks and handed to sequences as they grow, the way an operating system pages memory. It reserves its share of the card at startup, so a full cache usually shows as waiting and preemption, not as a crash. A sequence that is **preempted** loses its blocks and is recomputed later, which shows up as a stall for that user."
+          "text": "vLLM manages the cache with **PagedAttention**: memory is split into blocks and handed to sequences as they grow, the way an operating system pages memory. At startup it runs a full-size step, measures what that step needs, and gives the KV cache the memory left over, so a full cache usually shows as waiting and preemption, not as a crash. A sequence that is **preempted** loses its blocks and is recomputed later, which shows up as a stall for that user."
         },
         {
           "t": "code",
           "lang": "log",
           "title": "Three memory failures on the same replica type (excerpts; wording varies by version)",
-          "code": "# 1. At startup, after a teammate set --gpu-memory-utilization 0.42\nValueError: The model's max seq len (16384) is larger than the maximum number\nof tokens that can be stored in KV cache (8850)... \n\n# 2. At peak, engine healthy but short of KV blocks\nvllm:kv_cache_usage_perc        0.99\nvllm:num_requests_waiting       57\nvllm:num_preemptions_total      +312 in the last 5 minutes\n\n# 3. At peak, only while several 12k-token prompts prefill together\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB.",
+          "code": "# 1. At startup, after a teammate set --gpu-memory-utilization 0.42\nValueError: The model's max seq len (16384) is larger than the maximum number\nof tokens that can be stored in KV cache (8850)... \n\n# 2. At peak, engine healthy but short of KV blocks\nvllm:kv_cache_usage_perc        0.99\nvllm:num_requests_waiting       57\nvllm:num_preemptions_total      +312 in the last 5 minutes\n\n# 3. At peak, after a metrics sidecar on the same card started using memory\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB.",
           "notes": [
             "Case 1 is a configuration error caught at startup. Check the actual ValueError text in your version; the fix is more memory share or a shorter max-model-len.",
             "Case 2 is a capacity limit, not a bug. Requests queue and some are recomputed; add replicas, shorten contexts, or lower max-num-seqs.",
-            "Case 3 is activation memory from big batched prefills, or memory taken outside the engine's reservation. Lower `--max-num-batched-tokens` or the memory share."
+            "Case 3 is memory taken after startup by something the engine did not measure. vLLM measures free memory once, after warmup. Move the other process off the card, or cap the engine's share with `--gpu-memory-utilization` to leave it room."
           ]
         },
         {
@@ -392,7 +393,7 @@
           "t": "callout",
           "kind": "debug",
           "title": "p99 explodes while p50 is unchanged",
-          "text": "A minority of requests is having a different experience. Check whether the slow ones share a shape: very long prompts, very long outputs, preemptions, or one replica. Long prefills without chunking stall other users' streams; preempted sequences stall while they are recomputed; a replica that just started queues while its neighbors are idle."
+          "text": "A minority of requests is having a different experience. Check whether the slow ones share a shape: very long prompts, very long outputs, preemptions, or one replica. Long prefills in one big step, when the per-step token budget is large, stall other users' streams; preempted sequences stall while they are recomputed; a replica that just started queues while its neighbors are idle."
         },
         {
           "t": "reveal",
@@ -582,13 +583,13 @@
     {
       "symptom": "CUDA out of memory only at peak concurrency",
       "causes": [
-        "Activation spikes from large batched prefills",
-        "Memory used outside the engine's reservation, such as a sidecar",
+        "Another process on the card allocated memory after the engine measured free memory at startup",
+        "A sidecar or second model sharing the card with no headroom left for it",
         "An engine that allocates KV cache per request instead of reserving it"
       ],
-      "look": "The batch composition at the crash: how many long prompts were prefilling, `--max-num-batched-tokens`, and `nvidia-smi` for other processes.",
-      "confirm": "Crashes coincide with bursts of long prompts, or another process holds memory on the card.",
-      "fix": "Lower `--max-num-batched-tokens` or the memory share, move other processes off the card. Costs some prefill throughput."
+      "look": "`nvidia-smi` for other processes and when they started, the engine's `--gpu-memory-utilization`, and whether the crash follows another process starting.",
+      "confirm": "Another process holds memory on the card that it did not hold when the engine started.",
+      "fix": "Move other processes off the card, or cap the engine's share below the whole card to leave them room. Costs some KV cache."
     },
     {
       "symptom": "Tokens per second per user falls as concurrency rises",
@@ -620,7 +621,7 @@
       ],
       "look": "Slowest requests grouped by prompt length, output length, preemption count and replica.",
       "confirm": "Slow requests share a shape or a replica.",
-      "fix": "Keep chunked prefill on, cap context per route, and fix routing to the odd replica."
+      "fix": "Keep chunked prefill on with a moderate `--max-num-batched-tokens`, cap context per route, and fix routing to the odd replica."
     },
     {
       "symptom": "Engine fails at startup: max seq len larger than what the KV cache can store",
@@ -636,9 +637,10 @@
       "symptom": "Preemption counter rising and some users see long stalls mid-answer",
       "causes": [
         "KV cache full at peak",
-        "Context limit allows a few very long sequences"
+        "Context limit allows a few very long sequences",
+        "`--max-num-batched-tokens` raised, which shrinks the KV cache at startup"
       ],
-      "look": "`vllm:num_preemptions` rate and `vllm:kv_cache_usage_perc`.",
+      "look": "`vllm:num_preemptions` rate, `vllm:kv_cache_usage_perc`, and the KV cache size in the startup log after any setting change.",
       "confirm": "Preemptions rise only when KV usage is near 1.",
       "fix": "Lower max-num-seqs, cap context, quantize the KV cache, or add replicas."
     },
@@ -779,24 +781,29 @@
       "level": 3,
       "tags": [
         "kv-cache",
-        "out-of-memory"
+        "preemption"
       ],
-      "context": "A Relay triage replica crashes with CUDA out of memory, but only at peak, and always while several 12,000-token prompts are being prefilled at once. Last week someone raised `--max-num-batched-tokens` from 8,192 to 65,536 to improve TTFT.",
+      "context": "Last week someone raised `--max-num-batched-tokens` on Relay's triage replicas from 8,192 to 65,536 to improve TTFT for long tickets. Since then, at peak, `vllm:kv_cache_usage_perc` sits near 1, waiting requests and preemptions have climbed, and traffic is unchanged. No replica has crashed. The startup logs from before and after the change are below.",
       "q": "What is the most likely cause?",
       "options": [
-        "The KV cache is too small for the configured context length",
-        "Activation memory from very large batched prefills exceeds the headroom",
-        "The model weights are too large for the accelerator",
-        "Prefix caching is leaking blocks between requests"
+        "A sidecar on the card took memory the engine expected to use",
+        "A larger step budget reserved more memory, shrinking the KV cache",
+        "Prefix caching stopped hitting, so each request needs more blocks",
+        "The max-num-seqs cap of 64 is now too high for the card"
       ],
       "answer": 1,
-      "explain": "Activation memory scales with the tokens processed in one step, and the change allows eight times as many. Several long prompts prefilling together now spike past the headroom. A small KV cache would cause waiting and preemption, and oversized weights would fail at startup.",
+      "explain": "vLLM runs a full-size step during warmup and sizes the KV cache from the memory left afterward, so a per-step budget eight times larger keeps about 5 GB more for activations and gives the KV cache about a fifth fewer tokens. The startup log shows the pool shrank before any traffic; at peak the smaller pool fills, so requests wait and get preempted. A sidecar would cause a crash instead.",
       "why": [
-        "A small KV cache shows up as waiting, preemption or a startup error, not a peak-only crash.",
+        "Memory taken after startup by another process shows as an out-of-memory crash, not as a smaller KV figure printed at startup.",
         "",
-        "Weights that do not fit fail at load time, every time.",
-        "Cached blocks live inside the reserved KV area and are evicted normally."
-      ]
+        "Hit rate changes how many blocks requests use, not the pool size the engine printed before any traffic arrived.",
+        "The cap did not change and fit before; the pool shrank under it because of the other setting."
+      ],
+      "artifact": {
+        "lang": "log",
+        "title": "Triage replica startup log, before and after (excerpts; illustrative, wording varies by version)",
+        "code": "# before, --max-num-batched-tokens 8192\nAvailable KV cache memory: 22.35 GiB\nGPU KV cache size: 183,104 tokens\nMaximum concurrency for 16,384 tokens per request: 11.18x\n\n# after, --max-num-batched-tokens 65536\nAvailable KV cache memory: 17.70 GiB\nGPU KV cache size: 144,958 tokens\nMaximum concurrency for 16,384 tokens per request: 8.85x"
+      }
     },
     {
       "id": "d32-q04",
@@ -956,19 +963,19 @@
         "tail-latency",
         "chunked-prefill"
       ],
-      "context": "On one triage replica, ITL p99 jumped to 900 ms while ITL p50 stayed at 25 ms. The spikes line up with arrivals of 30,000-token prompts. During a debugging session last week, someone started the replica with chunked prefill disabled.",
+      "context": "On one triage replica (max-model-len 16,384), ITL p99 jumped to 700 ms while ITL p50 stayed at 25 ms. The spikes line up with arrivals of 14,000-token prompts. Last week someone raised `--max-num-batched-tokens` from 8,192 to 16,384 so long tickets would get their first token sooner.",
       "q": "What is the best next step?",
       "options": [
-        "Restart the replica with chunked prefill enabled again",
+        "Lower max-num-batched-tokens back to 8,192",
         "Double max-num-seqs so long prompts get their own slots",
         "Move the replica to an accelerator with more memory",
         "Disable streaming so users do not see the pauses"
       ],
       "answer": 0,
-      "explain": "Without chunking, a 30,000-token prefill runs as one long step and every running stream waits for it, which shows only in the tail. Chunked prefill interleaves that work with decode. More slots or memory do not change step length, and hiding the stream hides the symptom.",
+      "explain": "Chunked prefill splits a prompt to fit the per-step token budget. With the budget at 16,384, a 14,000-token prompt prefills in one long step and every running stream waits for it, which shows only in the tail. vLLM's tuning guide says smaller budgets favor ITL and larger ones favor TTFT. More slots or memory do not change step length.",
       "why": [
         "",
-        "More slots do not shorten the giant prefill step that blocks everyone.",
+        "More slots do not shorten the long prefill step that every running stream waits for.",
         "Memory is not the issue; the pause comes from one long compute step.",
         "This hides the pauses from users and leaves the latency in place."
       ]

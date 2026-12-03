@@ -175,7 +175,7 @@
           "notes": [
             "`--max-model-len` sets the context limit; longer prompts get a 400 before any GPU work.",
             "`--max-num-seqs` caps running sequences per step; `--max-num-batched-tokens` caps tokens per step, which trades TTFT against ITL.",
-            "`--gpu-memory-utilization` is the share of the card the engine may use. What is left after weights becomes KV cache.",
+            "`--gpu-memory-utilization` caps the share of the card the engine may use; current vLLM on CUDA uses all free memory by default, so set it only to leave room for something else. What is left after weights and warmup becomes KV cache.",
             "`--max-num-queued-reqs` caps requests in flight, running or waiting. Beyond it the engine answers 503 so the caller can retry elsewhere.",
             "The GPU is requested only under `limits`; Kubernetes treats that as the request too."
           ]
@@ -206,7 +206,7 @@
               "max-num-batched-tokens",
               "Faster first token for long prompts",
               "Steadier streams for running users",
-              "TTFT and ITL tails; memory spikes"
+              "TTFT and ITL tails; KV cache size at startup"
             ],
             [
               "gpu-memory-utilization",
@@ -329,7 +329,7 @@
             {
               "actor": "Engine",
               "label": "Warms up and reports ready",
-              "detail": "It profiles memory, allocates the KV cache and captures execution graphs, then answers health checks.",
+              "detail": "It runs a full-size step, captures execution graphs, sizes the KV cache from the memory left, then answers health checks.",
               "fail": "A readiness probe that only checks the port sends traffic before the engine can serve."
             }
           ]
