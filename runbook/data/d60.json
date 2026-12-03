@@ -1,0 +1,1671 @@
+{
+  "id": "d60",
+  "day": 60,
+  "phase": "p11",
+  "title": "Capstone two: design reviews across the AI stack",
+  "tagline": "One map from symptom to layer, the decisions that keep returning, a vertical design, then six reviews and incidents.",
+  "minutes": 60,
+  "why": "Part two added five layers between a customer's message and Relay's answer, and each one can produce a symptom that looks like a model problem. This day turns days 31 to 59 into one map for routing a symptom, one ledger for design choices, and one worked vertical design. The drills and questions cross days on purpose, because real incidents and design reviews do.",
+  "objectives": [
+    "Route a part two symptom to the layer to suspect first and name the evidence that confirms or clears it",
+    "Find the first wrong step in a trace and test it by pinning versions and replaying that step",
+    "Name the recurring tradeoff behind a design choice and ask the question that settles it for one route or action",
+    "Lay out a vertical deployment by its system of record, action surfaces, rules, review levels, economics and proof of effect",
+    "Separate an AI feature's credited results from its incremental contribution before deciding it pays"
+  ],
+  "lessons": [
+    {
+      "id": "d60-l1",
+      "title": "The AI stack map: from symptom to layer",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Part two sits on top of part one's backend in five layers. Each recurring symptom points to a short list of them, and your first move is the cheapest evidence that clears one."
+        },
+        {
+          "t": "layers",
+          "title": "Part two in five layers, top to bottom",
+          "layers": [
+            {
+              "name": "Product (days 55 to 59)",
+              "role": "Grounding, review levels, media, being found, measured effect.",
+              "breaks": "Unsupported claims, rubber-stamp review, growth no holdout confirms."
+            },
+            {
+              "name": "Governance and measurement (50 to 54)",
+              "role": "Delegated identity, policy at the action, traces, evals, evidence.",
+              "breaks": "Service tokens, paths around enforcement, scores that moved with the instrument."
+            },
+            {
+              "name": "Agent runtime (46 to 49)",
+              "role": "Durable workflows, keyed actions with receipts, MCP tools, sandboxes.",
+              "breaks": "Restarts from step one, writes that run twice, tools that return too much."
+            },
+            {
+              "name": "Data (38 to 45)",
+              "role": "Warehouse, change capture, labels, retrieval, graph, memory, tuned weights.",
+              "breaks": "Stale or leaky indexes, memory holding lookups, labels shifting under an eval."
+            },
+            {
+              "name": "Model and inference (31 to 37)",
+              "role": "Token bill, engines, model choice, LiteLLM routing, GPUs.",
+              "breaks": "Moved aliases, silent fallbacks, KV cache pressure at peak."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Before any layer, ask the day 6 question: what changed? Part two adds a **change surface**, everything that alters behavior without a code deploy: a model alias, a prompt version, an index build, an eval set or judge, a policy bundle or operating domain, a gateway route. Most drills here start with two of these on the same night."
+        },
+        {
+          "t": "compare",
+          "caption": "Eight recurring symptoms and the layer to suspect first",
+          "columns": [
+            "",
+            "Layer to suspect first",
+            "Evidence that confirms or clears it"
+          ],
+          "rows": [
+            [
+              "Cost per resolved task up, traffic flat",
+              "Model and inference, then agent runtime (days 31, 35, 52)",
+              "Calls per task times cost per call; cached input share; repeated tool calls in traces"
+            ],
+            [
+              "Behavior changed overnight, nobody deployed",
+              "Model and inference: a moved alias or a fallback (days 34, 35, 45)",
+              "Requested against served model per call; the revision each replica resolved"
+            ],
+            [
+              "First token slow at peak, tokens per second flat",
+              "Model and inference: queueing in the engine (days 32, 33)",
+              "Queue, prefill and decode times; waiting requests, KV cache usage, preemptions"
+            ],
+            [
+              "Fluent answer quotes a deleted or old policy",
+              "Data: index freshness or a memory row (days 39, 41, 43)",
+              "Cited chunk and document version against the source; delete lag; memory rows in the prompt"
+            ],
+            [
+              "An action ran twice, or \"done\" with no record",
+              "Agent runtime (days 46, 47)",
+              "Receipts and idempotency keys against the system of record; reset or replayed runs"
+            ],
+            [
+              "A user sees data that is not theirs",
+              "Governance (days 35, 41, 50)",
+              "Token subject and scope on the tool span; cache key fields; the ACL stored on the chunk"
+            ],
+            [
+              "Eval score jumped or fell, no model or prompt change",
+              "Measurement (days 40, 45, 53)",
+              "Dataset, label, judge and judge-prompt versions; infrastructure errors among failed cases"
+            ],
+            [
+              "A metric rose and the business did not",
+              "Product (days 58, 59)",
+              "The metric's denominator, a holdout or comparison group, contribution per order"
+            ]
+          ],
+          "verdict": "Use the middle column to pick where to look and the right column to decide quickly. When the evidence clears a layer, move on and do not return to it without new evidence."
+        },
+        {
+          "t": "h",
+          "text": "The trace is the map's instrument"
+        },
+        {
+          "t": "flow",
+          "title": "From report to layer in part two",
+          "steps": [
+            {
+              "actor": "You",
+              "label": "State the symptom with its denominator",
+              "detail": "\"Cost is up\" becomes \"cost per resolved refund ticket rose 60 percent since Tuesday\".",
+              "fail": "A traffic rise and a regression look the same."
+            },
+            {
+              "actor": "Change log",
+              "label": "List every change, versions included",
+              "detail": "Code and config, plus everything on the change surface.",
+              "fail": "The visible change of two takes the blame."
+            },
+            {
+              "actor": "Gateway log",
+              "label": "Confirm what actually served",
+              "detail": "Requested and served model, route, fallbacks, and who returned any 429 (day 35).",
+              "fail": "A silent fallback looks like a model regression."
+            },
+            {
+              "actor": "Trace",
+              "label": "Find the first wrong step",
+              "detail": "Stop at the first span whose output was already wrong: memory, retrieval, tool, generation or guardrail (day 52).",
+              "fail": "Judging the final reply hides which layer broke."
+            },
+            {
+              "actor": "System of record",
+              "label": "Check the end state",
+              "detail": "Query the record by receipt or key once the workflow has finished (days 47, 53).",
+              "fail": "You trust \"done\", or fail a refund still running."
+            },
+            {
+              "actor": "Replay",
+              "label": "Pin versions and replay the step",
+              "detail": "Rerun that one step with recorded inputs. Still wrong points at model or prompt; right points at the inputs.",
+              "fail": "Changing several things at once teaches nothing."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "The model takes the blame for every layer",
+          "text": "The deleted policy was a missed delete (day 39). The unwanted store credit was a memory row (day 43). Two answers for one ticket were two revisions on one pool (day 45). Two refunds were two keys (day 47). Tripled escalations were a stale threshold (day 56). Each time, someone first wanted to edit the prompt."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Pin, replay, compare versions",
+          "text": "Compare requested and served model in the gateway log. Replay the first wrong step's recorded inputs against the pinned model. Diff every version on the change surface between a good and a bad run, dataset and judge included when the symptom is an eval score."
+        },
+        {
+          "t": "check",
+          "q": "After a triage model upgrade, the online store's escalation rate tripled with the threshold unchanged. Which evidence decides between \"the new model is worse\" and \"the threshold no longer fits\"?",
+          "options": [
+            "Twenty escalated transcripts read by the support lead",
+            "The threshold table rebuilt on labeled tickets for the new model version",
+            "The gateway log of requested against served model for triage calls",
+            "A rollback to the old model and a comparison of tomorrow's escalation rate"
+          ],
+          "answer": 1,
+          "explain": "A threshold belongs to the model version it was picked on, because scores shift between versions (day 56). Rebuilding the missed and false handoff table on labeled tickets shows whether the new model separates cases worse or only scores them differently. Transcripts and a rollback cannot tell those apart."
+        },
+        {
+          "t": "reveal",
+          "prompt": "A trace for a wrong refund answer shows the retrieval span returned the current policy chunk, and the generation's input contains it, next to a memory row stating the old policy. Which layers are cleared, and what is the suspect?",
+          "answer": "The index and retrieval are cleared, since they returned the right version. The memory row is the first wrong input: it stored a policy fact that should be looked up each time (day 43). Replaying the generation without that row tells you whether the model would have answered correctly."
+        }
+      ]
+    },
+    {
+      "id": "d60-l2",
+      "title": "The decision ledger",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "The same few decisions came back on almost every day of part two, under different names. A **settling question** is the one question that decides a recurring tradeoff for a given route or action. Learn the five main entries and their questions, and a design review becomes a short list of questions you ask out loud instead of a debate about tools."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Rent or run: who operates the model (days 33, 34, 36)",
+          "options": [
+            {
+              "name": "Rent: hosted API or dedicated deployment",
+              "gain": [
+                "No GPU on-call",
+                "Capacity and upgrades belong to the provider",
+                "Pay only for tokens used"
+              ],
+              "cost": [
+                "Models and aliases move on the provider's schedule",
+                "Data leaves under the provider's terms",
+                "Price per token at every volume"
+              ],
+              "choose": "Choose this for hard, varied, spiky or new work, which is why Relay rents its reply model."
+            },
+            {
+              "name": "Run: your own engine",
+              "gain": [
+                "Weights, data and engine settings are yours",
+                "Cost per token falls at steady high utilization"
+              ],
+              "cost": [
+                "Someone carries the pager for GPUs",
+                "Cost per token rises when traffic is low",
+                "Capacity and placement are your problem"
+              ],
+              "choose": "Choose this for narrow, steady, high-volume work whose data must stay inside, such as Relay's 8B triage."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Pin or follow: who moves the version (days 34, 45, 53)",
+          "options": [
+            {
+              "name": "Pin revisions and snapshots",
+              "gain": [
+                "Same inputs give comparable results next month",
+                "Rollback has a known target"
+              ],
+              "cost": [
+                "You schedule upgrades and retirements",
+                "Fixes wait until you move"
+              ],
+              "choose": "Choose this for anything a release, an eval or an audit depends on: models, tokenizers, prompts, eval sets and judges."
+            },
+            {
+              "name": "Follow aliases",
+              "gain": [
+                "Improvements arrive without work",
+                "Retirements cannot catch you on an old ID"
+              ],
+              "cost": [
+                "Behavior changes with no deploy",
+                "Last month's result cannot be reproduced"
+              ],
+              "choose": "Choose this for sandboxes and notebooks, or in production only if every call logs the version it resolved."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Instruct or enforce: where a rule lives (days 43, 47, 50, 51)",
+          "options": [
+            {
+              "name": "Instruct in the prompt",
+              "gain": [
+                "Fast to write and change",
+                "Handles judgment and tone"
+              ],
+              "cost": [
+                "Lowers the miss rate without preventing misses",
+                "Injected text can argue with it"
+              ],
+              "choose": "Choose this for tone, helpfulness and judgment calls where one miss is cheap."
+            },
+            {
+              "name": "Enforce in code or the data source",
+              "gain": [
+                "Holds whatever the model writes",
+                "Testable, with a decision log"
+              ],
+              "cost": [
+                "The rule must be written precisely",
+                "Every path to the action needs the check"
+              ],
+              "choose": "Choose this for money, data leaving, records changing, and who may act for whom."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Automate or review: who decides each action (days 47, 51, 56)",
+          "options": [
+            {
+              "name": "Automate the decision",
+              "gain": [
+                "Speed and scale",
+                "Staff time goes to exceptions"
+              ],
+              "cost": [
+                "Errors reach customers before anyone looks",
+                "Needs monitors, sampling and a stop control"
+              ],
+              "choose": "Choose this when an error is cheap, reversible and verifiable, such as order-status answers or POS price sync."
+            },
+            {
+              "name": "A person approves or drafts are reviewed",
+              "gain": [
+                "A person catches what checks cannot",
+                "Accountability is clear"
+              ],
+              "cost": [
+                "Queue capacity becomes the limit",
+                "Review decays into rubber-stamping"
+              ],
+              "choose": "Choose this when an action is irreversible, costly or hard to verify, such as allergen text or refunds over the cap."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Believe or measure: what counts as evidence (days 53, 54, 55, 59)",
+          "options": [
+            {
+              "name": "Believe the report",
+              "gain": [
+                "Immediate and free",
+                "Good enough to operate day to day"
+              ],
+              "cost": [
+                "Credits the AI with what would have happened anyway",
+                "A judge, a green CI or a citation count can pass wrong work"
+              ],
+              "choose": "Choose this for operating dashboards whose numbers nobody will spend money on."
+            },
+            {
+              "name": "Measure against a check or a counterfactual",
+              "gain": [
+                "Says what the change caused",
+                "Survives a skeptical finance team"
+              ],
+              "cost": [
+                "Needs holdouts, labels or runs",
+                "Slower, with wide intervals at small scale"
+              ],
+              "choose": "Choose this before you spend, ship or claim: a budget, a release gate, a price or a sales story."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Each entry has its settling question. Rent or run: is volume steady enough that GPU-hours at your real utilization beat tokens, and will someone carry the pager? Pin or follow: would you notice, and could you roll back, if it moved under you? Instruct or enforce: what does one miss cost? Automate or review: is the action cheap, reversible and verifiable if wrong? Believe or measure: what evidence would change your mind, and do you have it?"
+        },
+        {
+          "t": "compare",
+          "caption": "Four more entries that recur",
+          "columns": [
+            "",
+            "The question that settles it",
+            "Where you met it"
+          ],
+          "rows": [
+            [
+              "Resume or restart",
+              "Is the work slow or costly, does it write elsewhere, does it wait on people?",
+              "Days 46, 49"
+            ],
+            [
+              "Fresh or cheap",
+              "Does one stale answer only miss a fact, or say something wrong or unauthorized?",
+              "Days 35, 38, 39"
+            ],
+            [
+              "Build or buy",
+              "Is this the core of the product, or the long tail where breadth beats control?",
+              "Days 40, 43, 48, 52, 53, 58"
+            ],
+            [
+              "General or specialized",
+              "Is the task narrow, stable and high-volume, with labels you may use?",
+              "Days 34, 44"
+            ]
+          ],
+          "verdict": "When a design review stalls, name the entry and ask its question out loud. Most disagreements are two people answering different questions."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Deciding once for the whole product",
+          "text": "Every entry is decided per route, per action and per tenant. Relay rents its reply model and runs its triage model. It enforces the refund cap and instructs tone. It owns order-status answers and only drafts complaint replies. A team that calls itself \"self-hosted\" or \"autonomous\" has stopped asking the question case by case."
+        },
+        {
+          "t": "callout",
+          "kind": "insight",
+          "title": "Start on the side you can measure and undo",
+          "text": "When the settling question has no answer yet, take the side that produces evidence and can be reversed: rent before you run, pin before you follow, review before you automate. Each later move should arrive with the measurement that justified it, such as a load test, a labeled threshold table or a holdout."
+        },
+        {
+          "t": "check",
+          "q": "Restaurant tenants want Relay never to issue a refund above $40 without a manager. A teammate proposes a system prompt rule, since the model already follows it in 99 percent of eval cases. Which ledger entry is this, and which side fits?",
+          "options": [
+            "Instruct or enforce: check the cap at the tool boundary",
+            "Automate or review: send every refund to a manager",
+            "Believe or measure: run a larger eval before deciding"
+          ],
+          "answer": 0,
+          "explain": "Money moving past a stated limit is the enforce side: one miss in a hundred is a real payout, and injected text can push the rate higher. The cap belongs in the policy check before `issue_refund` runs (day 51). Reviewing every refund throws away the small-refund automation the domain allows."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Name one Relay decision where the same ledger entry lands on opposite sides for two routes, and the fact that tips each one.",
+          "answer": "Rent or run: the reply model is rented because replies are hard and varied, while triage runs on a self-served 8B model because it is narrow, steady at tens of thousands of tickets a day, and its text must stay inside. Automate or review splits the same way between price sync and allergen edits."
+        }
+      ]
+    },
+    {
+      "id": "d60-l3",
+      "title": "Vertical AI: taking the stack into one industry",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Vertical AI** is AI built around one industry's records, actions, rules and economics. Your Atlas entry warns that a domain label proves nothing; the test is whether the product carries one job from request to verified result. Relay for restaurant groups (days 55 to 59) is the worked design."
+        },
+        {
+          "t": "compare",
+          "caption": "Relay for restaurant groups, read as a vertical design",
+          "columns": [
+            "",
+            "In the restaurant deployment",
+            "Days that carry it"
+          ],
+          "rows": [
+            [
+              "System of record",
+              "The point-of-sale system: menu, prices, orders, payments, kitchen tickets",
+              "39, 47, 55"
+            ],
+            [
+              "Action surfaces",
+              "Guest messages, direct orders, refunds, phone orders, menus and delivery listings",
+              "47, 48, 57, 58"
+            ],
+            [
+              "Rules",
+              "Operating domain: four refund intents, a $40 cap, allergens out of scope, POS feed under 15 minutes old",
+              "51, 56"
+            ],
+            [
+              "Workflow owner",
+              "The group's operations lead answers for outcomes; Relay runs routine steps inside the domain",
+              "50, 56"
+            ],
+            [
+              "Human review",
+              "Approve before: refunds over the cap, allergen edits, catering cancels. Sample the rest",
+              "47, 56"
+            ],
+            [
+              "Economics",
+              "Contribution per order by channel, minus AI, review and subscription cost",
+              "31, 59"
+            ],
+            [
+              "Proof it worked",
+              "Location holdouts and switchbacks, never the vendor's attributed count",
+              "58, 59"
+            ]
+          ],
+          "verdict": "Fill these rows before writing a prompt for any new industry. A row you cannot fill is the risk."
+        },
+        {
+          "t": "h",
+          "text": "System of record and action surfaces"
+        },
+        {
+          "t": "p",
+          "text": "A **system of record** holds the authoritative state; other copies follow it. For a restaurant that is the POS, tying orders, payment, kitchen routing and reports together. Relay reads menus and prices from it, writes orders and refunds through it, and pushes menu changes to the site and delivery listings. Every price, hour or ingredient Relay states should trace to a versioned POS record (day 55)."
+        },
+        {
+          "t": "p",
+          "text": "POS vendors build assistants into the record itself. Toast describes Toast IQ as answering questions on sales, labor and menus and, depending on products, data and permissions, updating items, stock or shifts with explicit confirmation. Owner describes Owner Agent as looking up order and account information and preparing eligible menu, price, hours and website changes that the operator approves before they go live."
+        },
+        {
+          "t": "p",
+          "text": "Both follow request, proposed change, approval, publication: day 47's offer and transaction at day 56's assist level. **Workflow ownership** means coordinating the whole path to a verified result. A missing-item refund touches SMS, the POS, a delivery platform and the card processor; Relay earns its place by closing that loop with a receipt."
+        },
+        {
+          "t": "flow",
+          "title": "One guest refund through the whole stack",
+          "steps": [
+            {
+              "actor": "Guest",
+              "label": "Texts that a side dish is missing",
+              "detail": "Harbor delivery order 55311, worth $24."
+            },
+            {
+              "actor": "Triage model",
+              "label": "Labels intent, extracts fields",
+              "detail": "The self-served 8B model returns missing_item and the order number (days 32 to 34).",
+              "fail": "A misroute sends it to the wrong queue unnoticed."
+            },
+            {
+              "actor": "API",
+              "label": "Checks the operating domain",
+              "detail": "Intent, channel, amount and POS feed age sit inside domain version 4 (day 56).",
+              "fail": "A stale POS feed must take it out of domain."
+            },
+            {
+              "actor": "Agent",
+              "label": "Looks up the order through MCP",
+              "detail": "The LangGraph agent calls `lookup_order` under the guest's delegated token (days 48, 50).",
+              "fail": "A service token exposes other guests' orders."
+            },
+            {
+              "actor": "Policy check",
+              "label": "OPA allows or denies",
+              "detail": "Policy checks the cap and ownership before the refund runs (day 51).",
+              "fail": "A path that skips it can pay a denied refund."
+            },
+            {
+              "actor": "Temporal",
+              "label": "Refunds with a stable key",
+              "detail": "A workflow refunds with a key from ticket and intent, then writes a receipt (days 46, 47).",
+              "fail": "A per-attempt key turns a timeout into two refunds."
+            },
+            {
+              "actor": "Langfuse and evals",
+              "label": "Records, scores and samples",
+              "detail": "A judge scores sampled traces; a reviewer sees some small refunds (days 52, 53, 56).",
+              "fail": "Unsampled, a wrong policy runs for weeks."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Unit economics, and how you would know it worked"
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Relay at the Harbor location, one month (illustrative numbers)",
+          "code": "COST\nconversations handled         3,000 x  $0.10 AI cost   =    $300\nsampled human review             15 h x $24.00         =    $360\nRelay subscription                                     =  $1,200\ntotal                                                  =  $1,860\n\nVALUE  (direct orders taken through Relay: 1,000)\nwould have ordered direct anyway   500 x  $0.00        =      $0\nshifted from a marketplace         300 x $10.00        =  $3,000\nincremental (location holdout)     200 x $20.80        =  $4,160\ntotal                                                  =  $7,160\n\ncontribution per $40 order before Relay costs:\n  direct $20.80, marketplace $10.80 (day 59 figures without its $1.30 channel line)\n\nvendor-style claim: 1,000 orders x $40 = $40,000 \"driven by AI\"",
+          "notes": [
+            "Relay's costs sit in the cost block, so value uses contribution before the channel line: day 59's $19.50 is $20.80 minus $1.30.",
+            "A shifted order is worth the commission avoided, $20.80 minus $10.80. An order that would have come direct anyway adds nothing.",
+            "The 500, 300 and 200 split comes from comparison locations and is the least certain line. At 100 incremental orders, value falls by $2,080 to $5,080.",
+            "The vendor-style claim counts revenue and credits every order."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Growth the kitchen cannot serve",
+          "text": "Orders Relay adds at 19:00 compete with dine-in for the same line. If orders rise while remakes and waits climb, the added cost can exceed the added contribution. Measure orders with waits and accuracy, and test peak-hour changes with a switchback (day 59)."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Integrate deeply with one POS or broadly with several",
+          "options": [
+            {
+              "name": "Deep with one POS",
+              "gain": [
+                "Richer actions with confirmed writes",
+                "One set of data definitions"
+              ],
+              "cost": [
+                "Market limited to that POS's customers",
+                "Overlaps with assistants the POS vendor builds in"
+              ],
+              "choose": "Choose this when most target groups already run that POS and its API exposes the writes you need."
+            },
+            {
+              "name": "Broad across several",
+              "gain": [
+                "Serves groups with mixed systems",
+                "Coordinates POS, delivery and listings"
+              ],
+              "cost": [
+                "A connector and a metric mapping per POS",
+                "Fewer actions on the weakest system"
+              ],
+              "choose": "Choose this when customers run mixed systems, like day 55's group with two locations on an older POS."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Keeping the skill after day 60"
+        },
+        {
+          "t": "list",
+          "style": "number",
+          "items": [
+            "When something breaks, place it on the map and open that layer's field guide.",
+            "Before a design review, search the Scenarios tab for the situation and read its skip column first.",
+            "Each week, read one Reading entry from the layer you worked in, only the part its note recommends.",
+            "When you add an entry to your Atlas, note its layer and the ledger entry it changes. If it changes none, file it as reference for now.",
+            "Turn each real incident into a drill and a regression eval case. Retake the part two exam in a month and reread the days you missed."
+          ]
+        },
+        {
+          "t": "check",
+          "q": "A restaurant group's dashboard shows 1,000 direct orders a month at Harbor \"driven by Relay\", worth $40,000. What do you need before treating any of it as value?",
+          "options": [
+            "A comparison that splits incremental, shifted and would-have-happened orders",
+            "A shorter attribution window so fewer orders get credited",
+            "The number of guest conversations Relay handled that month"
+          ],
+          "answer": 0,
+          "explain": "Credit is a reporting rule; value needs a counterfactual (day 59). Only comparison locations or a holdout say how many orders Relay caused or moved from a marketplace. A shorter window still credits orders that would have happened."
+        },
+        {
+          "t": "reveal",
+          "prompt": "For changing a dish's price on delivery listings, name the system of record, the action surface and the review level.",
+          "answer": "The POS menu is the record, the delivery platform listing is the action surface, and price sync from the POS can run on its own with monitors (day 56). It is reversible and verifiable against the POS. An allergen edit on the same listing stays at approve before."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Behavior changed overnight and nobody deployed",
+      "causes": [
+        "A provider alias moved to a new model",
+        "A gateway fallback served another deployment",
+        "Replicas resolved different revisions after a restart"
+      ],
+      "look": "The gateway log for requested against served model per call, and the revision each replica reports at startup (days 34, 35, 45).",
+      "confirm": "The served model or resolved revision changes at the same minute the behavior does.",
+      "fix": "Pin a dated snapshot or revision, and move it only after the eval passes. You take on scheduling upgrades yourself."
+    },
+    {
+      "symptom": "Cost per resolved ticket up sharply while ticket volume is flat",
+      "causes": [
+        "More calls per task from a loop or failing tool",
+        "Larger calls from a broken cache prefix or bigger evidence",
+        "Spend moved to a pricier fallback"
+      ],
+      "look": "Split spend into tasks, calls per task and cost per call from the gateway log, then read traces of the costliest tasks (days 31, 52).",
+      "confirm": "One factor moved: calls per task with a repeated tool call, or cost per call with cached input near zero.",
+      "fix": "Fix the tool error text or the prompt layout, and alert on calls per task and cost per resolved task."
+    },
+    {
+      "symptom": "Eval score jumped or dropped and the candidate model and prompt did not change",
+      "causes": [
+        "Labels or the eval set version changed",
+        "The judge model or judge prompt moved",
+        "Infrastructure failures graded as wrong answers"
+      ],
+      "look": "Versions of dataset, judge and judge prompt for both runs, and failed cases split by error type and served deployment (days 40, 53).",
+      "confirm": "Rescoring stored outputs with one version held fixed reproduces the move, or failures cluster on timeouts and fallbacks.",
+      "fix": "Pin and record every measurement version, and report infrastructure errors apart from model failures."
+    },
+    {
+      "symptom": "Relay quotes a policy, price or hour that changed days ago",
+      "causes": [
+        "A missed delete or update in the index",
+        "A memory row storing a fact a tool should look up",
+        "A sync job reading a retired source"
+      ],
+      "look": "The first wrong span in the trace: memory recall, retrieval chunk version, or the tool result (days 39, 43, 52).",
+      "confirm": "That span already holds the old value while the source of record holds the new one.",
+      "fix": "Fix the path that carried the stale value, and measure freshness end to end with a canary change."
+    },
+    {
+      "symptom": "An action ran twice, or the agent said \"done\" and the record has nothing",
+      "causes": [
+        "An idempotency key minted per attempt or per run",
+        "An ambiguous write retried without reconciling",
+        "A grader or agent read the record before the workflow finished"
+      ],
+      "look": "Receipts and the provider's records by order reference, with the key on each (days 46, 47).",
+      "confirm": "Two different keys for one intent, or a timeout on an attempt the provider shows as paid.",
+      "fix": "Derive keys from task and intent, and reconcile before any retry, reset or manual replay."
+    },
+    {
+      "symptom": "A customer sees an answer or record that belongs to another customer or tenant",
+      "causes": [
+        "A cache keyed without tenant or user",
+        "A service token where a delegated one belonged",
+        "An index ACL out of date"
+      ],
+      "look": "The trace for a cache hit with no retrieval or generation, and the token subject and scope on each tool span (days 35, 41, 50).",
+      "confirm": "The served entry or row was written under another tenant or user.",
+      "fix": "Put tenant and user in every cache key and enforce access in the data source. Expect fewer cache hits."
+    },
+    {
+      "symptom": "Policy says deny and the action happened anyway",
+      "causes": [
+        "A replay, admin or batch path that skips the enforcement point",
+        "A wrapper that swallows policy errors"
+      ],
+      "look": "The executing system's record for the action and its decision id (day 51).",
+      "confirm": "The action carries no decision id, or one that says deny.",
+      "fix": "Make the executing service require an allow decision for every path, and alert on actions without one."
+    },
+    {
+      "symptom": "Time to first token climbs at dinner peak while replicas sit at their maximum",
+      "causes": [
+        "A raised context limit cut sequences per replica",
+        "Long prompts arriving at peak",
+        "A pool sized below the peak"
+      ],
+      "look": "Running and waiting requests, KV cache usage and preemptions per replica, against any engine setting change (days 32, 33).",
+      "confirm": "Running requests per replica fell and preemptions rose after the change.",
+      "fix": "Restore the limit and route long inputs to another deployment; resize the pool from a load test."
+    },
+    {
+      "symptom": "The vendor dashboard credits AI with hundreds of orders while total sales are flat",
+      "causes": [
+        "Attribution credits orders that would have happened",
+        "Orders shifted from another channel",
+        "Seasonal movement read as effect"
+      ],
+      "look": "The metric's denominator and channel, and comparison locations over the same weeks (days 58, 59).",
+      "confirm": "Comparison locations moved by a similar amount, or the gain is one channel taking from another.",
+      "fix": "Agree a holdout or matched-location design before the next cycle, and price the result as contribution."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "AI stack map",
+      "def": "Part two in five layers, model and inference, data, agent runtime, governance and measurement, and product, used to route a symptom to the layer to suspect first."
+    },
+    {
+      "term": "Change surface",
+      "def": "Everything that can change behavior without a code deploy: model alias, prompt, index build, eval set, judge, policy bundle, operating domain and gateway routes."
+    },
+    {
+      "term": "First wrong step",
+      "def": "The earliest span in a trace whose output was already wrong. Its layer is the suspect; later steps only carried the error forward."
+    },
+    {
+      "term": "Pin and replay",
+      "def": "Fixing every version an output depends on and rerunning one step with its recorded inputs, to tell a model or prompt fault from an input fault."
+    },
+    {
+      "term": "Settling question",
+      "def": "The one question that decides a recurring tradeoff for a given route or action, such as whether an error would be cheap, reversible and verifiable."
+    },
+    {
+      "term": "Rent or run",
+      "def": "Using a hosted model API or operating your own serving engine. Settled by volume, utilization, data rules and whether someone can carry the pager."
+    },
+    {
+      "term": "Pin or follow",
+      "def": "Calling a fixed revision or snapshot, or a movable alias. Pin whatever a release, eval or audit depends on."
+    },
+    {
+      "term": "Instruct or enforce",
+      "def": "Stating a rule in the prompt, or checking it in code or the data source. Enforce anything about money, data leaving or who may act."
+    },
+    {
+      "term": "Automate or review",
+      "def": "Letting the system decide an action, or having a person approve or check it. Set per action by cost of error, reversibility and verifiability."
+    },
+    {
+      "term": "Believe or measure",
+      "def": "Accepting a report, score or attributed count, or testing it against a check or a counterfactual. Measure before spending, shipping or claiming."
+    },
+    {
+      "term": "Vertical AI",
+      "def": "AI built around one industry's records, actions, rules and economics. The model is usually the least specific part of it."
+    },
+    {
+      "term": "System of record",
+      "def": "The application holding authoritative state, such as a restaurant's point-of-sale system for menu, prices and orders. Other copies follow it."
+    },
+    {
+      "term": "Action surface",
+      "def": "A place where a person or agent can change state in a system of record, such as a refund API, an ordering flow or a listing editor."
+    },
+    {
+      "term": "Workflow ownership",
+      "def": "Coordinating the full path from a request to a verified result, including exceptions and review. Producing one step of it is a smaller job."
+    }
+  ],
+  "apply": {
+    "title": "Map your own project onto the five layers",
+    "minutes": 20,
+    "steps": [
+      "List your project's components under the five layers of lesson one. Note any layer where you have nothing, and whether that is a decision or a gap.",
+      "For each layer, write the versions that can change behavior without a code deploy, then check one recent log or trace for whether each is recorded per call. Mark every one that is missing.",
+      "Take the last bug that cost you more than an hour. Write its symptom with a denominator, the layer of the first wrong step, and the cheapest evidence that would have found it.",
+      "Write a five-line ledger for the project: rent or run, pin or follow, instruct or enforce, automate or review, believe or measure. For each line, note your current side and the observation that would make you switch."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d60-q01",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "stack-map",
+        "first-wrong-step",
+        "memory"
+      ],
+      "context": "The return window changed from 30 to 45 days on November 3, and the help article `returns-policy` went to v12 that day. On November 19 a customer asks about returning boots bought 35 days ago, and Relay says she is outside the 30-day window.",
+      "artifact": {
+        "lang": "trace",
+        "title": "Trace T-61844, reply agent (abridged)",
+        "code": "T-61844  reply agent  2026-11-19 14:22:05  customer=C-20931\n|- memory.recall  returned 3 rows\n|    m_771 \"Return window for her orders is 30 days\"   written 2026-10-12\n|    m_802 \"Prefers refunds to card\"                    written 2026-11-02\n|    m_815 \"Ships to her office on weekdays\"            written 2026-11-02\n|- retrieval  query=\"return boots bought 35 days ago\"\n|    top chunk: returns-policy v12 #2 \"Items may be returned within 45 days...\"\n|- generation  model_requested=reply-frontier  model_served=reply-frontier\n|    output: \"Your order is outside our 30-day return window.\"\n'- guardrail.output  groundedness=pass"
+      },
+      "q": "Where is the first wrong input, and what fixes this class of bug?",
+      "options": [
+        "The index still serves the old article; force a full help-center reindex",
+        "A memory row stored a policy fact; keep policy out of memory and look it up",
+        "The gateway served another model; pin the reply route to one deployment",
+        "The output rail is too lenient; raise the groundedness threshold"
+      ],
+      "answer": 1,
+      "why": [
+        "Retrieval returned v12 with the 45-day text, so the index is current.",
+        "",
+        "Requested and served model match, so no fallback happened.",
+        "The rail runs after the wrong input reached the model; the memory row may even have counted as support."
+      ],
+      "explain": "Read spans in order and stop at the first wrong one (day 52). Retrieval is right, the served model is the one requested, and the memory row from October holds the old policy. Day 43's rule applies: do not memorize what a tool or retrieval can look up. The tempting fix, a reindex, targets the one layer the trace already cleared."
+    },
+    {
+      "id": "d60-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "cost-per-task",
+        "tools",
+        "stack-map"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "Reply agent, gateway log summary",
+        "code": "                                   Mon (before)   Wed (after)\ntickets resolved                         9,800         9,750\nmodel calls                             29,400        46,800\n  calls per resolved ticket               3.00          4.80\ncost per call                          $0.0120       $0.0120\ncost per resolved ticket               $0.0360       $0.0576\ncached input share                         71%           70%\nlookup_order tool errors                  0.4%         31.0%\n\nchange log, Tue 17:00: orders MCP server v1.9 -> v2.0"
+      },
+      "q": "Cost per resolved ticket rose 60 percent. What do you check next?",
+      "options": [
+        "The provider's price list for the reply model",
+        "The prompt layout, in case the cached prefix broke",
+        "Traces with lookup_order errors, for repeated calls and the error text",
+        "The triage pool's queue, in case more tickets escalate"
+      ],
+      "answer": 2,
+      "why": [
+        "Cost per call is flat, so prices did not change.",
+        "The cached input share is flat, so the prefix still caches.",
+        "",
+        "Resolved tickets are flat, and triage runs on a different bill."
+      ],
+      "explain": "Split spend into tasks, calls per task and cost per call (day 31). Only calls per task moved, from 3.0 to 4.8, and tool errors jumped after the MCP server deploy. That is day 52's repeated tool call: the agent keeps calling a tool that now fails, usually because the error text gives it nothing to act on (day 48). Price or prefix problems would move cost per call instead."
+    },
+    {
+      "id": "d60-q03",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "rent-or-run",
+        "batch"
+      ],
+      "context": "Product wants a weekly summary of each restaurant's public guest reviews for its owner: about 1,200 locations, generated once a week, read Monday at noon. Triage traffic peaks on Monday mornings, and nobody on the team is on call for another GPU pool.",
+      "q": "Which approach fits?",
+      "options": [
+        "A hosted model through the gateway, sent Sunday through a batch API",
+        "A new vLLM pool sized for the weekly burst",
+        "The existing triage pool, early Monday morning",
+        "A fine-tuned 8B model trained on review summaries"
+      ],
+      "answer": 0,
+      "why": [
+        "",
+        "A pool that works one day a week sits idle at full cost and needs the on-call nobody has.",
+        "It would compete with triage at its peak, and an overrun spills into the busiest hours.",
+        "Tuning needs labeled summaries and comes after prompting has plateaued, which nobody has tried."
+      ],
+      "explain": "Weekly, bursty, deadline-tolerant work with public data sits on the rent side of the ledger (day 33), and a batch API trades latency for lower cost (day 31). Sending Sunday gives the batch window before Monday noon. The tempting answer, reusing the triage pool, borrows capacity at exactly its peak."
+    },
+    {
+      "id": "d60-q04",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "pin-or-follow",
+        "eval-gate"
+      ],
+      "q": "Relay's refund release gate must give the same verdict if it is rerun next month on the same candidate. Which of these must be pinned and recorded with each run? Select all that apply.",
+      "options": [
+        "The judge model's dated snapshot",
+        "The judge prompt version",
+        "The eval dataset version, such as relay-golden@v19",
+        "The judge's moving alias, so the gate benefits from upgrades",
+        "A gateway response cache left on during gate runs to save judge spend",
+        "The candidate's sampling settings and served model revision"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        5
+      ],
+      "explain": "A verdict depends on the candidate, the data and the instrument, so all of them need fixed versions (days 45, 53). An alias moves the instrument under you. A response cache is worse: a cached answer means the candidate or judge never ran on this version, so the gate measures last month."
+    },
+    {
+      "id": "d60-q05",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "automate-or-review",
+        "instruct-or-enforce",
+        "restaurant"
+      ],
+      "context": "Relay keeps delivery listings in sync with each restaurant's POS, and price sync already runs on its own with monitors. Product now wants Relay to rewrite dish descriptions, including allergen notes, from the kitchen's prep sheets.",
+      "q": "Which design fits the allergen edits?",
+      "options": [
+        "Relay drafts each edit and a manager approves it, enforced at the listing tool",
+        "Relay publishes edits on its own and a reviewer samples 10 percent the next day",
+        "Relay publishes edits on its own under a system prompt rule to be cautious",
+        "Relay stops touching listings, including price sync, and managers edit by hand"
+      ],
+      "answer": 0,
+      "why": [
+        "",
+        "Review after suits reversible, verifiable actions; a wrong allergen note can harm a guest before the sample.",
+        "A prompt rule makes mistakes rarer without stopping one from publishing.",
+        "Price sync is cheap to verify against the POS; dropping it gives up safe automation."
+      ],
+      "explain": "Allergen text is hard to verify and a wrong one causes harm before anyone looks, so it sits at approve before (day 56). The approval must be enforced at the tool, since a prompt rule cannot stop a publish (day 51). Price sync stays automated because the POS verifies it. The level is set per action."
+    },
+    {
+      "id": "d60-q06",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "enforcement-point",
+        "durable-execution",
+        "restaurant"
+      ],
+      "artifact": {
+        "lang": "log",
+        "title": "Harbor refund for order 55120, merged from three systems",
+        "code": "14:02:07 opa       decision=deny tool=issue_refund order=55120 amount=62.00\n                   reason=over_cap dec=dec_881\n14:02:07 agent     tool_result \"refund not allowed: over cap; escalate\"\n14:02:09 agent     tool=escalate_to_human queue=rest-refunds\n14:31:40 temporal  workflow=refund-55120 activity=issue_refund attempt=1\n                   started_by=ops-replay\n14:31:42 payments  refund created order=55120 amount=62.00 key=rf-55120-refund\n                   decision_id=null"
+      },
+      "q": "No manager approved this refund. What failed, and where should the fix live?",
+      "options": [
+        "The model ignored the denial and retried the refund itself",
+        "The policy has the wrong cap and should deny refunds over $40",
+        "The idempotency key failed and the refund was paid twice",
+        "A replay path skipped enforcement; payments should demand an allow decision"
+      ],
+      "answer": 3,
+      "why": [
+        "The agent escalated as told; the refund came from a workflow an operator tool started.",
+        "The policy denied this refund correctly at 14:02.",
+        "Only one refund exists, under one key.",
+        ""
+      ],
+      "explain": "The decision point worked and the agent obeyed. The money moved through a second path, an operator replay that started the workflow directly, with no decision id (days 46, 51). The fix is an enforcement point where the action executes: payments refuses any refund without an allow decision. Fixing the policy or the prompt leaves the side door open."
+    },
+    {
+      "id": "d60-q07",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "stack-map",
+        "first-wrong-step"
+      ],
+      "q": "Put the steps of the part two procedure, from report to lasting fix, in order.",
+      "items": [
+        "State the symptom with its denominator",
+        "List what changed, including model, prompt, index and policy versions",
+        "Open one bad trace and find the first wrong step",
+        "Pin the versions and replay that step to test the hypothesis",
+        "Fix the cause, then add the trace as a regression case"
+      ],
+      "explain": "Each step narrows the search before the next spends effort. The change list comes before traces because it is cheaper and often decisive. A replay needs a named step to replay, and a regression case needs a confirmed cause, or it tests the wrong thing. Mitigation can move earlier when customers are being harmed."
+    },
+    {
+      "id": "d60-q08",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "stack-map"
+      ],
+      "q": "Match each symptom to the layer and cause to suspect first.",
+      "pairs": [
+        [
+          "Model served differs from model requested",
+          "Model and inference: a gateway fallback or a moved alias"
+        ],
+        [
+          "Answer cites an article deleted last week",
+          "Data: the index never received the delete"
+        ],
+        [
+          "Two refunds for one order with two different keys",
+          "Agent runtime: a key minted per attempt instead of per intent"
+        ],
+        [
+          "A tool read a record the requesting user may not see",
+          "Governance: a service token where a delegated one belonged"
+        ],
+        [
+          "Orders up 8 percent in a test, total sales flat",
+          "Product: a denominator counting one channel only"
+        ]
+      ],
+      "explain": "Each symptom names a layer once you ask which component last touched the request or the data. None of the five is fixed by editing the prompt, which is the first move people reach for in all of them."
+    },
+    {
+      "id": "d60-q09",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "believe-or-measure",
+        "eval-gate",
+        "labels"
+      ],
+      "context": "Relay's nightly eval rose from 84 to 90 percent on Wednesday. No candidate model or prompt changed. That night the eval set moved from relay-golden@v19 to v20, in which a vendor relabeled 60 refund cases, and the judge's alias moved to a newer model.",
+      "q": "What isolates the cause of the six points?",
+      "options": [
+        "Rerun the whole eval at temperature zero to remove sampling noise",
+        "Rescore the stored outputs with the old judge on v20 and the new judge on v19",
+        "Announce the gain, since the candidate's outputs are unchanged",
+        "Recalibrate the new judge on human labels, then rerun once"
+      ],
+      "answer": 1,
+      "why": [
+        "Noise does not produce a six-point jump the night two measurement versions changed.",
+        "",
+        "With the candidate unchanged, the six points are a change in measurement by construction.",
+        "Calibration checks the judge only; the relabeled cases could explain the jump alone."
+      ],
+      "explain": "Nothing about the candidate changed, so the instrument moved, and it moved twice (days 40, 53). Holding the outputs fixed and swapping one version at a time splits the gain between labels and judge. Recalibrating the judge is worth doing afterward, but alone it cannot rule out the relabeling."
+    },
+    {
+      "id": "d60-q10",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "believe-or-measure",
+        "incrementality",
+        "restaurant"
+      ],
+      "context": "A twelve-location restaurant group pays for a listing-sync and visibility program. The vendor dashboard credits AI answers with 1,400 direct orders last month, and the owner asks whether to renew.",
+      "q": "Which evidence should the renewal rest on?",
+      "options": [
+        "This month's direct orders compared with last month's",
+        "A shorter attribution window on the vendor dashboard",
+        "More prompts per week in the visibility panel",
+        "Matched locations held out of the program, compared over the same weeks"
+      ],
+      "answer": 3,
+      "why": [
+        "Before and after without a control credits the season to the program.",
+        "A shorter window still credits orders that would have happened.",
+        "A panel measures visibility in answers, not orders caused.",
+        ""
+      ],
+      "explain": "Guests cannot be randomized, so randomize locations (day 59): matched pairs, one held out, and difference in differences with a pre-period check. The result is incremental orders, which then become contribution (lesson three). A visibility panel (day 58) is useful for operating the program and silent about whether it paid."
+    },
+    {
+      "id": "d60-q11",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "kv-cache",
+        "capacity",
+        "routing"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "Triage pool at the restaurant dinner peak",
+        "code": "                                    Thu 18:40      Fri 18:40\nmax-model-len                           8192          32768\nreplicas running / maxReplicaCount     6 / 6          6 / 6\nrunning requests per replica (avg)        38             11\nwaiting requests per replica (avg)         2             41\nKV cache usage                           81%            98%\npreemptions per minute                     0             14\nTTFT p95                                0.6 s          9.8 s\nprompt tokens p50 / p99         1,900 / 7,400  1,900 / 26,000\n\nchange Fri 11:00: limit raised so catering inquiries with full menus fit"
+      },
+      "q": "Which change addresses the cause?",
+      "options": [
+        "Restore the old limit and route long catering inquiries to the hosted model",
+        "Raise maxReplicaCount from 6 to 10 before Saturday",
+        "Switch the autoscaler to CPU utilization so it reacts sooner",
+        "Enable speculative decoding to shorten each decode step"
+      ],
+      "answer": 0,
+      "why": [
+        "",
+        "More replicas each still hold few sequences, and the nodes may not exist; it pays for the symptom.",
+        "CPU is the wrong signal for a GPU pool and would scale later, not sooner.",
+        "Speculation adds work on a full, busy pool and does nothing about cache pressure."
+      ],
+      "explain": "Running requests per replica fell from 38 to 11 the day the limit quadrupled, while the cache filled and preemptions began: a few very long prompts now hold the cache that many short ones used (day 32). Route the rare long inquiries through the gateway to a model that takes them (day 35) and keep triage's limit short."
+    },
+    {
+      "id": "d60-q12",
+      "type": "open",
+      "level": 2,
+      "tags": [
+        "vertical-ai",
+        "system-of-record"
+      ],
+      "context": "A chain of veterinary clinics asks whether Relay could run its front desk: answering pet owners' messages, booking and moving appointments, and sending reminders.",
+      "q": "Lay out the design the way lesson three laid out the restaurant deployment.",
+      "rubric": [
+        "Names the practice management system as the system of record, read and written through it, with answers traced to its records",
+        "Lists action surfaces with a review level for each: booking and reminders automated inside a domain, medical or medication questions handed to staff",
+        "States rules and boundary behavior: emergencies and clinical advice out of domain, with an immediate handoff and no writes",
+        "Counts economics as cost per handled conversation against staff time and no-shows avoided, counted incrementally",
+        "Proves effect with a holdout or switchback, such as reminders sent to a random share of appointments, rather than attributed counts"
+      ],
+      "model": "The practice management system holds appointments, patients and records, so Relay reads and books through it and cites it. Booking, moving and reminding run automatically inside a written domain; anything clinical, including medication and symptoms, is out of domain and goes straight to staff, with emergencies flagged at once and no writes. Cost is AI, review time and fees per conversation, set against staff hours and no-shows avoided. To prove the no-show effect, send reminders to a random share of appointments and compare."
+    },
+    {
+      "id": "d60-q13",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "resume-or-restart",
+        "durable-execution"
+      ],
+      "context": "Relay's nightly re-embedding job updates about 300 changed articles, takes six minutes, writes with upserts keyed by chunk id and never waits on a person. Deploys killed it twice last month. A teammate proposes moving it to Temporal.",
+      "q": "Which approach fits?",
+      "options": [
+        "A Temporal workflow with one activity per article and durable timers",
+        "A LangGraph checkpointer that saves after each article",
+        "Keep the queue job with a state row, and rerun it after a kill",
+        "Raise the pod's termination grace period to one hour"
+      ],
+      "answer": 2,
+      "why": [
+        "A workflow engine pays off for long, waiting, multi-write work; this job has none of those.",
+        "A graph checkpointer suits model-driven graphs, not a fixed loop over rows.",
+        "",
+        "A long grace period delays every deploy and still loses the run on a crash."
+      ],
+      "explain": "Short, idempotent, unattended work sits on the restart side of resume or restart (day 46). Upserts keyed by chunk id make a rerun safe, and a state row records the last completed run. Temporal fits day 46's return pickups that wait for days; here it is only overhead."
+    },
+    {
+      "id": "d60-q14",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "tenant-isolation",
+        "gateway-cache"
+      ],
+      "artifact": {
+        "lang": "trace",
+        "title": "Trace T-62210, reply agent",
+        "code": "T-62210  tenant=store-oakline  user=C-55102\n|- gateway.cache  mode=semantic  hit=true  similarity=0.97\n|    key_fields=[route, prompt_version, embedding(question)]\n|    entry written by T-62197  tenant=store-birchway\n|- (no retrieval span, no generation span)\n'- reply: \"Your refund window is 60 days from delivery.\"\n\nstore-oakline policy: 30 days      store-birchway policy: 60 days"
+      },
+      "q": "What failed, and what fixes it?",
+      "options": [
+        "The cache key lacks the tenant, so one store's reply served another",
+        "The model mixed up two stores' policies; put both in the prompt",
+        "Retrieval returned another store's article; filter by tenant",
+        "The delegated token had the wrong scope; narrow its audience"
+      ],
+      "answer": 0,
+      "why": [
+        "",
+        "No generation span exists; the model never ran.",
+        "No retrieval span exists; retrieval never ran.",
+        "No tool was called, so no token was used."
+      ],
+      "explain": "A cache hit with no retrieval or generation clears both, and the entry was written under another tenant (days 35, 50). Put tenant into every cache key, and question whether a semantic cache belongs on a multi-turn reply route at all; day 35 limits it to single-shot traffic. Fewer hits is the price."
+    },
+    {
+      "id": "d60-q15",
+      "type": "open",
+      "level": 2,
+      "tags": [
+        "decision-ledger",
+        "restaurant"
+      ],
+      "context": "Restaurant groups ask Relay to reply automatically to guests' public reviews on map listings, where the listing platform allows it.",
+      "q": "Name three ledger entries this decision touches, the side you choose for each, and the evidence that would make you switch.",
+      "rubric": [
+        "Automate or review: a public reply cannot be unsent and is hard to verify, so drafts with manager approval, at least for negative reviews",
+        "Instruct or enforce: no refunds, offers or guest personal details in public replies, enforced by an output check before posting",
+        "Believe or measure: judge any claimed effect on ratings or visits with comparison locations, not vendor credit",
+        "Names a switching condition, such as a low edit rate and caught canaries on short positive reviews before automating that slice",
+        "Mentions rent or run only if justified: low volume and varied text favor a hosted model"
+      ],
+      "model": "Automate or review: a public reply is permanent and judged by tone, so Relay drafts and a manager approves. If managers edit almost no short positive replies and catch seeded canaries, automate that slice. Instruct or enforce: replies must never offer refunds or reveal guest details, so an output check blocks them before posting. Believe or measure: test any rating or visit effect against comparison locations before charging for it."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d60-x1",
+      "title": "Refund slice down twelve points after prompt v51",
+      "brief": "Wednesday's nightly eval shows Relay's refund slice at 79 percent, down from 91 percent, and the release gate now blocks every pull request. On Tuesday evening, prompt v51 shipped with reworded refund instructions. The same evening the platform team moved the eval harness onto its own gateway key with a tokens-per-minute ceiling, as day 35 recommends. The prompt author is being asked to revert.",
+      "artifact": {
+        "lang": "text",
+        "title": "Nightly eval, refund slice (relay-golden@v19, 200 cases)",
+        "code": "                     Tue night (v50)      Wed night (v51)\npassed                     182 (91%)            158 (79%)\nfailed                            18                   42\njudge                judge-2026-09-15     judge-2026-09-15\nother slices        within noise band    within noise band"
+      },
+      "steps": [
+        {
+          "q": "What do you look at first?",
+          "options": [
+            "Failed cases split by served deployment and error type",
+            "A line-by-line diff of prompt v50 against v51",
+            "A revert of v51 tonight, then compare the numbers",
+            "A recalibration of the judge on refund criteria"
+          ],
+          "answer": 0,
+          "explain": "Two changes shipped together, and only one is visible in the prompt diff. Splitting failures by what served them and how they failed costs minutes and tells you whether the infrastructure change is involved. A revert tests one change while leaving the other in place, and the judge version did not move.",
+          "reveal": "Of the 42 failures, 31 were served by `reply-secondary` after the primary returned 429 to the `eval-batch` key, and all 31 failed schema validation of the refund decision.",
+          "artifact": {
+            "lang": "text",
+            "title": "Gateway log, eval-batch key, Wed 01:00 to 02:10, refund slice",
+            "code": "served_by          cases   passed   failed   failure type\nreply-primary        136      125       11   judge: policy wording (11)\nreply-secondary       64       33       31   schema validation (31)\n\nfallbacks triggered by: 429 tpm_limit key=eval-batch (64)"
+          }
+        },
+        {
+          "q": "What does the secondary deployment's record tell you?",
+          "options": [
+            "v51 confuses only the secondary model, so tune v51 for it",
+            "The judge is biased against the secondary model's style",
+            "The fallback lacks schema enforcement and should be ineligible here",
+            "The tokens-per-minute ceiling is wrong and should be removed"
+          ],
+          "answer": 2,
+          "explain": "Every secondary failure is a schema failure, which points at a capability gap in the route (day 35). A fallback must be filtered by what the request requires before it is ranked. Removing the ceiling would bring back the risk it was added for: an eval run starving live customers of their limit.",
+          "reveal": "`reply-secondary` was added last month for live outages. Its config lacks strict schema mode. In live traffic it has fired twice, so nobody noticed."
+        },
+        {
+          "q": "Is v51 itself a regression?",
+          "options": [
+            "Yes, since 11 primary failures remain and v51 is the only prompt change",
+            "No, since 11 failures is fewer than Tuesday's 18",
+            "Rerun the slice with v50 and v51, both pinned to the primary, three trials each"
+          ],
+          "answer": 2,
+          "explain": "The 11 failures are out of 136 cases, and Tuesday's 18 were out of 200, so neither count compares with the other. A controlled rerun on one deployment with repeated trials separates the prompt from the route and from noise (day 53).",
+          "reveal": "Pinned to the primary, v50 passes 90.7 percent and v51 89.9 percent, averaged over three trials. The slice's noise band is plus or minus 2 points. v51 is not a regression."
+        },
+        {
+          "q": "What do you change so this cannot block releases again?",
+          "options": [
+            "Put the eval and live traffic back on one shared key",
+            "Filter fallbacks on schema support, and report infrastructure errors apart from failures",
+            "Drop the refund slice from the gate until the provider is stable",
+            "Widen the refund slice's noise band to 12 points"
+          ],
+          "answer": 1,
+          "explain": "Route eligibility fixes the cause, and separating infrastructure errors keeps the next outage from reading as a quality drop. A shared key reopens the starvation problem, and dropping the slice or widening its band blinds the gate to real refund regressions."
+        }
+      ],
+      "debrief": "Root cause: the new eval key's rate ceiling triggered fallbacks to a deployment without schema enforcement, and the gate graded those infrastructure failures as model failures. v51 was innocent. The fix filters fallback routes by required capabilities and reports infrastructure errors separately. It could have been caught by a route eligibility test and by splitting failures by served model in every gate report. Lesson: two changes, one visible, and the visible one took the blame."
+    },
+    {
+      "id": "d60-x2",
+      "title": "Design review: tune the help center into the 8B model",
+      "brief": "A teammate proposes cutting reply cost by fine-tuning the self-served 8B model on all 9,000 help-center articles and routing simple policy questions to it with no retrieval. Today those questions go to the hosted reply model with hybrid retrieval and a reranker. Constraints: deletes and permission changes must reach answers within 15 minutes; 300 private articles are visible only to specific business accounts; replies must cite the article version they used.",
+      "artifact": {
+        "lang": "text",
+        "title": "Help center, last 90 days (from the change capture topic)",
+        "code": "articles edited              362     (about 4 per day)\narticles deleted              41\npermission changes            57     (private articles, business accounts)\nprivate articles             300 of 9,000"
+      },
+      "steps": [
+        {
+          "q": "What do you check before costing the training run?",
+          "options": [
+            "Whether LoRA or full fine-tuning fits better on one 48 GB card",
+            "Whether facts change faster than you could retrain, and whether answers need cited versions",
+            "Which open-weight base model leads the public leaderboards",
+            "How much latency removing the reranker would save"
+          ],
+          "answer": 1,
+          "explain": "Day 44's first question is whether tuning can fix the problem at all. Tuning changes behavior; it cannot track facts that change weekly or point to a version. Cost and base model come after the approach survives that check.",
+          "reveal": "About four edits a day and a delete every two days or so. Legal requires each reply to cite the article version (day 55). A tuned model cannot cite a version, and a retrain takes a day at best."
+        },
+        {
+          "q": "What happens to a private article's content under the proposal?",
+          "options": [
+            "It stays private because the router sends only public questions to the 8B model",
+            "It is safe if private articles are filtered out of training later",
+            "It leaks only if someone prompts the model to reveal it",
+            "It enters weights that every account's questions reach, so access cannot be enforced"
+          ],
+          "answer": 3,
+          "explain": "Weights have no access list. Permissions belong at index or query time where each chunk carries its ACL (day 41). A router's classification is an instruction to a model, not enforcement (day 51), and filtering later means retraining.",
+          "reveal": "The team agrees that knowledge stays in retrieval. The cost problem is still real, so you open the token breakdown of a typical policy reply.",
+          "artifact": {
+            "lang": "text",
+            "title": "Policy-question reply, average per call (illustrative)",
+            "code": "slot                          tokens\ntools and system prompt        3,100   (cached prefix)\ncustomer memory                  400\nhistory                          900\nevidence: 8 chunks x 650       5,200\nquestion                          60\noutput                           250"
+          }
+        },
+        {
+          "q": "Where do you cut first?",
+          "options": [
+            "Rerank deeper and pass the top 4 chunks, trimmed to the relevant passages",
+            "Remove the cached system prompt, the largest fixed block",
+            "Drop customer memory from policy questions",
+            "Move to a model with a larger context window"
+          ],
+          "answer": 0,
+          "explain": "Evidence is the largest uncached slot, and retrieving less but better is the first cut in day 31's order. The cached prefix is already billed at a fraction, memory is small, and a bigger window adds room without lowering the bill.",
+          "reveal": "On the labeled retrieval set, recall at 4 after the reranker is 0.91 against 0.93 at 8 (day 41). Four chunks trimmed to about 500 tokens each bring evidence to about 2,000 tokens."
+        },
+        {
+          "q": "Where would tuning the 8B model still earn its place here?",
+          "options": [
+            "Memorizing the return policy so retrieval is skipped for it",
+            "One adapter per business account holding its private terms",
+            "Classifying whether a question needs retrieval at all, a narrow skill with labels",
+            "Replacing the reranker with the tuned model's judgment"
+          ],
+          "answer": 2,
+          "explain": "Tune for how the model behaves and retrieve what it needs to know (day 44). A routing label is narrow, stable and checkable against labels. Per-account adapters still freeze facts that change and cannot be cited, and the reranker is already measured with recall."
+        }
+      ],
+      "debrief": "The proposal put changing, permissioned knowledge into weights, which breaks deletes within 15 minutes, private articles and versioned citations. The cost goal is reached in the context instead: a deeper rerank and fewer, trimmed chunks cut evidence by more than half. Show it worked with cost per resolved ticket, recall at 4 on the labeled set, and the freshness probe from day 39. Lesson: settle \"general or specialized\" and \"fresh or cheap\" before pricing any training run."
+    },
+    {
+      "id": "d60-x3",
+      "title": "Nine refunds paid twice after a reset",
+      "brief": "Return workflows in Temporal wait days for a courier scan, then refund the customer (day 46). On Monday the team moved users' refresh tokens into a new token vault. By Monday evening 37 return workflows had failed at the refund step. On Tuesday at 09:00 an operator reset all 37 to rerun the refund. Finance now reports 9 orders refunded twice. A teammate blames the payment provider for processing twice.",
+      "artifact": {
+        "lang": "text",
+        "title": "Payment provider, refunds for order 77412",
+        "code": "created          amount   idempotency_key            source\nMon 16:02:31     $84.00   rf-77412-run-8c1f-a1       workflow refund-77412\nTue 09:00:14     $84.00   rf-77412-run-d307-a1       workflow refund-77412"
+      },
+      "steps": [
+        {
+          "q": "What does this record tell you first?",
+          "options": [
+            "The provider ignored a repeated key and should be escalated",
+            "The customer asked for two refunds on the same order",
+            "Two distinct keys reached the provider, which did what it was asked",
+            "Monday's refund failed and only Tuesday's is real"
+          ],
+          "answer": 2,
+          "explain": "A provider deduplicates on the key it receives. Two different keys mean the caller asked twice (day 47), so the provider is cleared without a ticket. The first row also shows Monday's refund was created, which contradicts the workflow's failed status.",
+          "reveal": "All 9 doubles show the same pattern. The key embeds the workflow run id, and a reset starts a new run with a new id.",
+          "artifact": {
+            "lang": "log",
+            "title": "Workflow refund-77412, run 8c1f (Monday)",
+            "code": "16:02:01 ActivityTaskScheduled  issue_refund  key=rf-77412-run-8c1f-a1\n16:02:31 ActivityTaskTimedOut   start_to_close=30s   attempt=1\n16:02:33 attempt=2  payments 401 invalid_token\n16:02:40 token refresh  vault 400 invalid_grant\n16:03:10 attempts 3 to 5  payments 401 invalid_token\n16:03:12 WorkflowExecutionFailed"
+          }
+        },
+        {
+          "q": "Why did Monday's run fail when the refund had been paid?",
+          "options": [
+            "Attempt 1 timed out after the provider paid, and later attempts could not authenticate",
+            "The provider rejected the refund, then paid it later from its own retry queue",
+            "A deploy made the workflow code nondeterministic",
+            "The 30-second timeout itself caused a second payment"
+          ],
+          "answer": 0,
+          "explain": "A timeout is an ambiguous write: the provider paid at 16:02:31, inside the window, and the activity never saw the answer (day 47). The retries then hit 401 because the refresh token no longer worked (day 50). The history shows no nondeterminism error and only one Monday payment.",
+          "reveal": "The vault migration copied refresh tokens without their client binding, so every refresh returned invalid_grant. Of the 37 failed runs, 9 had a payment created by attempt 1 before the timeout; 28 had none."
+        },
+        {
+          "q": "How should the key be derived?",
+          "options": [
+            "Keep the run id and add a timestamp",
+            "A fresh random key for every attempt",
+            "From the return and intent, as in rf-77412-return-refund",
+            "No key, with a check of the refunds table before each call"
+          ],
+          "answer": 2,
+          "explain": "A key must survive retries, resumes, resets and restarts, so it comes from what the action is about (day 47). Run ids and timestamps change on exactly the events that cause duplicates. A table check without a key races with the in-flight call it is trying to detect."
+        },
+        {
+          "q": "Next time runs fail at a write step, what does the operator do before resetting them?",
+          "options": [
+            "Reset them all at once from the failed step",
+            "Ask the agent to check whether each refund went through",
+            "Refund by hand from the provider dashboard",
+            "Reconcile each with the provider, then retry only the unpaid"
+          ],
+          "answer": 3,
+          "explain": "Reconcile, then retry is the rule for ambiguous writes and manual replays (day 47). Here it would have skipped the 9 paid orders and retried the 28. A model is not a source of truth for payments, and refunding by hand creates a third path with no receipt."
+        }
+      ],
+      "debrief": "Root cause: refund keys embedded the workflow run id, so a reset minted new keys for 9 refunds that had already been paid behind a timeout, while a broken token migration made every retry fail. Fixes: keys derived from return and intent, reconcile before any reset, a migration test that refreshes a real token, and an alert on invalid_grant. It could have been caught by day 47's kill test. The obvious suspect, the provider, was the one party that behaved correctly."
+    },
+    {
+      "id": "d60-x4",
+      "title": "Design review: phone orders straight into the POS",
+      "brief": "A six-location restaurant group wants Relay's phone line to take pickup and delivery orders during dinner, when staff miss calls, and send them straight into the point-of-sale system. Constraints: items and prices must come from the POS menu; guests pay at pickup or with a saved card; allergen questions are out of domain; one person per location can confirm at most 10 orders an hour at peak; the group wants proof the line adds orders.",
+      "artifact": {
+        "lang": "text",
+        "title": "One location, dinner peak hour (four weeks of call logs)",
+        "code": "calls per hour                               30\n  answered by staff today                    18\n  missed today                               12\n\norders per hour if every call were answered  24\n  standard orders under $150                 20\n  orders over $150 (catering-sized)           3\n  orders with an allergen note                1"
+      },
+      "steps": [
+        {
+          "q": "Which voice architecture fits?",
+          "options": [
+            "A speech-to-speech model that talks and calls tools directly",
+            "A cascaded pipeline: speech-to-text, the agent with its tools and rails, then speech",
+            "Recorded calls that staff turn into orders after the rush"
+          ],
+          "answer": 1,
+          "explain": "Orders write to the POS and take payment, so you want the transcript, the tool calls and the policy checks the text agent already has (day 57). A speech-to-speech model gains conversational feel and loses that control. Working from recordings after the rush keeps the missed orders missed.",
+          "reveal": "You choose the cascaded pipeline and accept its latency budget, which drill six takes up."
+        },
+        {
+          "q": "How does a spoken order become a POS ticket?",
+          "options": [
+            "Each item goes to the POS as the guest says it, so the kitchen starts sooner",
+            "Relay submits at the end of the call from its own summary of the transcript",
+            "Staff type each order from the call transcript",
+            "Relay reads back items and POS prices, gets a yes, submits once with a key, then confirms the POS order id"
+          ],
+          "answer": 3,
+          "explain": "The read-back with live POS prices is the offer, the yes is the agreement, and the POS order id is the confirmed transaction (day 47). A key from the call id and the cart makes a retry after a timeout safe. Item-by-item writes leave half orders behind on a dropped call, and a summary is a plan with no agreed terms."
+        },
+        {
+          "q": "Using the table, where does a person step in before submission?",
+          "options": [
+            "Orders over $150 for approval and allergen notes as handoffs, 4 an hour",
+            "Every order, 24 an hour, for full safety",
+            "No order; a reviewer samples the night's orders the next morning",
+            "Only the allergen note, 1 an hour"
+          ],
+          "answer": 0,
+          "explain": "Approving all 24 exceeds the 10 an hour one person can confirm, so the line would queue. Large orders are costly and hard to undo, like catering cancels in day 56, and allergen notes are out of domain and go to a person. That is 3 plus 1, inside capacity. Next-morning review comes after the food is made.",
+          "reveal": "The domain file now lists standard orders under $150 as in scope, with allergen notes and larger orders at the boundary, and a sampled review of standard orders against their POS tickets."
+        },
+        {
+          "q": "How do you show the line adds orders?",
+          "options": [
+            "Count every order Relay submits, since each came from a call staff would have missed",
+            "Compare this month's phone orders with last month's",
+            "Survey guests on whether they would have called back",
+            "Alternate nights with and without Relay at each location, comparing orders, remakes and waits"
+          ],
+          "answer": 3,
+          "explain": "Some guests who reach Relay would have called back or ordered online, so its count is credit until a comparison says otherwise (day 59). Orders on one night share one kitchen, so randomizing by night is the switchback design, and remakes and waits show whether the line overloaded the kitchen. Month over month mixes in the season."
+        }
+      ],
+      "debrief": "The design: a cascaded voice agent, orders submitted once after a read-back of POS prices with a stable key, a domain that hands large and allergen orders to a person within staff capacity, and a switchback by night to measure orders added. It crosses days 47, 56, 57 and 59. The capacity arithmetic decided the review level; approving everything sounded safest and would have stalled the line at dinner."
+    },
+    {
+      "id": "d60-x5",
+      "title": "Pickup prices higher than Relay quoted",
+      "brief": "Two of a restaurant group's six locations, Harbor and Downtown, moved to a new point-of-sale system on November 18. Since then guests at those two locations complain that pickup prices are higher than Relay quoted. The menu sync job shows success every ten minutes, and Relay's refund domain reports the POS feed as under 15 minutes old. A manager says the model is inventing prices.",
+      "artifact": {
+        "lang": "trace",
+        "title": "Trace T-90233, Harbor, Nov 24 18:12",
+        "code": "T-90233  location=harbor  2026-11-24 18:12\n|- tool menu_lookup  item=\"short rib\"\n|    -> {\"price\": 28.00, \"synced_at\": \"18:10\"}\n'- generation  \"The short rib is $28.00.\"\n\nnew POS, same item at 18:12: price 31.00, last changed 2026-11-20"
+      },
+      "steps": [
+        {
+          "q": "What does the trace settle?",
+          "options": [
+            "The model repeated its tool faithfully; the menu data is wrong",
+            "The model invented the price; instruct it to quote only tool results",
+            "The POS is wrong and guests were overcharged at pickup",
+            "Prompt caching replayed an old menu into the reply"
+          ],
+          "answer": 0,
+          "explain": "The first wrong step is the tool result, and the generation copied it exactly (day 52). The POS is the system of record, so its price is the right one by definition. Prompt caching reuses work on an identical prefix and never changes what a tool returns.",
+          "reveal": "You open the sync job's log for Harbor.",
+          "artifact": {
+            "lang": "log",
+            "title": "menu-sync, location=harbor",
+            "code": "time    status   source_api               rows_read  rows_changed\n18:00   success  legacy-pos/v2/menus            142             0\n18:10   success  legacy-pos/v2/menus            142             0\nlast row change received from source: 2026-11-17 22:41"
+          }
+        },
+        {
+          "q": "Why is everything green?",
+          "options": [
+            "The new POS rejected the sync and the job swallowed the error",
+            "Kafka lag delayed the menu changes by six days",
+            "It still reads the retired POS, which returns a frozen menu",
+            "The job's schedule stopped on November 18"
+          ],
+          "answer": 2,
+          "explain": "The source is the retired system, which still answers with its last menu, so every run succeeds and changes nothing. That is day 38's green run over a stale table. Errors, lag or a stopped schedule would show as failures, gaps or missing runs; this log shows none.",
+          "reveal": "The domain check reads the job's last success time, so \"POS feed under 15 minutes old\" has been true all week."
+        },
+        {
+          "q": "What should \"POS feed age\" mean in the operating domain?",
+          "options": [
+            "Time since the sync job last reported success",
+            "Time since the POS vendor's status page last showed an incident",
+            "Time since a manager last edited the menu by hand",
+            "Time since a source-confirmed change, or a canary edit, arrived end to end"
+          ],
+          "answer": 3,
+          "explain": "Freshness has to be measured on the data, with a probe that makes a known change and times its arrival (day 39). Job status measures the pipeline's activity. With the probe, Harbor and Downtown would have dropped out of domain on November 18 and handed refunds to staff (day 56)."
+        },
+        {
+          "q": "How do you make guests whole without new mistakes?",
+          "options": [
+            "Refund every Harbor and Downtown pickup since November 18 by $3",
+            "Let Relay offer a refund whenever a guest complains",
+            "Find orders quoted from stale data, compute each difference, refund with one key per order",
+            "Fix the source and leave past orders as they are"
+          ],
+          "answer": 2,
+          "explain": "Each refund is a write with consequences, so it needs a computed amount and a key that makes a rerun safe (day 47). A flat $3 pays the wrong amount to most guests, and complaint-driven refunds reward only those who noticed.",
+          "reveal": "Since November 18, 212 orders across both locations were quoted a stale price, averaging $2.40 below the POS price, $508.80 in all. The same feed also published the stale menu to both locations' delivery listings (day 58)."
+        }
+      ],
+      "debrief": "Root cause: after the POS migration the sync kept reading the retired system, every run succeeded with zero changes, and the domain's freshness check read job status, so Relay stayed in domain on stale prices. Fixes: point the sync at the new POS, measure freshness with a canary edit, take locations out of domain when it fails, refund the 212 orders with keys, and correct the listings. A migration checklist that names every reader of the old system would have caught it. The model only repeated its tool."
+    },
+    {
+      "id": "d60-x6",
+      "title": "Design review: a faster model for the phone line",
+      "brief": "The phone line from drill four is live at two locations, and callers wait too long after they stop speaking. Before rolling out to six locations, a teammate proposes moving the phone agent from the hosted reply model to the self-served 8B model, which answers faster. Constraints: orders must match the POS ticket at least 98 percent of the time; the line must keep taking orders during a provider outage or hand off cleanly; target under one second from the caller's last word to Relay's first audio.",
+      "artifact": {
+        "lang": "text",
+        "title": "Phone turns at 19:10, median of 200 turns (ms after the caller stops)",
+        "code": "endpointing silence wait            400\nspeech-to-text final result         120\nLLM time to first token             950\nfirst audio from text-to-speech     180\ntotal                             1,650\n\nusage per turn: input 9,400 tokens, cached 0\nprompt begins: \"Now: 19:10:42. Caller +1 555 0142. Location: Harbor...\""
+      },
+      "steps": [
+        {
+          "q": "What do you try first?",
+          "options": [
+            "Switch to the 8B model, whose first token arrives sooner",
+            "Cut the endpointing wait to 100 ms",
+            "Move the time and caller details below the menu",
+            "Choose a faster text-to-speech voice"
+          ],
+          "answer": 2,
+          "explain": "The largest stage is time to first token, and cached input is zero because the prompt opens with a timestamp (days 31, 32). Fixing the layout is free and changes no model. A short endpointing wait makes the agent talk over callers (day 57), and the voice is the smallest stage.",
+          "reveal": "With menu and instructions as a stable prefix, about 8,900 of 9,400 input tokens are cached and time to first token falls to 520 ms. The turn now totals 1,220 ms. Your teammate has also replayed 50 recorded calls through both models.",
+          "artifact": {
+            "lang": "text",
+            "title": "Bake-off, 50 recorded calls replayed (text side)",
+            "code": "                               hosted reply model   self-served 8B\norders matching POS ticket            49 / 50            41 / 50\n  modifier errors                          1                  7\n  wrong item                               0                  2\nTTFT p50 at dinner load                 520 ms             180 ms"
+          }
+        },
+        {
+          "q": "You still need about 220 ms. What does the bake-off decide about the 8B model?",
+          "options": [
+            "Latency: 180 ms meets the target, so ship the 8B model and fix modifiers later",
+            "Cost: the 8B pool is already paid for, so use it",
+            "A larger public benchmark, to break the tie",
+            "Accuracy: 82 percent misses the 98 percent bar, so the 8B model is out at any speed"
+          ],
+          "answer": 3,
+          "explain": "The constraint is order accuracy against the POS ticket, and the 8B model misses it by 16 points on your own calls (day 34). A fast wrong order costs a remake and a guest. Public benchmarks do not contain your menu or its modifiers. The remaining milliseconds belong to endpointing with a semantic turn detector (day 57)."
+        },
+        {
+          "q": "The gateway calls the provider alias `frontier-latest` for this route. What do you set?",
+          "options": [
+            "Keep the alias so the line gets faster models automatically",
+            "Pin a dated snapshot, and canary each new one on the phone eval set before moving",
+            "Pin the alias name itself in the gateway config",
+            "Rely on the provider's email notices of model changes"
+          ],
+          "answer": 1,
+          "explain": "A voice line that takes orders is a release you must be able to reproduce and roll back, which is the pin side of the ledger (days 34, 45). Pinning an alias name pins nothing, since the provider moves what it points to. A canary on recorded calls catches modifier and tool-call changes first."
+        },
+        {
+          "q": "The primary provider fails at 19:00 on a Saturday. What should the route do?",
+          "options": [
+            "Fall back only to eligible tool-calling routes, else hand off",
+            "Fall back to the 8B model, since any answer beats silence",
+            "Keep retrying the primary until it recovers",
+            "Fall back to a text-only model that reads the menu aloud"
+          ],
+          "answer": 0,
+          "explain": "Fallbacks must preserve what the route requires, here tool calling and accuracy, before cost or speed (day 35). The 8B model failed the accuracy bar, so it is not eligible. With nothing eligible, the boundary behavior of day 56 applies: no POS write, name, number and order taken, and staff call back."
+        }
+      ],
+      "debrief": "The model swap was the wrong lever. A prompt layout fix recovered 430 ms, the bake-off ruled out the 8B model on accuracy, and the rest of the budget goes to turn detection. The route pins a dated snapshot with a canary, and its fallback list holds only deployments that call tools well, with a clean handoff when none is up. Lesson: settle the hard constraint first, then optimize what remains."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Building effective AI agents",
+      "by": "Anthropic engineering",
+      "kind": "guide",
+      "url": "https://www.anthropic.com/engineering/building-effective-agents",
+      "why": "Workflows against agents, and when to add autonomy at all. Read it whole before a design review of any new agent; it is short and maps onto the automate or review entry."
+    },
+    {
+      "title": "A practical guide to building agents",
+      "by": "OpenAI",
+      "kind": "guide",
+      "url": "https://cdn.openai.com/business-guides-and-resources/a-practical-guide-to-building-agents.pdf",
+      "why": "Model choice, tool design, orchestration and guardrails in one document. Read the guardrails and human intervention sections next to days 51 and 56."
+    },
+    {
+      "title": "OWASP Top 10 for LLM Applications 2025",
+      "by": "OWASP Gen AI Security Project",
+      "kind": "guide",
+      "url": "https://genai.owasp.org/resource/owasp-top-10-for-llm-applications-2025/",
+      "why": "The security checklist behind day 51. Use it as a review list for any design where model output becomes an action or a disclosure."
+    },
+    {
+      "title": "Rules of Machine Learning",
+      "by": "Google for Developers",
+      "kind": "docs",
+      "url": "https://developers.google.com/machine-learning/guides/rules-of-ml",
+      "why": "Practical rules on metrics, pipelines and launching learned systems. Read the sections on your first objective and on training-serving skew; they apply to evals and triage."
+    },
+    {
+      "title": "Postmortem Culture: Learning from Failure",
+      "by": "Google SRE book",
+      "kind": "book",
+      "url": "https://sre.google/sre-book/postmortem-culture/",
+      "why": "How to write up an incident so it changes the system. One chapter; use it to turn your own incidents into drills and regression cases."
+    },
+    {
+      "title": "Designing Data-Intensive Applications",
+      "by": "Martin Kleppmann",
+      "kind": "book",
+      "url": "https://dataintensive.net/",
+      "why": "The standard book on the data layer under part two: replication, change streams, derived data and correctness. Read the derived data part alongside days 38, 39 and 47."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-vertical-ai",
+      "note": "You used this entry as the opening test of lesson three: name the workflow, the authoritative sources, the actions and the review standard before believing a domain label."
+    },
+    {
+      "id": "concept-system-of-record",
+      "note": "Lesson three makes the POS the record for every price, hour and order Relay states, and the drills show what happens when a copy drifts from it."
+    },
+    {
+      "id": "concept-workflow-ownership",
+      "note": "Here ownership becomes concrete: a refund that crosses SMS, POS, delivery platform and card processor counts only when it ends with a receipt."
+    },
+    {
+      "id": "concept-ai-service-delivery",
+      "note": "Keep this beside the unit economics table: review hours and exception handling are labor per customer, and they belong in the cost block."
+    },
+    {
+      "id": "concept-ai-application",
+      "note": "The five-layer map is the anatomy of an application like Relay: model calls plus data, runtime, governance and product around them."
+    },
+    {
+      "id": "restaurant-operating-models",
+      "note": "Your question about the peak bottleneck became the pitfall in lesson three and the switchback in drill four."
+    },
+    {
+      "id": "owner-agent",
+      "note": "Lesson three reads this product the way your entry frames it: request, proposed change, operator approval, publication, the assist level of day 56."
+    },
+    {
+      "id": "toast-iq",
+      "note": "Lesson three uses Toast's own description of confirmed, permission-dependent actions to show an assistant built into the system of record."
+    },
+    {
+      "id": "restaurant-industry",
+      "note": "Your four investigation branches map onto the seven rows of lesson three's vertical design table."
+    },
+    {
+      "id": "concept-copilot-vs-agent",
+      "note": "The automate or review entry in the ledger is this entry applied per action, with cost of error, reversibility and verifiability as the settling facts."
+    },
+    {
+      "id": "concept-guided-practice-feedback",
+      "note": "The capstone itself is this loop: attempt a drill cold, read the explanation, then retake the exam in a month without the lessons open."
+    },
+    {
+      "id": "restaurant-unit-economics",
+      "note": "The Harbor table applies your cost waterfall: contribution before Relay's costs, then Relay's costs set against it."
+    },
+    {
+      "id": "direct-ordering",
+      "note": "Lesson three prices a direct order shifted from a marketplace by the commission avoided, which is why a flat total can still be a gain."
+    },
+    {
+      "id": "local-discovery",
+      "note": "Drill five shows a stale POS feed reaching both Relay's answers and the listings guests see, the accuracy-at-the-moment-of-choice problem in your entry."
+    },
+    {
+      "id": "restaurant-growth-attribution",
+      "note": "The believe or measure entry and question ten apply this entry: credited orders are a reporting rule until a holdout says what was caused."
+    }
+  ]
+}

@@ -60,11 +60,16 @@ written.forEach((d) => arr(d.atlas).forEach((a) => {
   if (id && atlasNodes[id] && atlasNodes[id].title) atlasTitles[id] = atlasNodes[id].title;
 }));
 
+// The learner's Atlas address is deliberately not stored in this repository. Pass it at build time:
+//   ATLAS_SITE=https://<his-atlas-host> node tools/build.mjs
+// Without it the page still lists Atlas entries, without links.
+const ATLAS_SITE = /^https:\/\/[a-z0-9.-]+$/i.test(process.env.ATLAS_SITE || '') ? process.env.ATLAS_SITE : '';
+if (process.env.ATLAS_SITE && !ATLAS_SITE) console.warn('warn: ATLAS_SITE ignored; expected https://host with no path');
 const curriculum = {
   title: plan.title, built: new Date().toISOString(), dev: DEV,
   parts: plan.parts || [{ id: 'part1', name: 'The course', from: 1, to: plan.days.length, blurb: '' }],
   phases: plan.phases, checkpoints: plan.checkpoints,
-  atlas: plan.atlas ? { site: plan.atlas.site, nodeUrl: plan.atlas.nodeUrl } : null,
+  atlas: ATLAS_SITE ? { site: ATLAS_SITE, nodeUrl: ATLAS_SITE + '/#node={id}' } : null,
   atlasTitles, days
 };
 
@@ -88,4 +93,4 @@ const skeleton = '<!doctype html><html><head><meta charset=utf8><meta name=viewp
 writeFileSync(join(ROOT, 'preview.html'), skeleton + html + '</body></html>');
 
 const avail = days.filter((d) => d.available && d.day > 0).length;
-console.log(`built index.html (${(html.length / 1024).toFixed(1)} KiB, index ${(safeJson.length / 1024).toFixed(1)} KiB) and preview.html; ${avail}/${plan.days.length} days written in ${curriculum.parts.length} part(s); ${Object.keys(atlasTitles).length} Atlas titles${DEV ? '; dev build includes d00' : ''}`);
+console.log(`built index.html (${(html.length / 1024).toFixed(1)} KiB, index ${(safeJson.length / 1024).toFixed(1)} KiB) and preview.html; ${avail}/${plan.days.length} days written in ${curriculum.parts.length} part(s); ${Object.keys(atlasTitles).length} Atlas titles${DEV ? '; dev build includes d00' : ''}; Atlas links ${ATLAS_SITE ? 'on' : 'off (set ATLAS_SITE)'}`);

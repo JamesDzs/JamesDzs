@@ -2985,9 +2985,5 @@
       "to": 60,
       "blurb": "The AI stack from your Atlas, applied: what to reach for, in which situation, and what it costs you."
     }
-  ],
-  "atlas": {
-    "site": "https://atlas.invalid",
-    "nodeUrl": "https://atlas.invalid/#node={id}"
-  }
+  ]
 }

@@ -113,8 +113,10 @@ async function checkDaySections(page, cfg, id, data) {
   expect(links.every((l) => /^https:\/\//.test(l.href) && l.t === '_blank' && /noopener/.test(l.rel) && /noreferrer/.test(l.rel)), `${id}: outbound links are https and open a new tab`);
   if (want.atlas) {
     const a0 = data.atlas[0];
-    const href = await page.$eval('#sec-atlas a.at-link', (a) => a.getAttribute('href'));
-    expect(href === PLAN.atlas.nodeUrl.split('{id}').join(encodeURIComponent(a0.id)), `${id}: Atlas link href is ${href}`);
+    const site = /^https:\/\/[a-z0-9.-]+$/i.test(process.env.ATLAS_SITE || '') ? process.env.ATLAS_SITE : '';
+    const href = await page.$eval('#sec-atlas .at', (li) => { const a = li.querySelector('a.at-link'); return a ? a.getAttribute('href') : ''; });
+    if (site) expect(href === site + '/#node=' + encodeURIComponent(a0.id), `${id}: Atlas link points at the entry`);
+    else expect(href === '', `${id}: Atlas entries render without links when no address is configured`);
   }
   const order = await page.$$eval('#day-body h2.sec-title', (e) => e.map((x) => x.textContent));
   const iu = order.indexOf('Where it applies'), ig = order.indexOf('Go deeper'), ia = order.indexOf('From your Atlas');
