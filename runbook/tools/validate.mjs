@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const plan = JSON.parse(fs.readFileSync(path.join(ROOT, 'plan.json'), 'utf8'));
+const atlasNodes = fs.existsSync(path.join(ROOT, 'atlas-nodes.json')) ? JSON.parse(fs.readFileSync(path.join(ROOT, 'atlas-nodes.json'), 'utf8')).nodes : {};
+const RESOURCE_KINDS = ['docs', 'spec', 'paper', 'book', 'course', 'talk', 'guide', 'repo'];
 
 const LANGS = ['http', 'sql', 'log', 'json', 'python', 'shell', 'text', 'yaml', 'trace', 'plan', 'diff'];
 const CALLOUTS = ['insight', 'pitfall', 'debug', 'rule', 'ai'];
@@ -209,12 +211,13 @@ function validateDay(file) {
   where = name;
   let d;
   try { d = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { err(`invalid JSON: ${e.message}`); return null; }
-  if (!keys(d, ['id', 'day', 'phase', 'title', 'tagline', 'minutes', 'why', 'objectives', 'lessons', 'fieldGuide', 'glossary', 'apply', 'quiz', 'drills'], ['example'])) return null;
+  if (!keys(d, ['id', 'day', 'phase', 'title', 'tagline', 'minutes', 'why', 'objectives', 'lessons', 'fieldGuide', 'glossary', 'apply', 'quiz', 'drills'], ['example', 'uses', 'resources', 'atlas'])) return null;
   const isExample = d.example === true;
-  const isCapstone = d.day === 30;
   if (!/^d\d\d$/.test(d.id) || Number(d.id.slice(1)) !== d.day) err('"id" must be dNN matching "day"');
   if (name !== `${d.id}.json`) err(`file name should be ${d.id}.json`);
   const p = plan.days.find((x) => x.id === d.id);
+  const isCapstone = !!(p && p.capstone);
+  const isPart2 = !isExample && d.day >= 31;
   if (!isExample) {
     if (!p) err(`${d.id} is not in plan.json`);
     else {
@@ -306,6 +309,55 @@ function validateDay(file) {
       if (!isCapstone && diag !== 1) err(`exactly one question must have "diagnostic": true (found ${diag})`);
       const mcq = d.quiz.filter((q) => q.type === 'mcq');
       if (mcq.filter((q) => Array.isArray(q.why)).length < Math.ceil(mcq.length / 2)) err('at least half of the mcq questions need a "why" array');
+    }
+  }
+
+  // part two sections: uses, resources, atlas (required from day 31, optional before)
+  where = `${name} uses`;
+  if ('uses' in d || (isPart2 && !isCapstone)) {
+    const lim = isExample ? [2, 8] : [5, 8];
+    if (!Array.isArray(d.uses) || d.uses.length < lim[0] || d.uses.length > lim[1]) err(`expected ${lim[0]} to ${lim[1]} rows`);
+    else d.uses.forEach((r, i) => {
+      where = `${name} uses[${i}]`;
+      if (keys(r, ['when', 'reach', 'why', 'skip'])) { str(r, 'when', { max: 200 }); str(r, 'reach', { max: 220 }); str(r, 'why', { max: 320 }); str(r, 'skip', { max: 260 }); }
+    });
+  }
+  where = `${name} resources`;
+  if ('resources' in d || isPart2) {
+    const lim = isExample ? [2, 7] : isCapstone ? [3, 7] : [4, 7];
+    if (!Array.isArray(d.resources) || d.resources.length < lim[0] || d.resources.length > lim[1]) err(`expected ${lim[0]} to ${lim[1]} rows`);
+    else {
+      d.resources.forEach((r, i) => {
+        where = `${name} resources[${i}]`;
+        if (!keys(r, ['title', 'by', 'kind', 'url', 'why'])) return;
+        str(r, 'title', { max: 120 }); str(r, 'by', { max: 80 }); str(r, 'why', { max: 300 });
+        if (!RESOURCE_KINDS.includes(r.kind)) err(`"kind" must be one of ${RESOURCE_KINDS.join(', ')}`);
+        if (typeof r.url !== 'string' || !/^https:\/\/[^\s]+$/.test(r.url)) err('"url" must be an https URL');
+      });
+      where = `${name} resources`;
+      if (new Set(d.resources.map((r) => r.url)).size !== d.resources.length) err('duplicate urls');
+      if (!isExample && !d.resources.some((r) => r.kind === 'docs' || r.kind === 'spec')) err('needs at least one resource of kind "docs" or "spec"');
+    }
+  }
+  where = `${name} atlas`;
+  if ('atlas' in d || isPart2) {
+    const lim = isExample ? [1, 24] : [3, 24];
+    if (!Array.isArray(d.atlas) || d.atlas.length < lim[0] || d.atlas.length > lim[1]) err(`expected ${lim[0]} to ${lim[1]} entries`);
+    else {
+      d.atlas.forEach((r, i) => {
+        where = `${name} atlas[${i}]`;
+        if (!keys(r, ['id', 'note'])) return;
+        if (!atlasNodes[r.id]) err(`"${r.id}" is not an Atlas entry id (see atlas-nodes.json)`);
+        str(r, 'note', { max: 220 });
+      });
+      where = `${name} atlas`;
+      if (new Set(d.atlas.map((r) => r.id)).size !== d.atlas.length) err('duplicate ids');
+      if (isPart2 && p && Array.isArray(p.atlas)) {
+        const have = new Set(d.atlas.map((r) => r.id));
+        const need = Math.min(p.atlas.length, 6);
+        const got = p.atlas.filter((id) => have.has(id)).length;
+        if (got < need) err(`links only ${got} of the entries plan.json lists for this day; link at least ${need}`);
+      }
     }
   }
 

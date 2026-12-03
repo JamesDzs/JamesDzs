@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Prints the quiz and drills of one or more days in a compact form for answer-key review.
+// Prints the checks, quiz, drills and part-two sections of one or more days in a compact form for answer-key review.
 // Usage: node runbook/tools/review-dump.mjs d07 [d08 ...]
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,4 +46,7 @@ for (const id of process.argv.slice(2)) {
     });
     console.log(`  debrief: ${x.debrief}`);
   }
+  if (d.uses) { console.log("\n--- uses (when / reach / why / skip) ---"); d.uses.forEach((u, i) => console.log(`\n${i + 1}. WHEN ${u.when}\n   REACH ${u.reach}\n   WHY ${u.why}\n   SKIP ${u.skip}`)); }
+  if (d.resources) { console.log("\n--- resources ---"); d.resources.forEach((r) => console.log(`- [${r.kind}] ${r.title} (${r.by}) ${r.url}\n    why: ${r.why}`)); }
+  if (d.atlas) { console.log("\n--- atlas ---"); d.atlas.forEach((r) => console.log(`- ${r.id}: ${r.note}`)); }
 }

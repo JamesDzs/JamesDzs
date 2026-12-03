@@ -1,409 +1,2993 @@
 {
-  "title": "Thirty-Day Backend Runbook",
+  "title": "Backend and AI Runbook",
   "phases": [
-    {"id": "p1", "name": "The request path", "from": 1, "to": 5, "blurb": "Follow one request from the browser to the database and back."},
-    {"id": "p2", "name": "Seeing and debugging", "from": 6, "to": 7, "blurb": "A method for finding faults, and the signals that make it possible."},
-    {"id": "p3", "name": "Data and speed", "from": 8, "to": 13, "blurb": "How state is stored, kept correct, and served fast."},
-    {"id": "p4", "name": "Trust, scale, ship", "from": 14, "to": 21, "blurb": "Tests, security, queues, failure, design, and getting code to production."},
-    {"id": "p5", "name": "AI systems", "from": 22, "to": 29, "blurb": "Models, LLM backends, retrieval, agents, evals, RL, and training infrastructure."},
-    {"id": "p6", "name": "Capstone", "from": 30, "to": 30, "blurb": "Cross-domain incidents and the final exam."}
+    {
+      "id": "p1",
+      "name": "The request path",
+      "from": 1,
+      "to": 5,
+      "blurb": "Follow one request from the browser to the database and back."
+    },
+    {
+      "id": "p2",
+      "name": "Seeing and debugging",
+      "from": 6,
+      "to": 7,
+      "blurb": "A method for finding faults, and the signals that make it possible."
+    },
+    {
+      "id": "p3",
+      "name": "Data and speed",
+      "from": 8,
+      "to": 13,
+      "blurb": "How state is stored, kept correct, and served fast."
+    },
+    {
+      "id": "p4",
+      "name": "Trust, scale, ship",
+      "from": 14,
+      "to": 21,
+      "blurb": "Tests, security, queues, failure, design, and getting code to production."
+    },
+    {
+      "id": "p5",
+      "name": "AI systems",
+      "from": 22,
+      "to": 29,
+      "blurb": "Models, LLM backends, retrieval, agents, evals, RL, and training infrastructure."
+    },
+    {
+      "id": "p6",
+      "name": "Capstone",
+      "from": 30,
+      "to": 30,
+      "blurb": "Cross-domain incidents and the final exam."
+    },
+    {
+      "id": "p7",
+      "name": "Inside inference",
+      "from": 31,
+      "to": 37,
+      "blurb": "What a model costs to run, how serving works, and the hardware underneath it."
+    },
+    {
+      "id": "p8",
+      "name": "Data for AI",
+      "from": 38,
+      "to": 45,
+      "blurb": "Pipelines, labels, retrieval, memory, tuning and artifacts: what a model is fed and built from."
+    },
+    {
+      "id": "p9",
+      "name": "Agents in production",
+      "from": 46,
+      "to": 54,
+      "blurb": "Durable runs, safe actions, tools, sandboxes, permissions, guardrails, traces and evals."
+    },
+    {
+      "id": "p10",
+      "name": "AI products that hold up",
+      "from": 55,
+      "to": 59,
+      "blurb": "Grounding, human review, multimodal work, discovery, and proving that a change worked."
+    },
+    {
+      "id": "p11",
+      "name": "Capstone two",
+      "from": 60,
+      "to": 60,
+      "blurb": "Design reviews and incidents across the whole AI stack."
+    }
   ],
   "checkpoints": [
-    {"id": "c1", "afterDay": 7, "title": "Checkpoint 1", "covers": "Days 1 to 7", "from": 1, "to": 7, "count": 20},
-    {"id": "c2", "afterDay": 13, "title": "Checkpoint 2", "covers": "Days 8 to 13", "from": 8, "to": 13, "count": 20},
-    {"id": "c3", "afterDay": 21, "title": "Checkpoint 3", "covers": "Days 14 to 21", "from": 14, "to": 21, "count": 20},
-    {"id": "c4", "afterDay": 29, "title": "Checkpoint 4", "covers": "Days 22 to 29", "from": 22, "to": 29, "count": 20},
-    {"id": "final", "afterDay": 30, "title": "Final exam", "covers": "All thirty days", "from": 1, "to": 30, "count": 40}
+    {
+      "id": "c1",
+      "afterDay": 7,
+      "title": "Checkpoint 1",
+      "covers": "Days 1 to 7",
+      "from": 1,
+      "to": 7,
+      "count": 20
+    },
+    {
+      "id": "c2",
+      "afterDay": 13,
+      "title": "Checkpoint 2",
+      "covers": "Days 8 to 13",
+      "from": 8,
+      "to": 13,
+      "count": 20
+    },
+    {
+      "id": "c3",
+      "afterDay": 21,
+      "title": "Checkpoint 3",
+      "covers": "Days 14 to 21",
+      "from": 14,
+      "to": 21,
+      "count": 20
+    },
+    {
+      "id": "c4",
+      "afterDay": 29,
+      "title": "Checkpoint 4",
+      "covers": "Days 22 to 29",
+      "from": 22,
+      "to": 29,
+      "count": 20
+    },
+    {
+      "id": "final",
+      "afterDay": 30,
+      "title": "Part one final",
+      "covers": "Days 1 to 30",
+      "from": 1,
+      "to": 30,
+      "count": 40
+    },
+    {
+      "id": "c5",
+      "afterDay": 37,
+      "title": "Checkpoint 5",
+      "covers": "Days 31 to 37",
+      "from": 31,
+      "to": 37,
+      "count": 20
+    },
+    {
+      "id": "c6",
+      "afterDay": 45,
+      "title": "Checkpoint 6",
+      "covers": "Days 38 to 45",
+      "from": 38,
+      "to": 45,
+      "count": 20
+    },
+    {
+      "id": "c7",
+      "afterDay": 54,
+      "title": "Checkpoint 7",
+      "covers": "Days 46 to 54",
+      "from": 46,
+      "to": 54,
+      "count": 20
+    },
+    {
+      "id": "c8",
+      "afterDay": 59,
+      "title": "Checkpoint 8",
+      "covers": "Days 55 to 59",
+      "from": 55,
+      "to": 59,
+      "count": 20
+    },
+    {
+      "id": "final2",
+      "afterDay": 60,
+      "title": "Part two final",
+      "covers": "Days 31 to 60",
+      "from": 31,
+      "to": 60,
+      "count": 40
+    }
   ],
   "days": [
     {
-      "day": 1, "id": "d01", "phase": "p1",
+      "day": 1,
+      "id": "d01",
+      "phase": "p1",
       "title": "The life of a request",
       "tagline": "What happens between pressing Enter and seeing a response, hop by hop.",
       "lessons": [
-        {"title": "Clients, servers, and the contract between them", "scope": "Client-server model, request-response cycle, what 'backend' covers, statelessness, the difference between the protocol, the server process, and the application code."},
-        {"title": "From URL to bytes: DNS, TCP, TLS", "scope": "URL anatomy, DNS resolution and caching (TTL), TCP handshake and ports, TLS handshake and certificates, where connection setup time goes, connection reuse."},
-        {"title": "Inside the datacenter: proxy, app, database", "scope": "CDN, load balancer, reverse proxy (nginx), app server, database, cache, and back. What each hop adds and what each hop can break. Time to first byte."},
-        {"title": "Which hop is lying? A map for debugging", "scope": "Using the hop map to localize a fault: DNS vs connect vs TLS vs server vs app vs DB. Browser devtools network timing, curl -v output read as evidence, the idea of bisecting the path."}
+        {
+          "title": "Clients, servers, and the contract between them",
+          "scope": "Client-server model, request-response cycle, what 'backend' covers, statelessness, the difference between the protocol, the server process, and the application code."
+        },
+        {
+          "title": "From URL to bytes: DNS, TCP, TLS",
+          "scope": "URL anatomy, DNS resolution and caching (TTL), TCP handshake and ports, TLS handshake and certificates, where connection setup time goes, connection reuse."
+        },
+        {
+          "title": "Inside the datacenter: proxy, app, database",
+          "scope": "CDN, load balancer, reverse proxy (nginx), app server, database, cache, and back. What each hop adds and what each hop can break. Time to first byte."
+        },
+        {
+          "title": "Which hop is lying? A map for debugging",
+          "scope": "Using the hop map to localize a fault: DNS vs connect vs TLS vs server vs app vs DB. Browser devtools network timing, curl -v output read as evidence, the idea of bisecting the path."
+        }
       ],
-      "mustCover": ["stateless vs stateful servers", "one long-lived connection vs many short ones", "terminating TLS at the load balancer vs at the app"],
-      "failureSignatures": ["DNS failure vs connection refused vs connection timeout vs TLS error vs 5xx: what each proves about how far the request got"]
+      "mustCover": [
+        "stateless vs stateful servers",
+        "one long-lived connection vs many short ones",
+        "terminating TLS at the load balancer vs at the app"
+      ],
+      "failureSignatures": [
+        "DNS failure vs connection refused vs connection timeout vs TLS error vs 5xx: what each proves about how far the request got"
+      ]
     },
     {
-      "day": 2, "id": "d02", "phase": "p1",
+      "day": 2,
+      "id": "d02",
+      "phase": "p1",
       "title": "HTTP, read fluently",
       "tagline": "Methods, status codes, and headers as a diagnostic language.",
       "lessons": [
-        {"title": "Anatomy of a request and a response", "scope": "Start line, headers, body; content types and encodings; query string vs path vs body; reading a raw exchange line by line."},
-        {"title": "Methods, safety, and idempotency", "scope": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD; safe vs idempotent; why idempotency decides what can be retried."},
-        {"title": "Status codes tell you where the fault is", "scope": "2xx, 3xx, 4xx, 5xx families; 400 vs 401 vs 403 vs 404 vs 409 vs 422 vs 429; 500 vs 502 vs 503 vs 504 and who emitted each; redirects."},
-        {"title": "Headers, cookies, CORS, and HTTP versions", "scope": "Headers that change behavior (Content-Type, Authorization, Cache-Control, Accept, User-Agent, X-Request-ID); cookies and their flags; CORS and preflight as a browser rule; HTTP/1.1 vs HTTP/2 vs HTTP/3; keep-alive and timeouts."}
+        {
+          "title": "Anatomy of a request and a response",
+          "scope": "Start line, headers, body; content types and encodings; query string vs path vs body; reading a raw exchange line by line."
+        },
+        {
+          "title": "Methods, safety, and idempotency",
+          "scope": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD; safe vs idempotent; why idempotency decides what can be retried."
+        },
+        {
+          "title": "Status codes tell you where the fault is",
+          "scope": "2xx, 3xx, 4xx, 5xx families; 400 vs 401 vs 403 vs 404 vs 409 vs 422 vs 429; 500 vs 502 vs 503 vs 504 and who emitted each; redirects."
+        },
+        {
+          "title": "Headers, cookies, CORS, and HTTP versions",
+          "scope": "Headers that change behavior (Content-Type, Authorization, Cache-Control, Accept, User-Agent, X-Request-ID); cookies and their flags; CORS and preflight as a browser rule; HTTP/1.1 vs HTTP/2 vs HTTP/3; keep-alive and timeouts."
+        }
       ],
-      "mustCover": ["PUT vs PATCH", "cookies vs Authorization header", "HTTP/1.1 vs HTTP/2 vs HTTP/3"],
-      "failureSignatures": ["502 vs 503 vs 504", "CORS error in the browser while curl works", "wrong Content-Type producing 415 or 422", "a retried POST creating duplicates"]
+      "mustCover": [
+        "PUT vs PATCH",
+        "cookies vs Authorization header",
+        "HTTP/1.1 vs HTTP/2 vs HTTP/3"
+      ],
+      "failureSignatures": [
+        "502 vs 503 vs 504",
+        "CORS error in the browser while curl works",
+        "wrong Content-Type producing 415 or 422",
+        "a retried POST creating duplicates"
+      ]
     },
     {
-      "day": 3, "id": "d03", "phase": "p1",
+      "day": 3,
+      "id": "d03",
+      "phase": "p1",
       "title": "Inside the server: concurrency and runtimes",
       "tagline": "How one machine serves thousands of requests, and what each language trades to do it.",
       "lessons": [
-        {"title": "What a server process does all day", "scope": "Listening socket, accept loop, worker models (process per worker, thread pool, event loop), ASGI/WSGI in Python terms, what 'a worker is busy' means."},
-        {"title": "Threads, event loops, and coroutines", "scope": "Concurrency vs parallelism; blocking vs non-blocking I/O; async/await as cooperative scheduling; the Python GIL; what blocks an event loop and how it shows up."},
-        {"title": "CPU-bound vs I/O-bound, pools, and backpressure", "scope": "Classifying work; connection pools and pool exhaustion; queues inside the server; backpressure; memory growth and garbage collection pauses."},
-        {"title": "Languages and runtimes: Python, Node, Go, Java, PHP", "scope": "What each runtime optimizes: concurrency model, raw speed, ecosystem, deployment shape, typical failure modes. How to reason about a choice, and why most teams should not switch languages to fix a slow endpoint."}
+        {
+          "title": "What a server process does all day",
+          "scope": "Listening socket, accept loop, worker models (process per worker, thread pool, event loop), ASGI/WSGI in Python terms, what 'a worker is busy' means."
+        },
+        {
+          "title": "Threads, event loops, and coroutines",
+          "scope": "Concurrency vs parallelism; blocking vs non-blocking I/O; async/await as cooperative scheduling; the Python GIL; what blocks an event loop and how it shows up."
+        },
+        {
+          "title": "CPU-bound vs I/O-bound, pools, and backpressure",
+          "scope": "Classifying work; connection pools and pool exhaustion; queues inside the server; backpressure; memory growth and garbage collection pauses."
+        },
+        {
+          "title": "Languages and runtimes: Python, Node, Go, Java, PHP",
+          "scope": "What each runtime optimizes: concurrency model, raw speed, ecosystem, deployment shape, typical failure modes. How to reason about a choice, and why most teams should not switch languages to fix a slow endpoint."
+        }
       ],
-      "mustCover": ["threads vs async vs processes", "sync vs async frameworks", "language choice tradeoffs across Python, JavaScript, Go, Java, PHP"],
-      "failureSignatures": ["one slow sync call inside async code stalls every request", "connection pool exhausted", "all workers busy while CPU is idle", "memory climbs until the process is killed"]
+      "mustCover": [
+        "threads vs async vs processes",
+        "sync vs async frameworks",
+        "language choice tradeoffs across Python, JavaScript, Go, Java, PHP"
+      ],
+      "failureSignatures": [
+        "one slow sync call inside async code stalls every request",
+        "connection pool exhausted",
+        "all workers busy while CPU is idle",
+        "memory climbs until the process is killed"
+      ]
     },
     {
-      "day": 4, "id": "d04", "phase": "p1",
+      "day": 4,
+      "id": "d04",
+      "phase": "p1",
       "title": "API design: REST done properly",
       "tagline": "Resources, pagination, errors, idempotency, and changing an API without breaking its clients.",
       "lessons": [
-        {"title": "Resources, verbs, and statelessness", "scope": "Modeling nouns and relationships, URL design, using methods and status codes consistently, why statelessness helps scaling and debugging."},
-        {"title": "Pagination, filtering, and error shapes", "scope": "Offset vs cursor pagination, sorting and filtering conventions, consistent machine-readable errors, validation at the edge."},
-        {"title": "Idempotency keys, retries, and rate limits", "scope": "Why networks force retries, idempotency keys for POST, rate limiting algorithms at concept level (fixed window, sliding window, token bucket), 429 and Retry-After."},
-        {"title": "Contracts and versioning", "scope": "OpenAPI as a contract, backward-compatible vs breaking changes, versioning strategies, deprecation, why contract drift is a top source of integration bugs."}
+        {
+          "title": "Resources, verbs, and statelessness",
+          "scope": "Modeling nouns and relationships, URL design, using methods and status codes consistently, why statelessness helps scaling and debugging."
+        },
+        {
+          "title": "Pagination, filtering, and error shapes",
+          "scope": "Offset vs cursor pagination, sorting and filtering conventions, consistent machine-readable errors, validation at the edge."
+        },
+        {
+          "title": "Idempotency keys, retries, and rate limits",
+          "scope": "Why networks force retries, idempotency keys for POST, rate limiting algorithms at concept level (fixed window, sliding window, token bucket), 429 and Retry-After."
+        },
+        {
+          "title": "Contracts and versioning",
+          "scope": "OpenAPI as a contract, backward-compatible vs breaking changes, versioning strategies, deprecation, why contract drift is a top source of integration bugs."
+        }
       ],
-      "mustCover": ["offset vs cursor pagination", "URL versioning vs header versioning vs additive evolution", "strict vs lenient input validation"],
-      "failureSignatures": ["duplicate or missing rows while paging", "client broke after a field rename", "double charge after a timeout and retry", "sudden 429s from one noisy client"]
+      "mustCover": [
+        "offset vs cursor pagination",
+        "URL versioning vs header versioning vs additive evolution",
+        "strict vs lenient input validation"
+      ],
+      "failureSignatures": [
+        "duplicate or missing rows while paging",
+        "client broke after a field rename",
+        "double charge after a timeout and retry",
+        "sudden 429s from one noisy client"
+      ]
     },
     {
-      "day": 5, "id": "d05", "phase": "p1",
+      "day": 5,
+      "id": "d05",
+      "phase": "p1",
       "title": "Beyond REST: GraphQL, gRPC, streaming, webhooks",
       "tagline": "The other ways services talk, and how to choose between them.",
       "lessons": [
-        {"title": "GraphQL: the client chooses the shape", "scope": "Schema, queries, mutations, resolvers; over-fetching and under-fetching; the N+1 resolver problem; caching and authorization difficulties; errors inside a 200."},
-        {"title": "gRPC and protobuf: contracts between services", "scope": "Protobuf schemas and code generation, HTTP/2 transport, unary vs streaming calls, deadlines and status codes, schema evolution rules, why browsers need a proxy."},
-        {"title": "Real time: polling, SSE, WebSockets", "scope": "Short polling, long polling, server-sent events, WebSockets; how LLM token streaming uses SSE; proxies, timeouts, and reconnects."},
-        {"title": "Webhooks, and choosing a style", "scope": "Webhooks as reverse APIs: signatures, retries, ordering, replay; a decision guide for REST vs GraphQL vs gRPC vs events."}
+        {
+          "title": "GraphQL: the client chooses the shape",
+          "scope": "Schema, queries, mutations, resolvers; over-fetching and under-fetching; the N+1 resolver problem; caching and authorization difficulties; errors inside a 200."
+        },
+        {
+          "title": "gRPC and protobuf: contracts between services",
+          "scope": "Protobuf schemas and code generation, HTTP/2 transport, unary vs streaming calls, deadlines and status codes, schema evolution rules, why browsers need a proxy."
+        },
+        {
+          "title": "Real time: polling, SSE, WebSockets",
+          "scope": "Short polling, long polling, server-sent events, WebSockets; how LLM token streaming uses SSE; proxies, timeouts, and reconnects."
+        },
+        {
+          "title": "Webhooks, and choosing a style",
+          "scope": "Webhooks as reverse APIs: signatures, retries, ordering, replay; a decision guide for REST vs GraphQL vs gRPC vs events."
+        }
       ],
-      "mustCover": ["REST vs GraphQL vs gRPC", "SSE vs WebSockets vs polling", "webhooks vs polling"],
-      "failureSignatures": ["GraphQL returns 200 with an errors array", "stream cuts off at exactly 60 seconds", "webhook delivered twice or out of order", "gRPC DEADLINE_EXCEEDED"]
+      "mustCover": [
+        "REST vs GraphQL vs gRPC",
+        "SSE vs WebSockets vs polling",
+        "webhooks vs polling"
+      ],
+      "failureSignatures": [
+        "GraphQL returns 200 with an errors array",
+        "stream cuts off at exactly 60 seconds",
+        "webhook delivered twice or out of order",
+        "gRPC DEADLINE_EXCEEDED"
+      ]
     },
     {
-      "day": 6, "id": "d06", "phase": "p2",
+      "day": 6,
+      "id": "d06",
+      "phase": "p2",
       "title": "Debugging as a method",
       "tagline": "A repeatable loop for going from 'it is broken' to the line, config, or row that broke it.",
       "lessons": [
-        {"title": "The loop: observe, hypothesize, test, narrow", "scope": "Debugging as experiments; stating the expected vs the actual precisely; one change at a time; keeping a log of what was ruled out; the first question, 'what changed?'."},
-        {"title": "Reproduce and reduce", "scope": "Getting a reliable reproduction, minimal reproductions, capturing inputs, differences between local, staging, and production, intermittent failures and how to raise their rate."},
-        {"title": "Bisecting everything", "scope": "Binary search over commits (git bisect), over layers of the request path, over config, over data, over time. Why halving beats guessing."},
-        {"title": "Reading errors and stack traces, and the traps", "scope": "Reading a Python traceback bottom up, root cause vs symptom, chained exceptions, swallowed errors; cognitive traps: confirmation bias, fixing the symptom, assuming the newest code is at fault, trusting a stale log."}
+        {
+          "title": "The loop: observe, hypothesize, test, narrow",
+          "scope": "Debugging as experiments; stating the expected vs the actual precisely; one change at a time; keeping a log of what was ruled out; the first question, 'what changed?'."
+        },
+        {
+          "title": "Reproduce and reduce",
+          "scope": "Getting a reliable reproduction, minimal reproductions, capturing inputs, differences between local, staging, and production, intermittent failures and how to raise their rate."
+        },
+        {
+          "title": "Bisecting everything",
+          "scope": "Binary search over commits (git bisect), over layers of the request path, over config, over data, over time. Why halving beats guessing."
+        },
+        {
+          "title": "Reading errors and stack traces, and the traps",
+          "scope": "Reading a Python traceback bottom up, root cause vs symptom, chained exceptions, swallowed errors; cognitive traps: confirmation bias, fixing the symptom, assuming the newest code is at fault, trusting a stale log."
+        }
       ],
-      "mustCover": ["reproduce first vs read the code first", "adding logging vs attaching a debugger vs writing a failing test", "fix forward vs roll back"],
-      "failureSignatures": ["works locally and fails in production", "fails one time in fifty", "error message points far from the cause", "the fix made the error disappear without explaining it"]
+      "mustCover": [
+        "reproduce first vs read the code first",
+        "adding logging vs attaching a debugger vs writing a failing test",
+        "fix forward vs roll back"
+      ],
+      "failureSignatures": [
+        "works locally and fails in production",
+        "fails one time in fifty",
+        "error message points far from the cause",
+        "the fix made the error disappear without explaining it"
+      ]
     },
     {
-      "day": 7, "id": "d07", "phase": "p2",
+      "day": 7,
+      "id": "d07",
+      "phase": "p2",
       "title": "Observability: logs, metrics, traces",
       "tagline": "The three signals, what question each answers, and how to connect them.",
       "lessons": [
-        {"title": "Logs worth reading", "scope": "Structured logs, levels, request and correlation IDs, what to log and what never to log (secrets, personal data), log volume and sampling."},
-        {"title": "Metrics and percentiles", "scope": "Counters, gauges, histograms; rate, errors, duration (RED) and utilization, saturation, errors (USE); p50 vs p95 vs p99 and why averages hide problems; cardinality."},
-        {"title": "Traces and spans", "scope": "A trace as a tree of timed spans, context propagation across services and queues, reading a waterfall, OpenTelemetry in one paragraph, sampling."},
-        {"title": "SLOs, alerts, and what to instrument first", "scope": "SLI, SLO, error budget; alert on symptoms rather than causes; dashboards that answer 'is it broken, where, since when'; instrumenting an LLM or agent service (tokens, latency per step, tool errors)."}
+        {
+          "title": "Logs worth reading",
+          "scope": "Structured logs, levels, request and correlation IDs, what to log and what never to log (secrets, personal data), log volume and sampling."
+        },
+        {
+          "title": "Metrics and percentiles",
+          "scope": "Counters, gauges, histograms; rate, errors, duration (RED) and utilization, saturation, errors (USE); p50 vs p95 vs p99 and why averages hide problems; cardinality."
+        },
+        {
+          "title": "Traces and spans",
+          "scope": "A trace as a tree of timed spans, context propagation across services and queues, reading a waterfall, OpenTelemetry in one paragraph, sampling."
+        },
+        {
+          "title": "SLOs, alerts, and what to instrument first",
+          "scope": "SLI, SLO, error budget; alert on symptoms rather than causes; dashboards that answer 'is it broken, where, since when'; instrumenting an LLM or agent service (tokens, latency per step, tool errors)."
+        }
       ],
-      "mustCover": ["logs vs metrics vs traces", "sampling vs full capture", "alerting on symptoms vs causes"],
-      "failureSignatures": ["average latency looks fine while users complain", "cannot find the log for a failed request because there is no request ID", "alert fatigue", "a metric with exploding cardinality"]
+      "mustCover": [
+        "logs vs metrics vs traces",
+        "sampling vs full capture",
+        "alerting on symptoms vs causes"
+      ],
+      "failureSignatures": [
+        "average latency looks fine while users complain",
+        "cannot find the log for a failed request because there is no request ID",
+        "alert fatigue",
+        "a metric with exploding cardinality"
+      ]
     },
     {
-      "day": 8, "id": "d08", "phase": "p3",
+      "day": 8,
+      "id": "d08",
+      "phase": "p3",
       "title": "Data modeling and SQL",
       "tagline": "Tables, keys, joins, and constraints: the shape of the data decides which bugs are possible.",
       "lessons": [
-        {"title": "Tables, keys, and relationships", "scope": "Rows and columns, primary and foreign keys, one-to-many and many-to-many, natural vs surrogate keys, UUID vs integer IDs."},
-        {"title": "Joins and aggregations, conceptually", "scope": "What inner, left, and cross joins return; GROUP BY; how a wrong join silently multiplies or drops rows; NULL and three-valued logic."},
-        {"title": "Normalize or denormalize, and constraints", "scope": "Normal forms as 'store each fact once'; when duplication is a deliberate performance choice; NOT NULL, UNIQUE, CHECK, and foreign keys as tests that run on every write."},
-        {"title": "Migrations and ORMs", "scope": "Schema migrations, expand and contract for zero-downtime changes, backfills; what an ORM hides (queries, lazy loading) and how to see the SQL it emits."}
+        {
+          "title": "Tables, keys, and relationships",
+          "scope": "Rows and columns, primary and foreign keys, one-to-many and many-to-many, natural vs surrogate keys, UUID vs integer IDs."
+        },
+        {
+          "title": "Joins and aggregations, conceptually",
+          "scope": "What inner, left, and cross joins return; GROUP BY; how a wrong join silently multiplies or drops rows; NULL and three-valued logic."
+        },
+        {
+          "title": "Normalize or denormalize, and constraints",
+          "scope": "Normal forms as 'store each fact once'; when duplication is a deliberate performance choice; NOT NULL, UNIQUE, CHECK, and foreign keys as tests that run on every write."
+        },
+        {
+          "title": "Migrations and ORMs",
+          "scope": "Schema migrations, expand and contract for zero-downtime changes, backfills; what an ORM hides (queries, lazy loading) and how to see the SQL it emits."
+        }
       ],
-      "mustCover": ["normalized vs denormalized", "UUID vs auto-increment IDs", "ORM vs raw SQL", "enforcing rules in the database vs in application code"],
-      "failureSignatures": ["a report total that doubled after adding a join", "NULL comparisons that match nothing", "a migration that locked a table", "orphaned rows where a foreign key was missing"]
+      "mustCover": [
+        "normalized vs denormalized",
+        "UUID vs auto-increment IDs",
+        "ORM vs raw SQL",
+        "enforcing rules in the database vs in application code"
+      ],
+      "failureSignatures": [
+        "a report total that doubled after adding a join",
+        "NULL comparisons that match nothing",
+        "a migration that locked a table",
+        "orphaned rows where a foreign key was missing"
+      ]
     },
     {
-      "day": 9, "id": "d09", "phase": "p3",
+      "day": 9,
+      "id": "d09",
+      "phase": "p3",
       "title": "Indexes and the query planner",
       "tagline": "Why a query is slow, and how to read the database's own explanation.",
       "lessons": [
-        {"title": "Why a query is slow: scans", "scope": "Sequential scan vs index scan, how row count changes everything, selectivity, why the same query is fast in development and slow in production."},
-        {"title": "Indexes: B-tree, composite, covering", "scope": "A B-tree as a sorted lookup structure, column order in composite indexes, covering indexes, partial and unique indexes, the write and storage cost of each index."},
-        {"title": "Reading a query plan", "scope": "EXPLAIN and EXPLAIN ANALYZE output read line by line: estimated vs actual rows, node types, where time goes, stale statistics."},
-        {"title": "The usual suspects: N+1, pools, long queries", "scope": "N+1 queries from ORMs, missing index on a foreign key, SELECT *, unbounded result sets, connection pooling and PgBouncer, slow query logs, table bloat in one paragraph."}
+        {
+          "title": "Why a query is slow: scans",
+          "scope": "Sequential scan vs index scan, how row count changes everything, selectivity, why the same query is fast in development and slow in production."
+        },
+        {
+          "title": "Indexes: B-tree, composite, covering",
+          "scope": "A B-tree as a sorted lookup structure, column order in composite indexes, covering indexes, partial and unique indexes, the write and storage cost of each index."
+        },
+        {
+          "title": "Reading a query plan",
+          "scope": "EXPLAIN and EXPLAIN ANALYZE output read line by line: estimated vs actual rows, node types, where time goes, stale statistics."
+        },
+        {
+          "title": "The usual suspects: N+1, pools, long queries",
+          "scope": "N+1 queries from ORMs, missing index on a foreign key, SELECT *, unbounded result sets, connection pooling and PgBouncer, slow query logs, table bloat in one paragraph."
+        }
       ],
-      "mustCover": ["more indexes vs faster writes", "composite index vs several single-column indexes", "fixing the query vs adding hardware"],
-      "failureSignatures": ["endpoint slows as the table grows", "hundreds of near-identical queries per request", "planner estimates wildly off from actual rows", "'too many connections'"]
+      "mustCover": [
+        "more indexes vs faster writes",
+        "composite index vs several single-column indexes",
+        "fixing the query vs adding hardware"
+      ],
+      "failureSignatures": [
+        "endpoint slows as the table grows",
+        "hundreds of near-identical queries per request",
+        "planner estimates wildly off from actual rows",
+        "'too many connections'"
+      ]
     },
     {
-      "day": 10, "id": "d10", "phase": "p3",
+      "day": 10,
+      "id": "d10",
+      "phase": "p3",
       "title": "Transactions and concurrency",
       "tagline": "What the database promises when two things happen at once, and what it does not.",
       "lessons": [
-        {"title": "ACID and what a transaction promises", "scope": "Atomicity, consistency, isolation, durability in plain terms; commit and rollback; what happens on a crash; autocommit."},
-        {"title": "Isolation levels and their anomalies", "scope": "Read committed, repeatable read, serializable; dirty read, non-repeatable read, phantom, lost update, write skew; which level prevents which."},
-        {"title": "Locks, MVCC, and deadlocks", "scope": "Row locks and table locks, MVCC as snapshots, lock waits, deadlock detection, long transactions holding everything up."},
-        {"title": "Race conditions in application code", "scope": "Check-then-act and read-modify-write races; optimistic locking with a version column vs pessimistic SELECT FOR UPDATE; unique constraints as a race guard; idempotency."}
+        {
+          "title": "ACID and what a transaction promises",
+          "scope": "Atomicity, consistency, isolation, durability in plain terms; commit and rollback; what happens on a crash; autocommit."
+        },
+        {
+          "title": "Isolation levels and their anomalies",
+          "scope": "Read committed, repeatable read, serializable; dirty read, non-repeatable read, phantom, lost update, write skew; which level prevents which."
+        },
+        {
+          "title": "Locks, MVCC, and deadlocks",
+          "scope": "Row locks and table locks, MVCC as snapshots, lock waits, deadlock detection, long transactions holding everything up."
+        },
+        {
+          "title": "Race conditions in application code",
+          "scope": "Check-then-act and read-modify-write races; optimistic locking with a version column vs pessimistic SELECT FOR UPDATE; unique constraints as a race guard; idempotency."
+        }
       ],
-      "mustCover": ["optimistic vs pessimistic locking", "stronger isolation vs throughput", "short transactions vs convenience"],
-      "failureSignatures": ["two users both got the last seat", "balance off by one update under load", "'deadlock detected'", "queries piling up behind an idle-in-transaction session"]
+      "mustCover": [
+        "optimistic vs pessimistic locking",
+        "stronger isolation vs throughput",
+        "short transactions vs convenience"
+      ],
+      "failureSignatures": [
+        "two users both got the last seat",
+        "balance off by one update under load",
+        "'deadlock detected'",
+        "queries piling up behind an idle-in-transaction session"
+      ]
     },
     {
-      "day": 11, "id": "d11", "phase": "p3",
+      "day": 11,
+      "id": "d11",
+      "phase": "p3",
       "title": "Beyond one database: NoSQL, replication, partitioning",
       "tagline": "The other datastore families, and what changes when data lives on more than one machine.",
       "lessons": [
-        {"title": "The NoSQL families and what each optimizes", "scope": "Document (MongoDB), key-value (Redis, DynamoDB), wide-column (Cassandra), graph, search (Elasticsearch), time-series, and vector stores; access patterns first, then the store."},
-        {"title": "Replication and replica lag", "scope": "Leader and followers, synchronous vs asynchronous replication, read replicas, replica lag, read-your-writes, failover."},
-        {"title": "Partitioning and sharding", "scope": "Splitting data by key, hash vs range partitioning, hot keys and skew, cross-shard queries, rebalancing."},
-        {"title": "Consistency models and choosing a store", "scope": "CAP and PACELC in practical terms, strong vs eventual consistency, a decision guide, and why PostgreSQL is a sound default until a specific need appears."}
+        {
+          "title": "The NoSQL families and what each optimizes",
+          "scope": "Document (MongoDB), key-value (Redis, DynamoDB), wide-column (Cassandra), graph, search (Elasticsearch), time-series, and vector stores; access patterns first, then the store."
+        },
+        {
+          "title": "Replication and replica lag",
+          "scope": "Leader and followers, synchronous vs asynchronous replication, read replicas, replica lag, read-your-writes, failover."
+        },
+        {
+          "title": "Partitioning and sharding",
+          "scope": "Splitting data by key, hash vs range partitioning, hot keys and skew, cross-shard queries, rebalancing."
+        },
+        {
+          "title": "Consistency models and choosing a store",
+          "scope": "CAP and PACELC in practical terms, strong vs eventual consistency, a decision guide, and why PostgreSQL is a sound default until a specific need appears."
+        }
       ],
-      "mustCover": ["SQL vs NoSQL", "PostgreSQL vs MongoDB", "strong vs eventual consistency", "read replicas vs caching", "sync vs async replication"],
-      "failureSignatures": ["user saves, refreshes, and sees the old value", "one shard at 100% while others idle", "documents with inconsistent shapes", "data lost after failover"]
+      "mustCover": [
+        "SQL vs NoSQL",
+        "PostgreSQL vs MongoDB",
+        "strong vs eventual consistency",
+        "read replicas vs caching",
+        "sync vs async replication"
+      ],
+      "failureSignatures": [
+        "user saves, refreshes, and sees the old value",
+        "one shard at 100% while others idle",
+        "documents with inconsistent shapes",
+        "data lost after failover"
+      ]
     },
     {
-      "day": 12, "id": "d12", "phase": "p3",
+      "day": 12,
+      "id": "d12",
+      "phase": "p3",
       "title": "Caching",
       "tagline": "The fastest query is the one you do not run, and the hardest bug is the one a cache hides.",
       "lessons": [
-        {"title": "Layers of cache", "scope": "Browser, CDN, reverse proxy, application memory, Redis, database buffer cache; HTTP caching headers (Cache-Control, ETag); what is safe to cache."},
-        {"title": "Patterns: cache-aside, read-through, write-through, write-behind", "scope": "How each pattern reads and writes, consistency consequences, where the source of truth lives."},
-        {"title": "Invalidation, TTLs, and stampedes", "scope": "TTL choice, explicit invalidation, stale data windows, cache stampede and thundering herd, cold starts, negative caching, eviction policies (LRU, LFU)."},
-        {"title": "Redis vs Memcached, and when the cache is the bug", "scope": "What Redis offers beyond a cache (data structures, persistence, pub/sub), Memcached's simplicity; hit ratio; debugging by bypassing the cache; caching LLM responses and prompt caching."}
+        {
+          "title": "Layers of cache",
+          "scope": "Browser, CDN, reverse proxy, application memory, Redis, database buffer cache; HTTP caching headers (Cache-Control, ETag); what is safe to cache."
+        },
+        {
+          "title": "Patterns: cache-aside, read-through, write-through, write-behind",
+          "scope": "How each pattern reads and writes, consistency consequences, where the source of truth lives."
+        },
+        {
+          "title": "Invalidation, TTLs, and stampedes",
+          "scope": "TTL choice, explicit invalidation, stale data windows, cache stampede and thundering herd, cold starts, negative caching, eviction policies (LRU, LFU)."
+        },
+        {
+          "title": "Redis vs Memcached, and when the cache is the bug",
+          "scope": "What Redis offers beyond a cache (data structures, persistence, pub/sub), Memcached's simplicity; hit ratio; debugging by bypassing the cache; caching LLM responses and prompt caching."
+        }
       ],
-      "mustCover": ["Redis vs Memcached", "long TTL vs short TTL", "cache-aside vs write-through", "caching vs fixing the slow query"],
-      "failureSignatures": ["users see stale data after an update", "latency spike right after a deploy or cache flush", "one user's data shown to another", "hit ratio near zero"]
+      "mustCover": [
+        "Redis vs Memcached",
+        "long TTL vs short TTL",
+        "cache-aside vs write-through",
+        "caching vs fixing the slow query"
+      ],
+      "failureSignatures": [
+        "users see stale data after an update",
+        "latency spike right after a deploy or cache flush",
+        "one user's data shown to another",
+        "hit ratio near zero"
+      ]
     },
     {
-      "day": 13, "id": "d13", "phase": "p3",
+      "day": 13,
+      "id": "d13",
+      "phase": "p3",
       "title": "Performance: finding the bottleneck",
       "tagline": "Measure first: latency, throughput, saturation, and the one resource that is holding everything back.",
       "lessons": [
-        {"title": "Latency, throughput, and percentiles", "scope": "Definitions, the latency budget of a request, tail latency and why fan-out makes it worse, percentiles vs averages."},
-        {"title": "Saturation and queues", "scope": "Utilization vs latency and the hockey-stick curve, queueing in pools and workers, why systems fall over suddenly, Amdahl's law in one example."},
-        {"title": "Profiling and flame graphs", "scope": "Wall-clock vs CPU time, sampling profilers, how to read a flame graph, the usual suspects: database calls, network calls, serialization, lock contention."},
-        {"title": "Load testing and capacity", "scope": "Load, stress, soak, and spike tests; realistic traffic shapes; finding the knee; capacity planning; when optimization is premature."}
+        {
+          "title": "Latency, throughput, and percentiles",
+          "scope": "Definitions, the latency budget of a request, tail latency and why fan-out makes it worse, percentiles vs averages."
+        },
+        {
+          "title": "Saturation and queues",
+          "scope": "Utilization vs latency and the hockey-stick curve, queueing in pools and workers, why systems fall over suddenly, Amdahl's law in one example."
+        },
+        {
+          "title": "Profiling and flame graphs",
+          "scope": "Wall-clock vs CPU time, sampling profilers, how to read a flame graph, the usual suspects: database calls, network calls, serialization, lock contention."
+        },
+        {
+          "title": "Load testing and capacity",
+          "scope": "Load, stress, soak, and spike tests; realistic traffic shapes; finding the knee; capacity planning; when optimization is premature."
+        }
       ],
-      "mustCover": ["optimize the code vs scale the hardware", "latency vs throughput", "batching vs responsiveness", "measuring vs guessing"],
-      "failureSignatures": ["p99 climbs while p50 stays flat", "latency fine until a traffic threshold, then collapse", "CPU low and latency high", "a benchmark that does not match production"]
+      "mustCover": [
+        "optimize the code vs scale the hardware",
+        "latency vs throughput",
+        "batching vs responsiveness",
+        "measuring vs guessing"
+      ],
+      "failureSignatures": [
+        "p99 climbs while p50 stays flat",
+        "latency fine until a traffic threshold, then collapse",
+        "CPU low and latency high",
+        "a benchmark that does not match production"
+      ]
     },
     {
-      "day": 14, "id": "d14", "phase": "p4",
+      "day": 14,
+      "id": "d14",
+      "phase": "p4",
       "title": "Testing strategy",
       "tagline": "What each kind of test can and cannot tell you, and why some tests lie.",
       "lessons": [
-        {"title": "What each level of test buys you", "scope": "Unit, integration, end-to-end, and contract tests; the pyramid and the trophy; speed vs confidence; smoke and regression tests."},
-        {"title": "Mocks, fakes, and the over-mocking trap", "scope": "Stubs, mocks, fakes, spies; testing behavior vs implementation; tests that pass against a mock while production fails; using real dependencies in containers."},
-        {"title": "Flaky tests", "scope": "Causes: time, ordering, shared state, network, concurrency, randomness; how to diagnose a flake; quarantine vs fix; why retries hide real bugs."},
-        {"title": "Test data, coverage, and what to test first", "scope": "Fixtures and factories, isolation between tests, coverage as a floor and its limits, property-based and snapshot testing in brief, turning every bug into a regression test, a preview of testing non-deterministic systems."}
+        {
+          "title": "What each level of test buys you",
+          "scope": "Unit, integration, end-to-end, and contract tests; the pyramid and the trophy; speed vs confidence; smoke and regression tests."
+        },
+        {
+          "title": "Mocks, fakes, and the over-mocking trap",
+          "scope": "Stubs, mocks, fakes, spies; testing behavior vs implementation; tests that pass against a mock while production fails; using real dependencies in containers."
+        },
+        {
+          "title": "Flaky tests",
+          "scope": "Causes: time, ordering, shared state, network, concurrency, randomness; how to diagnose a flake; quarantine vs fix; why retries hide real bugs."
+        },
+        {
+          "title": "Test data, coverage, and what to test first",
+          "scope": "Fixtures and factories, isolation between tests, coverage as a floor and its limits, property-based and snapshot testing in brief, turning every bug into a regression test, a preview of testing non-deterministic systems."
+        }
       ],
-      "mustCover": ["unit vs integration vs end-to-end", "mock vs real dependency", "coverage percentage vs meaningful assertions", "retrying flaky tests vs fixing them"],
-      "failureSignatures": ["tests green, production broken", "test passes alone and fails in the suite", "test fails only in CI", "a test that cannot fail"]
+      "mustCover": [
+        "unit vs integration vs end-to-end",
+        "mock vs real dependency",
+        "coverage percentage vs meaningful assertions",
+        "retrying flaky tests vs fixing them"
+      ],
+      "failureSignatures": [
+        "tests green, production broken",
+        "test passes alone and fails in the suite",
+        "test fails only in CI",
+        "a test that cannot fail"
+      ]
     },
     {
-      "day": 15, "id": "d15", "phase": "p4",
+      "day": 15,
+      "id": "d15",
+      "phase": "p4",
       "title": "Authentication",
       "tagline": "How a server becomes confident about who is calling.",
       "lessons": [
-        {"title": "Proving identity: passwords and hashing", "scope": "Authentication vs authorization; password hashing with salts and slow hashes (bcrypt, argon2); credential stuffing, MFA, passkeys in brief."},
-        {"title": "Sessions vs JWTs", "scope": "Server-side sessions with cookies, stateless JWTs (header, payload, signature, expiry), refresh tokens, revocation, where tokens are stored and the risks of each place."},
-        {"title": "OAuth2 and OpenID Connect", "scope": "Roles (resource owner, client, authorization server, resource server), authorization code flow with PKCE, client credentials, scopes, access vs ID tokens, 'Sign in with Google' walked through."},
-        {"title": "API keys, service-to-service auth, and debugging a 401", "scope": "API keys vs OAuth tokens, mTLS and service accounts in brief, key rotation, a checklist for a 401: missing, malformed, expired, wrong audience, wrong environment, clock skew."}
+        {
+          "title": "Proving identity: passwords and hashing",
+          "scope": "Authentication vs authorization; password hashing with salts and slow hashes (bcrypt, argon2); credential stuffing, MFA, passkeys in brief."
+        },
+        {
+          "title": "Sessions vs JWTs",
+          "scope": "Server-side sessions with cookies, stateless JWTs (header, payload, signature, expiry), refresh tokens, revocation, where tokens are stored and the risks of each place."
+        },
+        {
+          "title": "OAuth2 and OpenID Connect",
+          "scope": "Roles (resource owner, client, authorization server, resource server), authorization code flow with PKCE, client credentials, scopes, access vs ID tokens, 'Sign in with Google' walked through."
+        },
+        {
+          "title": "API keys, service-to-service auth, and debugging a 401",
+          "scope": "API keys vs OAuth tokens, mTLS and service accounts in brief, key rotation, a checklist for a 401: missing, malformed, expired, wrong audience, wrong environment, clock skew."
+        }
       ],
-      "mustCover": ["sessions vs JWT", "short-lived vs long-lived tokens", "API keys vs OAuth2", "cookie storage vs local storage"],
-      "failureSignatures": ["401 after exactly one hour", "token valid in staging and rejected in production", "logout that does not log out", "redirect URI mismatch"]
+      "mustCover": [
+        "sessions vs JWT",
+        "short-lived vs long-lived tokens",
+        "API keys vs OAuth2",
+        "cookie storage vs local storage"
+      ],
+      "failureSignatures": [
+        "401 after exactly one hour",
+        "token valid in staging and rejected in production",
+        "logout that does not log out",
+        "redirect URI mismatch"
+      ]
     },
     {
-      "day": 16, "id": "d16", "phase": "p4",
+      "day": 16,
+      "id": "d16",
+      "phase": "p4",
       "title": "Authorization and security",
       "tagline": "Deciding what a caller may do, and the classic ways systems get broken.",
       "lessons": [
-        {"title": "Authorization models and broken access control", "scope": "RBAC, ABAC, relationship-based access; least privilege; insecure direct object references; enforcing checks on the server for every request."},
-        {"title": "The classic web attacks", "scope": "SQL injection, cross-site scripting, cross-site request forgery, server-side request forgery; what each exploits and the standard defense; prompt injection as the same class of bug for LLM systems."},
-        {"title": "Encryption, hashing, encoding, and TLS", "scope": "The three are different things; symmetric vs asymmetric; encryption in transit and at rest; certificates and expiry; what TLS does and does not protect."},
-        {"title": "Secrets, least privilege, and threat modeling", "scope": "Secret managers vs environment variables vs code, rotation, leaked keys, dependency and supply chain risk, security headers, a simple threat-modeling routine."}
+        {
+          "title": "Authorization models and broken access control",
+          "scope": "RBAC, ABAC, relationship-based access; least privilege; insecure direct object references; enforcing checks on the server for every request."
+        },
+        {
+          "title": "The classic web attacks",
+          "scope": "SQL injection, cross-site scripting, cross-site request forgery, server-side request forgery; what each exploits and the standard defense; prompt injection as the same class of bug for LLM systems."
+        },
+        {
+          "title": "Encryption, hashing, encoding, and TLS",
+          "scope": "The three are different things; symmetric vs asymmetric; encryption in transit and at rest; certificates and expiry; what TLS does and does not protect."
+        },
+        {
+          "title": "Secrets, least privilege, and threat modeling",
+          "scope": "Secret managers vs environment variables vs code, rotation, leaked keys, dependency and supply chain risk, security headers, a simple threat-modeling routine."
+        }
       ],
-      "mustCover": ["RBAC vs ABAC", "hashing vs encryption vs encoding", "symmetric vs asymmetric", "security vs usability"],
-      "failureSignatures": ["403 for a user who should have access", "user A can read user B's record by changing an ID", "certificate expired", "a secret committed to Git"]
+      "mustCover": [
+        "RBAC vs ABAC",
+        "hashing vs encryption vs encoding",
+        "symmetric vs asymmetric",
+        "security vs usability"
+      ],
+      "failureSignatures": [
+        "403 for a user who should have access",
+        "user A can read user B's record by changing an ID",
+        "certificate expired",
+        "a secret committed to Git"
+      ]
     },
     {
-      "day": 17, "id": "d17", "phase": "p4",
+      "day": 17,
+      "id": "d17",
+      "phase": "p4",
       "title": "Asynchronous processing: queues and streams",
       "tagline": "Moving work out of the request, and the new failure modes that come with it.",
       "lessons": [
-        {"title": "Why move work off the request", "scope": "Background jobs, decoupling, smoothing load, scheduled work; the cost: eventual results, harder debugging, more moving parts."},
-        {"title": "Job queues, brokers, and logs: RabbitMQ vs Kafka", "scope": "Task queues (Celery, BullMQ), message brokers with routing and acknowledgements (RabbitMQ), append-only logs with offsets and consumer groups (Kafka), pub/sub; which fits which problem."},
-        {"title": "Delivery guarantees, retries, and dead letters", "scope": "At-most-once, at-least-once, effectively-once through idempotent consumers; acknowledgements and visibility timeouts; retry with backoff; poison messages and dead-letter queues."},
-        {"title": "Ordering, the outbox, and watching lag", "scope": "Ordering per partition vs global ordering, the dual-write problem and the outbox pattern, monitoring queue depth and consumer lag, tracing across a queue."}
+        {
+          "title": "Why move work off the request",
+          "scope": "Background jobs, decoupling, smoothing load, scheduled work; the cost: eventual results, harder debugging, more moving parts."
+        },
+        {
+          "title": "Job queues, brokers, and logs: RabbitMQ vs Kafka",
+          "scope": "Task queues (Celery, BullMQ), message brokers with routing and acknowledgements (RabbitMQ), append-only logs with offsets and consumer groups (Kafka), pub/sub; which fits which problem."
+        },
+        {
+          "title": "Delivery guarantees, retries, and dead letters",
+          "scope": "At-most-once, at-least-once, effectively-once through idempotent consumers; acknowledgements and visibility timeouts; retry with backoff; poison messages and dead-letter queues."
+        },
+        {
+          "title": "Ordering, the outbox, and watching lag",
+          "scope": "Ordering per partition vs global ordering, the dual-write problem and the outbox pattern, monitoring queue depth and consumer lag, tracing across a queue."
+        }
       ],
-      "mustCover": ["RabbitMQ vs Kafka", "synchronous call vs queue", "at-least-once vs at-most-once", "ordering vs parallelism"],
-      "failureSignatures": ["job ran twice", "queue depth grows without bound", "one bad message blocks the queue", "event published but the database write rolled back"]
+      "mustCover": [
+        "RabbitMQ vs Kafka",
+        "synchronous call vs queue",
+        "at-least-once vs at-most-once",
+        "ordering vs parallelism"
+      ],
+      "failureSignatures": [
+        "job ran twice",
+        "queue depth grows without bound",
+        "one bad message blocks the queue",
+        "event published but the database write rolled back"
+      ]
     },
     {
-      "day": 18, "id": "d18", "phase": "p4",
+      "day": 18,
+      "id": "d18",
+      "phase": "p4",
       "title": "Distributed systems: how things fail",
       "tagline": "Partial failure, and the small set of patterns that keep one slow service from taking everything down.",
       "lessons": [
-        {"title": "Partial failure and the fallacies", "scope": "The network is not reliable, latency is not zero; a call can succeed, fail, or time out without telling you which; slow is worse than down."},
-        {"title": "Timeouts, retries, backoff, and jitter", "scope": "Every remote call needs a timeout, timeout budgets across a call chain, retries with exponential backoff and jitter, retry storms, idempotency as the precondition."},
-        {"title": "Circuit breakers, bulkheads, and load shedding", "scope": "Failing fast, isolating resources, shedding load, graceful degradation, cascading failure walked through step by step."},
-        {"title": "Consistency across services", "scope": "Why distributed transactions are hard, two-phase commit vs sagas with compensation, clocks and ordering, consensus and leader election at concept level."}
+        {
+          "title": "Partial failure and the fallacies",
+          "scope": "The network is not reliable, latency is not zero; a call can succeed, fail, or time out without telling you which; slow is worse than down."
+        },
+        {
+          "title": "Timeouts, retries, backoff, and jitter",
+          "scope": "Every remote call needs a timeout, timeout budgets across a call chain, retries with exponential backoff and jitter, retry storms, idempotency as the precondition."
+        },
+        {
+          "title": "Circuit breakers, bulkheads, and load shedding",
+          "scope": "Failing fast, isolating resources, shedding load, graceful degradation, cascading failure walked through step by step."
+        },
+        {
+          "title": "Consistency across services",
+          "scope": "Why distributed transactions are hard, two-phase commit vs sagas with compensation, clocks and ordering, consensus and leader election at concept level."
+        }
       ],
-      "mustCover": ["retry vs fail fast", "long timeout vs short timeout", "two-phase commit vs saga", "availability vs consistency during a partition"],
-      "failureSignatures": ["one slow dependency exhausts every thread upstream", "recovery followed by a second outage from retries", "order charged but never created", "timestamps from two machines disagree"]
+      "mustCover": [
+        "retry vs fail fast",
+        "long timeout vs short timeout",
+        "two-phase commit vs saga",
+        "availability vs consistency during a partition"
+      ],
+      "failureSignatures": [
+        "one slow dependency exhausts every thread upstream",
+        "recovery followed by a second outage from retries",
+        "order charged but never created",
+        "timestamps from two machines disagree"
+      ]
     },
     {
-      "day": 19, "id": "d19", "phase": "p4",
+      "day": 19,
+      "id": "d19",
+      "phase": "p4",
       "title": "System design: scaling and architecture",
       "tagline": "Scaling up, scaling out, splitting services, and reasoning about a design before building it.",
       "lessons": [
-        {"title": "Scaling up vs scaling out, and statelessness", "scope": "Vertical vs horizontal scaling, why state is the obstacle, moving sessions and files out of the app server, autoscaling signals."},
-        {"title": "Load balancing", "scope": "Layer 4 vs layer 7, algorithms (round robin, least connections, consistent hashing), health checks, sticky sessions, API gateways and reverse proxies."},
-        {"title": "Monolith, modular monolith, microservices", "scope": "What each costs in operations, debugging, and team coordination; service boundaries; service discovery; when splitting helps and when it only distributes the mess."},
-        {"title": "Walking through a design", "scope": "A worked example: the backend for an LLM chat product. Requirements, back-of-envelope numbers, the data path, bottlenecks, and the tradeoff made at each step."}
+        {
+          "title": "Scaling up vs scaling out, and statelessness",
+          "scope": "Vertical vs horizontal scaling, why state is the obstacle, moving sessions and files out of the app server, autoscaling signals."
+        },
+        {
+          "title": "Load balancing",
+          "scope": "Layer 4 vs layer 7, algorithms (round robin, least connections, consistent hashing), health checks, sticky sessions, API gateways and reverse proxies."
+        },
+        {
+          "title": "Monolith, modular monolith, microservices",
+          "scope": "What each costs in operations, debugging, and team coordination; service boundaries; service discovery; when splitting helps and when it only distributes the mess."
+        },
+        {
+          "title": "Walking through a design",
+          "scope": "A worked example: the backend for an LLM chat product. Requirements, back-of-envelope numbers, the data path, bottlenecks, and the tradeoff made at each step."
+        }
       ],
-      "mustCover": ["vertical vs horizontal scaling", "monolith vs microservices", "sticky sessions vs external session store", "build vs buy a managed service"],
-      "failureSignatures": ["users randomly logged out behind a load balancer", "one instance receives most of the traffic", "a deploy needs five services released in order", "health check passes while the service is broken"]
+      "mustCover": [
+        "vertical vs horizontal scaling",
+        "monolith vs microservices",
+        "sticky sessions vs external session store",
+        "build vs buy a managed service"
+      ],
+      "failureSignatures": [
+        "users randomly logged out behind a load balancer",
+        "one instance receives most of the traffic",
+        "a deploy needs five services released in order",
+        "health check passes while the service is broken"
+      ]
     },
     {
-      "day": 20, "id": "d20", "phase": "p4",
+      "day": 20,
+      "id": "d20",
+      "phase": "p4",
       "title": "Shipping: Git, CI/CD, containers",
       "tagline": "How a change travels from a laptop to a running service, and how to trace it back.",
       "lessons": [
-        {"title": "Git as a debugging tool", "scope": "Commits, branches, merge vs rebase, revert vs reset; log, blame, diff, and bisect as investigation tools; trunk-based vs long-lived branches; pull requests."},
-        {"title": "CI/CD pipelines", "scope": "Stages (lint, test, build, scan, deploy), build artifacts, caching, gates, continuous delivery vs continuous deployment, why a pipeline fails when local runs pass."},
-        {"title": "Containers and images", "scope": "Image vs container, layers and caching, registries and tags, what a Dockerfile describes, containers vs virtual machines, 'works on my machine' explained."},
-        {"title": "Config, environments, and reproducibility", "scope": "Twelve-factor config, environment variables and secrets, dev/staging/production parity, lockfiles and pinned dependencies, immutable artifacts."}
+        {
+          "title": "Git as a debugging tool",
+          "scope": "Commits, branches, merge vs rebase, revert vs reset; log, blame, diff, and bisect as investigation tools; trunk-based vs long-lived branches; pull requests."
+        },
+        {
+          "title": "CI/CD pipelines",
+          "scope": "Stages (lint, test, build, scan, deploy), build artifacts, caching, gates, continuous delivery vs continuous deployment, why a pipeline fails when local runs pass."
+        },
+        {
+          "title": "Containers and images",
+          "scope": "Image vs container, layers and caching, registries and tags, what a Dockerfile describes, containers vs virtual machines, 'works on my machine' explained."
+        },
+        {
+          "title": "Config, environments, and reproducibility",
+          "scope": "Twelve-factor config, environment variables and secrets, dev/staging/production parity, lockfiles and pinned dependencies, immutable artifacts."
+        }
       ],
-      "mustCover": ["merge vs rebase", "trunk-based vs feature branches", "containers vs virtual machines", "pinning dependencies vs staying current", "'latest' tag vs immutable tags"],
-      "failureSignatures": ["works on my machine, fails in CI", "production runs code nobody can find in Git", "behavior changed with no code change (dependency drift)", "wrong environment variable in one environment"]
+      "mustCover": [
+        "merge vs rebase",
+        "trunk-based vs feature branches",
+        "containers vs virtual machines",
+        "pinning dependencies vs staying current",
+        "'latest' tag vs immutable tags"
+      ],
+      "failureSignatures": [
+        "works on my machine, fails in CI",
+        "production runs code nobody can find in Git",
+        "behavior changed with no code change (dependency drift)",
+        "wrong environment variable in one environment"
+      ]
     },
     {
-      "day": 21, "id": "d21", "phase": "p4",
+      "day": 21,
+      "id": "d21",
+      "phase": "p4",
       "title": "Running in production: cloud, Kubernetes, releases",
       "tagline": "Where the code runs, how new versions roll out safely, and what to do when one does not.",
       "lessons": [
-        {"title": "Cloud building blocks", "scope": "Compute, storage, networking, managed databases; virtual machines vs containers vs serverless; regions and zones; infrastructure as code; cost as an engineering signal."},
-        {"title": "Kubernetes in concepts", "scope": "Pods, deployments, services, ingress; liveness and readiness probes; requests and limits; reading OOMKilled, CrashLoopBackOff, and Pending; autoscaling."},
-        {"title": "Releases: rolling, blue-green, canary, flags", "scope": "How each strategy limits blast radius, feature flags to separate deploy from release, database migrations during a rollout, backward compatibility between versions."},
-        {"title": "Incidents, rollbacks, and postmortems", "scope": "Mitigate first, then diagnose; rollback vs fix forward; incident roles and timeline; blameless postmortems and action items."}
+        {
+          "title": "Cloud building blocks",
+          "scope": "Compute, storage, networking, managed databases; virtual machines vs containers vs serverless; regions and zones; infrastructure as code; cost as an engineering signal."
+        },
+        {
+          "title": "Kubernetes in concepts",
+          "scope": "Pods, deployments, services, ingress; liveness and readiness probes; requests and limits; reading OOMKilled, CrashLoopBackOff, and Pending; autoscaling."
+        },
+        {
+          "title": "Releases: rolling, blue-green, canary, flags",
+          "scope": "How each strategy limits blast radius, feature flags to separate deploy from release, database migrations during a rollout, backward compatibility between versions."
+        },
+        {
+          "title": "Incidents, rollbacks, and postmortems",
+          "scope": "Mitigate first, then diagnose; rollback vs fix forward; incident roles and timeline; blameless postmortems and action items."
+        }
       ],
-      "mustCover": ["serverless vs containers vs virtual machines", "rolling vs blue-green vs canary", "managed service vs self-hosted", "roll back vs fix forward"],
-      "failureSignatures": ["pod restarts in a loop", "OOMKilled", "errors only during deploys", "new version cannot read data written by the old one", "cold-start latency"]
+      "mustCover": [
+        "serverless vs containers vs virtual machines",
+        "rolling vs blue-green vs canary",
+        "managed service vs self-hosted",
+        "roll back vs fix forward"
+      ],
+      "failureSignatures": [
+        "pod restarts in a loop",
+        "OOMKilled",
+        "errors only during deploys",
+        "new version cannot read data written by the old one",
+        "cold-start latency"
+      ]
     },
     {
-      "day": 22, "id": "d22", "phase": "p5",
+      "day": 22,
+      "id": "d22",
+      "phase": "p5",
       "title": "Machine learning fundamentals for engineers",
       "tagline": "What a model is, how training works, and why ML bugs are silent.",
       "lessons": [
-        {"title": "Models, parameters, training vs inference", "scope": "A model as a function with learned parameters; supervised, unsupervised, self-supervised, and reinforcement learning on one map; training vs inference as two different systems."},
-        {"title": "Loss, gradients, and optimization", "scope": "Loss as a score to minimize, gradient descent as repeated small corrections, learning rate, batches and epochs, what convergence looks like."},
-        {"title": "Generalization: splits, overfitting, leakage", "scope": "Train, validation, and test sets; overfitting and underfitting; regularization and early stopping; data leakage; distribution shift between training and production."},
-        {"title": "Metrics, and why ML bugs are silent", "scope": "Accuracy, precision, recall, F1, AUC, calibration; choosing a metric for the cost of each error; ML code that runs without errors and is still wrong; baselines and sanity checks."}
+        {
+          "title": "Models, parameters, training vs inference",
+          "scope": "A model as a function with learned parameters; supervised, unsupervised, self-supervised, and reinforcement learning on one map; training vs inference as two different systems."
+        },
+        {
+          "title": "Loss, gradients, and optimization",
+          "scope": "Loss as a score to minimize, gradient descent as repeated small corrections, learning rate, batches and epochs, what convergence looks like."
+        },
+        {
+          "title": "Generalization: splits, overfitting, leakage",
+          "scope": "Train, validation, and test sets; overfitting and underfitting; regularization and early stopping; data leakage; distribution shift between training and production."
+        },
+        {
+          "title": "Metrics, and why ML bugs are silent",
+          "scope": "Accuracy, precision, recall, F1, AUC, calibration; choosing a metric for the cost of each error; ML code that runs without errors and is still wrong; baselines and sanity checks."
+        }
       ],
-      "mustCover": ["precision vs recall", "bigger model vs more data", "simple baseline vs complex model", "bias vs variance"],
-      "failureSignatures": ["great validation score and poor production results", "accuracy of 99% on a class that is 99% of the data", "training loss falls while validation loss rises", "test set leaked into training"]
+      "mustCover": [
+        "precision vs recall",
+        "bigger model vs more data",
+        "simple baseline vs complex model",
+        "bias vs variance"
+      ],
+      "failureSignatures": [
+        "great validation score and poor production results",
+        "accuracy of 99% on a class that is 99% of the data",
+        "training loss falls while validation loss rises",
+        "test set leaked into training"
+      ]
     },
     {
-      "day": 23, "id": "d23", "phase": "p5",
+      "day": 23,
+      "id": "d23",
+      "phase": "p5",
       "title": "Neural networks, transformers, and LLMs",
       "tagline": "From layers and embeddings to why a language model answers the way it does.",
       "lessons": [
-        {"title": "From neurons to embeddings", "scope": "Layers, weights, activations, backpropagation as blame assignment; embeddings as learned coordinates of meaning."},
-        {"title": "Transformers and attention, conceptually", "scope": "Tokens, positional information, attention as 'which earlier tokens matter for this one', stacked layers, parameters and scale, the context window."},
-        {"title": "How an LLM is made", "scope": "Pretraining on next-token prediction, fine-tuning, instruction tuning, reinforcement learning from feedback, LoRA and parameter-efficient tuning, distillation and quantization."},
-        {"title": "Generation: sampling, context, and hallucination", "scope": "Tokenization, temperature and top-p, why outputs differ run to run, context window limits and what falls out, why models state false things confidently, reasoning tokens, knowledge cutoffs."}
+        {
+          "title": "From neurons to embeddings",
+          "scope": "Layers, weights, activations, backpropagation as blame assignment; embeddings as learned coordinates of meaning."
+        },
+        {
+          "title": "Transformers and attention, conceptually",
+          "scope": "Tokens, positional information, attention as 'which earlier tokens matter for this one', stacked layers, parameters and scale, the context window."
+        },
+        {
+          "title": "How an LLM is made",
+          "scope": "Pretraining on next-token prediction, fine-tuning, instruction tuning, reinforcement learning from feedback, LoRA and parameter-efficient tuning, distillation and quantization."
+        },
+        {
+          "title": "Generation: sampling, context, and hallucination",
+          "scope": "Tokenization, temperature and top-p, why outputs differ run to run, context window limits and what falls out, why models state false things confidently, reasoning tokens, knowledge cutoffs."
+        }
       ],
-      "mustCover": ["temperature low vs high", "bigger model vs smaller faster model", "fine-tuning vs prompting", "long context vs retrieval"],
-      "failureSignatures": ["same prompt, different answers", "model ignores an instruction buried mid-context", "confident wrong facts", "output cut off at the token limit"]
+      "mustCover": [
+        "temperature low vs high",
+        "bigger model vs smaller faster model",
+        "fine-tuning vs prompting",
+        "long context vs retrieval"
+      ],
+      "failureSignatures": [
+        "same prompt, different answers",
+        "model ignores an instruction buried mid-context",
+        "confident wrong facts",
+        "output cut off at the token limit"
+      ]
     },
     {
-      "day": 24, "id": "d24", "phase": "p5",
+      "day": 24,
+      "id": "d24",
+      "phase": "p5",
       "title": "The LLM application backend",
       "tagline": "An LLM call is a slow, expensive, rate-limited, non-deterministic dependency. Build accordingly.",
       "lessons": [
-        {"title": "Anatomy of an LLM call", "scope": "Messages, system prompt, tools, max tokens, stop reasons, usage accounting; reading a request and response; statelessness of the API."},
-        {"title": "Latency, streaming, and cost", "scope": "Time to first token vs total time, output tokens dominate latency, streaming over SSE, token cost math, prompt caching, batch APIs."},
-        {"title": "Reliability: rate limits, retries, fallbacks, structured output", "scope": "Requests-per-minute and tokens-per-minute limits, 429 and overload errors, timeouts for long generations, retries and idempotency, model fallbacks and gateways, JSON schema outputs and validation, guardrails."},
-        {"title": "Prompt vs retrieval vs fine-tuning, and prompt management", "scope": "A decision guide for changing model behavior; prompts as versioned code; logging prompts and responses safely; regression risk when a model version changes."}
+        {
+          "title": "Anatomy of an LLM call",
+          "scope": "Messages, system prompt, tools, max tokens, stop reasons, usage accounting; reading a request and response; statelessness of the API."
+        },
+        {
+          "title": "Latency, streaming, and cost",
+          "scope": "Time to first token vs total time, output tokens dominate latency, streaming over SSE, token cost math, prompt caching, batch APIs."
+        },
+        {
+          "title": "Reliability: rate limits, retries, fallbacks, structured output",
+          "scope": "Requests-per-minute and tokens-per-minute limits, 429 and overload errors, timeouts for long generations, retries and idempotency, model fallbacks and gateways, JSON schema outputs and validation, guardrails."
+        },
+        {
+          "title": "Prompt vs retrieval vs fine-tuning, and prompt management",
+          "scope": "A decision guide for changing model behavior; prompts as versioned code; logging prompts and responses safely; regression risk when a model version changes."
+        }
       ],
-      "mustCover": ["prompting vs RAG vs fine-tuning", "streaming vs waiting for the full response", "large model vs small model routing", "caching responses vs fresh generation"],
-      "failureSignatures": ["stop reason 'max_tokens' with truncated JSON", "429s during a batch job", "latency doubled after the prompt grew", "behavior changed after a model upgrade", "cost spike from a retry loop"]
+      "mustCover": [
+        "prompting vs RAG vs fine-tuning",
+        "streaming vs waiting for the full response",
+        "large model vs small model routing",
+        "caching responses vs fresh generation"
+      ],
+      "failureSignatures": [
+        "stop reason 'max_tokens' with truncated JSON",
+        "429s during a batch job",
+        "latency doubled after the prompt grew",
+        "behavior changed after a model upgrade",
+        "cost spike from a retry loop"
+      ]
     },
     {
-      "day": 25, "id": "d25", "phase": "p5",
+      "day": 25,
+      "id": "d25",
+      "phase": "p5",
       "title": "Retrieval and RAG",
       "tagline": "Giving a model the right documents, and telling a retrieval failure from a generation failure.",
       "lessons": [
-        {"title": "Embeddings and vector search", "scope": "Text to vectors, similarity measures, approximate nearest neighbor indexes (HNSW, IVF), recall vs latency, pgvector vs a dedicated vector database."},
-        {"title": "The RAG pipeline", "scope": "Ingest, chunk, embed, index, retrieve, rerank, assemble context, generate, cite; chunk size and overlap; hybrid keyword plus vector search; query rewriting."},
-        {"title": "Debugging RAG: retrieval or generation?", "scope": "Checking whether the right chunk was retrieved before blaming the model; stale indexes; permissions; context stuffing and lost-in-the-middle; prompt injection through documents."},
-        {"title": "Evaluating retrieval, and the alternatives", "scope": "Recall at k, precision, MRR, a small labeled set; groundedness checks; long context vs RAG vs agentic search."}
+        {
+          "title": "Embeddings and vector search",
+          "scope": "Text to vectors, similarity measures, approximate nearest neighbor indexes (HNSW, IVF), recall vs latency, pgvector vs a dedicated vector database."
+        },
+        {
+          "title": "The RAG pipeline",
+          "scope": "Ingest, chunk, embed, index, retrieve, rerank, assemble context, generate, cite; chunk size and overlap; hybrid keyword plus vector search; query rewriting."
+        },
+        {
+          "title": "Debugging RAG: retrieval or generation?",
+          "scope": "Checking whether the right chunk was retrieved before blaming the model; stale indexes; permissions; context stuffing and lost-in-the-middle; prompt injection through documents."
+        },
+        {
+          "title": "Evaluating retrieval, and the alternatives",
+          "scope": "Recall at k, precision, MRR, a small labeled set; groundedness checks; long context vs RAG vs agentic search."
+        }
       ],
-      "mustCover": ["vector vs keyword vs hybrid search", "small chunks vs large chunks", "RAG vs long context vs fine-tuning", "pgvector vs dedicated vector database"],
-      "failureSignatures": ["answer is fluent and wrong because the right chunk was never retrieved", "right chunk retrieved and ignored", "answers cite outdated documents", "retrieval quality dropped after changing the embedding model"]
+      "mustCover": [
+        "vector vs keyword vs hybrid search",
+        "small chunks vs large chunks",
+        "RAG vs long context vs fine-tuning",
+        "pgvector vs dedicated vector database"
+      ],
+      "failureSignatures": [
+        "answer is fluent and wrong because the right chunk was never retrieved",
+        "right chunk retrieved and ignored",
+        "answers cite outdated documents",
+        "retrieval quality dropped after changing the embedding model"
+      ]
     },
     {
-      "day": 26, "id": "d26", "phase": "p5",
+      "day": 26,
+      "id": "d26",
+      "phase": "p5",
       "title": "Agents",
       "tagline": "A model, tools, and a loop: how agents work and the specific ways they go wrong.",
       "lessons": [
-        {"title": "The agent loop and tool calling", "scope": "Model proposes a tool call, the harness executes it, the result returns to the model, repeat until done; tool schemas and descriptions; stop conditions; who is responsible for what."},
-        {"title": "Context, memory, and state", "scope": "The context window as working memory, compaction and summarization, external memory and files, checkpointing and resuming long runs, durable execution."},
-        {"title": "Orchestration: workflows vs agents, multi-agent, MCP", "scope": "Fixed workflows vs model-directed loops, orchestrator and worker patterns, handoffs and context loss, the Model Context Protocol as a standard for tools."},
-        {"title": "Failure modes, safety, and reading a trajectory", "scope": "Loops, tool misuse, compounding errors, premature stopping, context overflow, prompt injection through tool results; sandboxing and permissions; human approval; reading a run trace step by step."}
+        {
+          "title": "The agent loop and tool calling",
+          "scope": "Model proposes a tool call, the harness executes it, the result returns to the model, repeat until done; tool schemas and descriptions; stop conditions; who is responsible for what."
+        },
+        {
+          "title": "Context, memory, and state",
+          "scope": "The context window as working memory, compaction and summarization, external memory and files, checkpointing and resuming long runs, durable execution."
+        },
+        {
+          "title": "Orchestration: workflows vs agents, multi-agent, MCP",
+          "scope": "Fixed workflows vs model-directed loops, orchestrator and worker patterns, handoffs and context loss, the Model Context Protocol as a standard for tools."
+        },
+        {
+          "title": "Failure modes, safety, and reading a trajectory",
+          "scope": "Loops, tool misuse, compounding errors, premature stopping, context overflow, prompt injection through tool results; sandboxing and permissions; human approval; reading a run trace step by step."
+        }
       ],
-      "mustCover": ["workflow vs agent", "single agent vs multi-agent", "more tools vs fewer sharper tools", "autonomy vs human approval"],
-      "failureSignatures": ["agent repeats the same failing tool call", "agent declares success without verifying", "run degrades after context compaction", "tool result contains instructions the agent follows", "cost grows with every turn"]
+      "mustCover": [
+        "workflow vs agent",
+        "single agent vs multi-agent",
+        "more tools vs fewer sharper tools",
+        "autonomy vs human approval"
+      ],
+      "failureSignatures": [
+        "agent repeats the same failing tool call",
+        "agent declares success without verifying",
+        "run degrades after context compaction",
+        "tool result contains instructions the agent follows",
+        "cost grows with every turn"
+      ]
     },
     {
-      "day": 27, "id": "d27", "phase": "p5",
+      "day": 27,
+      "id": "d27",
+      "phase": "p5",
       "title": "Evaluating LLM and agent systems",
       "tagline": "Evals are the tests of a non-deterministic system. Building them well is most of the job.",
       "lessons": [
-        {"title": "Evals vs tests", "scope": "Why exact-match assertions fail for model output, pass rates instead of pass or fail, capability evals vs regression evals, what an eval result does and does not prove."},
-        {"title": "Datasets and graders", "scope": "Building an eval set from real failures and realistic tasks, held-out data, code-based graders, LLM-as-judge and its calibration, human review, grader bugs."},
-        {"title": "Statistics for evals", "scope": "Variance across runs, sample size, confidence intervals, comparing two versions, multiple trials per task, why a two-point change on fifty samples means little."},
-        {"title": "Agent evals, online evals, and debugging an eval", "scope": "Outcome grading vs trajectory grading, checking environment state, resetting sandboxes, infrastructure failures counted as model failures; A/B tests and production signals; Goodhart's law, contamination, and overfitting to the eval."}
+        {
+          "title": "Evals vs tests",
+          "scope": "Why exact-match assertions fail for model output, pass rates instead of pass or fail, capability evals vs regression evals, what an eval result does and does not prove."
+        },
+        {
+          "title": "Datasets and graders",
+          "scope": "Building an eval set from real failures and realistic tasks, held-out data, code-based graders, LLM-as-judge and its calibration, human review, grader bugs."
+        },
+        {
+          "title": "Statistics for evals",
+          "scope": "Variance across runs, sample size, confidence intervals, comparing two versions, multiple trials per task, why a two-point change on fifty samples means little."
+        },
+        {
+          "title": "Agent evals, online evals, and debugging an eval",
+          "scope": "Outcome grading vs trajectory grading, checking environment state, resetting sandboxes, infrastructure failures counted as model failures; A/B tests and production signals; Goodhart's law, contamination, and overfitting to the eval."
+        }
       ],
-      "mustCover": ["code grader vs LLM judge vs human", "offline eval vs online A/B test", "grading the outcome vs grading the trajectory", "large noisy eval vs small careful eval"],
-      "failureSignatures": ["score moved and nobody knows whether it is noise", "eval passes while users complain", "a grader that accepts wrong answers", "failures caused by the harness timing out", "eval set leaked into the prompt or training data"]
+      "mustCover": [
+        "code grader vs LLM judge vs human",
+        "offline eval vs online A/B test",
+        "grading the outcome vs grading the trajectory",
+        "large noisy eval vs small careful eval"
+      ],
+      "failureSignatures": [
+        "score moved and nobody knows whether it is noise",
+        "eval passes while users complain",
+        "a grader that accepts wrong answers",
+        "failures caused by the harness timing out",
+        "eval set leaked into the prompt or training data"
+      ]
     },
     {
-      "day": 28, "id": "d28", "phase": "p5",
+      "day": 28,
+      "id": "d28",
+      "phase": "p5",
       "title": "Reinforcement learning",
       "tagline": "Learning from reward: the loop, the algorithm families, and why the agent optimizes what you measured.",
       "lessons": [
-        {"title": "The RL loop: states, actions, rewards", "scope": "Agent and environment, episodes, return and discounting, the Markov decision process as a frame, exploration vs exploitation, bandits as the simplest case."},
-        {"title": "Value, policy, and the algorithm families", "scope": "Value functions and policies; value-based methods (Q-learning, DQN), policy gradients (REINFORCE, PPO), actor-critic; on-policy vs off-policy; model-free vs model-based. Concepts and tradeoffs only."},
-        {"title": "Reward design and reward hacking", "scope": "Sparse vs dense rewards, credit assignment, reward shaping, specification gaming with concrete examples, why a rising reward curve is not proof of the behavior you wanted."},
-        {"title": "RL for LLMs and agents, and why runs are hard to debug", "scope": "RL from human feedback, RL on agent tasks with graders and verifiers as reward, environments and their bugs, instability, seed sensitivity, reproducibility, offline RL in brief."}
+        {
+          "title": "The RL loop: states, actions, rewards",
+          "scope": "Agent and environment, episodes, return and discounting, the Markov decision process as a frame, exploration vs exploitation, bandits as the simplest case."
+        },
+        {
+          "title": "Value, policy, and the algorithm families",
+          "scope": "Value functions and policies; value-based methods (Q-learning, DQN), policy gradients (REINFORCE, PPO), actor-critic; on-policy vs off-policy; model-free vs model-based. Concepts and tradeoffs only."
+        },
+        {
+          "title": "Reward design and reward hacking",
+          "scope": "Sparse vs dense rewards, credit assignment, reward shaping, specification gaming with concrete examples, why a rising reward curve is not proof of the behavior you wanted."
+        },
+        {
+          "title": "RL for LLMs and agents, and why runs are hard to debug",
+          "scope": "RL from human feedback, RL on agent tasks with graders and verifiers as reward, environments and their bugs, instability, seed sensitivity, reproducibility, offline RL in brief."
+        }
       ],
-      "mustCover": ["exploration vs exploitation", "on-policy vs off-policy", "sparse vs shaped reward", "value-based vs policy-based", "supervised fine-tuning vs RL"],
-      "failureSignatures": ["reward climbs while the task is not being solved", "results differ wildly across seeds", "policy collapses to one action", "agent exploits a bug in the environment or grader"]
+      "mustCover": [
+        "exploration vs exploitation",
+        "on-policy vs off-policy",
+        "sparse vs shaped reward",
+        "value-based vs policy-based",
+        "supervised fine-tuning vs RL"
+      ],
+      "failureSignatures": [
+        "reward climbs while the task is not being solved",
+        "results differ wildly across seeds",
+        "policy collapses to one action",
+        "agent exploits a bug in the environment or grader"
+      ]
     },
     {
-      "day": 29, "id": "d29", "phase": "p5",
+      "day": 29,
+      "id": "d29",
+      "phase": "p5",
       "title": "Training and serving infrastructure",
       "tagline": "Data pipelines, GPUs, checkpoints, and the signals that tell you a run is healthy.",
       "lessons": [
-        {"title": "The training pipeline end to end", "scope": "Data collection, cleaning, versioning, tokenization, the training loop, checkpoints, evaluation; GPUs, memory, and batch size; distributed training and mixed precision at concept level."},
-        {"title": "Reading a training run", "scope": "Loss curves: healthy, diverging, plateaued, overfitting, NaN; learning rate and warmup, gradient clipping; experiment tracking; changing one thing at a time."},
-        {"title": "Serving models", "scope": "Latency vs throughput on GPUs, dynamic batching, quantization and distillation, token streaming, autoscaling and cold starts, hosted API vs self-hosted model."},
-        {"title": "MLOps: versioning, drift, and reproducibility", "scope": "Versioning data, code, config, and weights together; model registry and staged rollout; monitoring data drift and quality in production; feedback loops; how MLOps differs from DevOps."}
+        {
+          "title": "The training pipeline end to end",
+          "scope": "Data collection, cleaning, versioning, tokenization, the training loop, checkpoints, evaluation; GPUs, memory, and batch size; distributed training and mixed precision at concept level."
+        },
+        {
+          "title": "Reading a training run",
+          "scope": "Loss curves: healthy, diverging, plateaued, overfitting, NaN; learning rate and warmup, gradient clipping; experiment tracking; changing one thing at a time."
+        },
+        {
+          "title": "Serving models",
+          "scope": "Latency vs throughput on GPUs, dynamic batching, quantization and distillation, token streaming, autoscaling and cold starts, hosted API vs self-hosted model."
+        },
+        {
+          "title": "MLOps: versioning, drift, and reproducibility",
+          "scope": "Versioning data, code, config, and weights together; model registry and staged rollout; monitoring data drift and quality in production; feedback loops; how MLOps differs from DevOps."
+        }
       ],
-      "mustCover": ["hosted API vs self-hosted model", "batch size large vs small", "quantized vs full-precision model", "train from scratch vs fine-tune"],
-      "failureSignatures": ["loss becomes NaN", "out-of-memory on the GPU", "cannot reproduce last week's result", "quality decays slowly in production", "training resumed from the wrong checkpoint"]
+      "mustCover": [
+        "hosted API vs self-hosted model",
+        "batch size large vs small",
+        "quantized vs full-precision model",
+        "train from scratch vs fine-tune"
+      ],
+      "failureSignatures": [
+        "loss becomes NaN",
+        "out-of-memory on the GPU",
+        "cannot reproduce last week's result",
+        "quality decays slowly in production",
+        "training resumed from the wrong checkpoint"
+      ]
     },
     {
-      "day": 30, "id": "d30", "phase": "p6",
+      "day": 30,
+      "id": "d30",
+      "phase": "p6",
       "title": "Capstone: incidents across the whole stack",
       "tagline": "Six incidents that cross layers, then the final exam.",
       "lessons": [
-        {"title": "The master map: from symptom to layer", "scope": "A synthesis lesson. One decision procedure that starts from the symptom (error, slow, wrong, intermittent, costly) and narrows to a layer: network, HTTP, app runtime, database, cache, queue, dependency, deploy, model, retrieval, agent harness, eval."},
-        {"title": "The tradeoff ledger", "scope": "A synthesis lesson. The recurring tradeoffs of the month side by side: consistency vs availability, latency vs throughput, simplicity vs flexibility, speed of change vs safety, cost vs quality, determinism vs capability."},
-        {"title": "Keeping the skill", "scope": "A short lesson on practice after day 30: write postmortems for your own bugs, keep a debugging journal, read one incident report a week, turn each failure into a regression test or eval case."}
+        {
+          "title": "The master map: from symptom to layer",
+          "scope": "A synthesis lesson. One decision procedure that starts from the symptom (error, slow, wrong, intermittent, costly) and narrows to a layer: network, HTTP, app runtime, database, cache, queue, dependency, deploy, model, retrieval, agent harness, eval."
+        },
+        {
+          "title": "The tradeoff ledger",
+          "scope": "A synthesis lesson. The recurring tradeoffs of the month side by side: consistency vs availability, latency vs throughput, simplicity vs flexibility, speed of change vs safety, cost vs quality, determinism vs capability."
+        },
+        {
+          "title": "Keeping the skill",
+          "scope": "A short lesson on practice after day 30: write postmortems for your own bugs, keep a debugging journal, read one incident report a week, turn each failure into a regression test or eval case."
+        }
       ],
-      "mustCover": ["cross-layer reasoning: each drill must involve at least two different days' topics, and at least three drills must involve the AI system (LLM calls, RAG, agent, or eval harness) interacting with classic backend parts"],
-      "failureSignatures": ["a symptom whose obvious cause is wrong", "two simultaneous changes", "an eval regression caused by infrastructure", "a cache or queue masking the real fault"]
+      "mustCover": [
+        "cross-layer reasoning: each drill must involve at least two different days' topics, and at least three drills must involve the AI system (LLM calls, RAG, agent, or eval harness) interacting with classic backend parts"
+      ],
+      "failureSignatures": [
+        "a symptom whose obvious cause is wrong",
+        "two simultaneous changes",
+        "an eval regression caused by infrastructure",
+        "a cache or queue masking the real fault"
+      ],
+      "capstone": true
+    },
+    {
+      "day": 31,
+      "id": "d31",
+      "phase": "p7",
+      "title": "Tokens, context, and what an AI feature costs",
+      "tagline": "Every request has a token bill and a context budget. Learn to read both before you scale.",
+      "lessons": [
+        {
+          "title": "The token bill of one task",
+          "scope": "Input, output and cached tokens on a usage record. Cost per completed task, which includes retries, tool loops, judge calls, embeddings and reranks, against cost per call. Worked example: the cost of one resolved Relay ticket."
+        },
+        {
+          "title": "The context budget",
+          "scope": "What competes for the window: system prompt, tool schemas, history, retrieved evidence, tool results, and room for the output. Why quality degrades before the hard limit. A budget table for Relay, and what truncation looks like from outside."
+        },
+        {
+          "title": "Shrinking context without losing the answer",
+          "scope": "Pruning, summarizing and compacting history, trimming tool results, retrieving instead of stuffing, prompt compression, and laying the prompt out so the static prefix stays cacheable. What each one risks."
+        },
+        {
+          "title": "Unit economics and pricing an AI feature",
+          "scope": "Gross margin per task, the levers (routing by difficulty, batch APIs, caching, smaller models), budgets and quotas per tenant, cost alerts. Seat, usage and outcome pricing, and what each does to your incentives."
+        }
+      ],
+      "mustCover": [
+        "a bigger context window vs retrieval vs compaction",
+        "seat pricing vs usage pricing vs outcome pricing",
+        "one large model for everything vs routing easy work to a small one",
+        "a static cacheable prefix vs per-request personalization at the top of the prompt",
+        "summarize history vs keep it verbatim"
+      ],
+      "failureSignatures": [
+        "cost per ticket doubles after a prompt edit because the cache hit rate fell to zero",
+        "usage shows cached input tokens at 0",
+        "finish_reason length and answers cut mid-sentence",
+        "400 context length exceeded on long conversations only",
+        "the agent ignores an early instruction once history is long"
+      ],
+      "atlas": [
+        "concept-context-budget",
+        "concept-context-compression",
+        "concept-prefix-caching",
+        "concept-ai-unit-economics",
+        "concept-outcome-pricing",
+        "concept-model-api"
+      ],
+      "tools": [
+        "provider usage and prompt caching docs",
+        "batch APIs",
+        "token counting endpoints",
+        "gateway budget features"
+      ]
+    },
+    {
+      "day": 32,
+      "id": "d32",
+      "phase": "p7",
+      "title": "How inference actually runs",
+      "tagline": "Prefill, decode, the KV cache and batching explain almost every latency number you will read.",
+      "lessons": [
+        {
+          "title": "Prefill and decode: two phases, two bottlenecks",
+          "scope": "Reading the prompt in parallel, then generating one token at a time. Time to first token against tokens per second and inter-token latency. Why a long prompt hurts the first number and a long answer hurts the second. The four serving metrics and what each one blames."
+        },
+        {
+          "title": "The KV cache: memory traded for speed",
+          "scope": "What is kept so that each new token does not redo the whole history. Why its size grows with context length times concurrent sequences, and why accelerator memory is therefore the real concurrency limit. Out-of-memory signatures."
+        },
+        {
+          "title": "Batching and scheduling",
+          "scope": "Static, dynamic and continuous batching. Throughput for the fleet against latency for one user. Queues in front of the engine, admission limits, and goodput: the requests that finish inside their latency target."
+        },
+        {
+          "title": "Speedups and their catches",
+          "scope": "Prefix caching, speculative decoding and quantization. The condition under which each helps, the condition under which it does nothing, and the check that tells you which case you are in."
+        }
+      ],
+      "mustCover": [
+        "fleet throughput vs latency for one request",
+        "the cost of a long prompt vs the cost of a long output",
+        "prefix cache hit conditions vs miss conditions",
+        "speculative decoding gain vs draft model overhead",
+        "quantized weights vs full precision"
+      ],
+      "failureSignatures": [
+        "time to first token climbs under load while tokens per second stays flat (queueing)",
+        "CUDA out of memory only at peak concurrency",
+        "tokens per second per user falls as concurrency rises",
+        "prefix cache never hits because a timestamp sits at the top of the prompt",
+        "p99 latency explodes while p50 is unchanged"
+      ],
+      "atlas": [
+        "concept-inference",
+        "concept-prefill-decode",
+        "concept-kv-cache",
+        "concept-continuous-batching",
+        "concept-speculative-decoding",
+        "concept-prefix-caching",
+        "concept-quantization",
+        "concept-training-vs-inference"
+      ],
+      "tools": [
+        "vLLM",
+        "Hugging Face TGI",
+        "llama.cpp",
+        "engine metrics endpoints",
+        "load test tools such as GuideLLM or genai-perf"
+      ]
+    },
+    {
+      "day": 33,
+      "id": "d33",
+      "phase": "p7",
+      "title": "Serving models: engines, endpoints, and capacity",
+      "tagline": "Rent an endpoint or run the engine yourself: what each choice makes you responsible for.",
+      "lessons": [
+        {
+          "title": "The serving ladder",
+          "scope": "Per-token hosted API, serverless endpoints for open models, dedicated deployments, serverless GPU functions, and your own engine on rented GPUs under Kubernetes. What you own at each rung: capacity, upgrades, on-call, cost shape."
+        },
+        {
+          "title": "Inside a serving engine",
+          "scope": "What an engine such as vLLM does: an OpenAI-compatible server, weights loaded into accelerator memory, a scheduler, a context limit. The handful of settings that matter and the metrics it exposes: queue time, running and waiting requests, cache usage."
+        },
+        {
+          "title": "Queues, concurrency and warm replicas",
+          "scope": "Cold starts measured in minutes (image pull, weight load). Autoscaling on queue depth or concurrency instead of CPU. Scale to zero against always-warm. Per-replica concurrency caps and admission control."
+        },
+        {
+          "title": "Capacity planning and placement",
+          "scope": "Sizing from a load test: tokens per second per replica to replicas at peak. Reserved, on-demand and spot capacity. Why the same GPU count can give different useful capacity: placement, fragmentation, warm pools, region."
+        }
+      ],
+      "mustCover": [
+        "hosted API vs self-hosted engine",
+        "scale to zero vs always-warm replicas",
+        "reserved vs on-demand vs spot GPUs",
+        "scale on queue depth vs scale on CPU",
+        "one large GPU vs several smaller ones"
+      ],
+      "failureSignatures": [
+        "the first request after an idle period takes 90 seconds",
+        "503 or 429 from the engine with its queue full",
+        "pods Pending with insufficient nvidia.com/gpu",
+        "p50 fine and p99 terrible during scale-up",
+        "a spot preemption drops in-flight generations"
+      ],
+      "atlas": [
+        "concept-serving-queueing",
+        "concept-cluster-placement",
+        "product-vllm",
+        "product-fireworks-inference",
+        "product-baseten-serving",
+        "product-modal-functions",
+        "product-coreweave-cks",
+        "product-amazon-ec2-accelerated",
+        "concept-gpu-hours",
+        "inference-serving"
+      ],
+      "tools": [
+        "vLLM",
+        "Fireworks",
+        "Together AI",
+        "Baseten",
+        "Modal",
+        "CoreWeave",
+        "KServe or Ray Serve",
+        "Kubernetes GPU scheduling",
+        "KEDA"
+      ]
+    },
+    {
+      "day": 34,
+      "id": "d34",
+      "phase": "p7",
+      "title": "Choosing a model",
+      "tagline": "Parameter counts, model cards, open or closed weights: reading the label and picking for the job.",
+      "lessons": [
+        {
+          "title": "What the label tells you",
+          "scope": "Weights, an API and an application are three different things. Reading a model card: parameter count, context length, modalities, license, knowledge cutoff, reported benchmarks. Total against active parameters, and dense against mixture-of-experts."
+        },
+        {
+          "title": "Open weights or a closed API",
+          "scope": "Control, privacy, cost curve, operations burden, capability gap and license terms. Version pinning, aliases that move, and deprecation schedules. The main labs and what kind of supplier each one is, in neutral terms."
+        },
+        {
+          "title": "Smaller on purpose: quantization and distillation",
+          "scope": "When shrinking a model is the right move. Quantized formats and bit widths at the level of what you would be asked to choose. Distillation as teacher to student for one narrow task. What tends to break first, and how to check."
+        },
+        {
+          "title": "Selecting with your own eval",
+          "scope": "Public leaderboards against your task. A fifty-case bake-off. The quality, cost and latency frontier. A migration checklist for swapping models: prompts, tool-call format, tokenization, refusals, output length."
+        }
+      ],
+      "mustCover": [
+        "open weights vs closed API",
+        "large general model vs small specialized model",
+        "quantized vs full precision",
+        "public benchmark vs your own eval",
+        "pin a dated version vs follow a moving alias"
+      ],
+      "failureSignatures": [
+        "behavior changed overnight with no deploy because an alias moved",
+        "tool calls malformed after a model swap",
+        "quality drop on rare languages after 4-bit quantization",
+        "the license forbids the commercial use you planned",
+        "a newer model scores higher on the leaderboard and lower on your tickets"
+      ],
+      "atlas": [
+        "concept-model",
+        "concept-llm",
+        "concept-dense-moe",
+        "concept-model-parameters",
+        "concept-quantization",
+        "concept-distillation",
+        "concept-ai-application",
+        "foundation-models"
+      ],
+      "tools": [
+        "Hugging Face model cards",
+        "provider model and deprecation pages",
+        "GGUF and other quantized formats",
+        "LMArena and Artificial Analysis as public comparisons"
+      ]
+    },
+    {
+      "day": 35,
+      "id": "d35",
+      "phase": "p7",
+      "title": "Gateways and routing",
+      "tagline": "One door for every model call: keys, budgets, fallbacks, and routes that keep their promises.",
+      "lessons": [
+        {
+          "title": "What a gateway is for",
+          "scope": "One API surface in front of many providers: central keys, logging, budgets, rate limits, caching. A proxy you run, a library inside the app, or a hosted aggregator. What it adds: a hop, a dependency, and one more place a request can fail."
+        },
+        {
+          "title": "Routing and fallbacks that preserve constraints",
+          "scope": "Filter routes by what the request requires (context length, tools, structured output, modality, data residency), then optimize for cost or latency. Retries against fallbacks. What can silently change when a fallback fires."
+        },
+        {
+          "title": "Budgets, rate limits and tenants",
+          "scope": "Virtual keys, budgets per team or tenant, requests and tokens per minute, priority lanes, shedding load. Attributing spend to a feature or a customer."
+        },
+        {
+          "title": "Caching, logging and privacy at the gateway",
+          "scope": "Exact-match against semantic caching and the risk in each. How gateway caching interacts with provider prompt caching. Redaction, retention, zero-retention routes. Debugging through a gateway: request ids and which provider actually served."
+        }
+      ],
+      "mustCover": [
+        "gateway proxy vs direct provider SDK",
+        "retry the same provider vs fall back to another",
+        "cheapest route vs a route that preserves required capabilities",
+        "exact cache vs semantic cache",
+        "self-hosted gateway vs hosted aggregator"
+      ],
+      "failureSignatures": [
+        "the response names a different model than the one requested",
+        "structured output breaks only during a provider outage",
+        "429s although the provider dashboard shows headroom (the gateway limit fired)",
+        "a semantic cache returns an answer written for another tenant",
+        "latency rises by a fixed amount on every call after the gateway is added"
+      ],
+      "atlas": [
+        "concept-model-api",
+        "concept-route-eligibility",
+        "product-litellm",
+        "product-openrouter-api",
+        "product-cloudflare-ai-gateway",
+        "concept-context-budget",
+        "gateways-routing"
+      ],
+      "tools": [
+        "LiteLLM",
+        "OpenRouter",
+        "Cloudflare AI Gateway",
+        "Portkey",
+        "Envoy AI Gateway"
+      ]
+    },
+    {
+      "day": 36,
+      "id": "d36",
+      "phase": "p7",
+      "title": "The hardware under the model",
+      "tagline": "GPUs, memory and bandwidth: enough hardware sense to size a deployment and read a spec sheet.",
+      "lessons": [
+        {
+          "title": "CPU, GPU, accelerator: who does what",
+          "scope": "What the host CPU still does (tokenizing, data loading, orchestration), what the GPU does, where custom accelerators and DPUs fit. How training and inference stress the machine differently."
+        },
+        {
+          "title": "Memory is the constraint",
+          "scope": "Fitting a model: parameters times bytes per parameter, plus KV cache, plus overhead. Accelerator memory (HBM) against host DRAM against storage. Reading the memory lines on two real accelerator spec sheets. Splitting a model across GPUs."
+        },
+        {
+          "title": "Bandwidth, FLOPs and the roofline intuition",
+          "scope": "Capacity is how much fits, bandwidth is how fast it moves. FLOPs as work and FLOPS as rate. Operations per byte moved decide whether you are limited by arithmetic or by data movement, and why token generation is usually the second."
+        },
+        {
+          "title": "Utilization, GPU-hours and cost per token",
+          "scope": "What GPU utilization and memory utilization do and do not tell you. GPU-hours as the unit you pay in, tokens as the unit you sell in, and the conversion between them from a measured throughput."
+        }
+      ],
+      "mustCover": [
+        "more memory vs a faster processor",
+        "one large GPU vs two smaller ones",
+        "memory capacity vs memory bandwidth",
+        "GPU-hours vs tokens as the unit of account",
+        "GPU vs CPU inference for a small model"
+      ],
+      "failureSignatures": [
+        "out of memory at load time vs out of memory only at peak concurrency",
+        "GPU utilization at 30 percent with one CPU core pegged",
+        "throughput far below the published figure (wrong precision or no batching)",
+        "a model split across two GPUs runs slower than expected",
+        "cost per million tokens triples at low traffic"
+      ],
+      "atlas": [
+        "concept-gpu",
+        "concept-cpu",
+        "concept-ai-accelerator",
+        "concept-dpu",
+        "concept-hbm",
+        "concept-dram",
+        "concept-memory-bandwidth",
+        "concept-flops",
+        "concept-arithmetic-intensity",
+        "concept-gpu-hours",
+        "concept-compute",
+        "product-nvidia-h200-sxm",
+        "product-amd-instinct-mi300x",
+        "compute-silicon"
+      ],
+      "tools": [
+        "nvidia-smi",
+        "accelerator spec sheets",
+        "cloud GPU instance catalogs",
+        "VRAM calculators"
+      ]
+    },
+    {
+      "day": 37,
+      "id": "d37",
+      "phase": "p7",
+      "title": "From chip to data center: why capacity is scarce",
+      "tagline": "Clusters, networks, power and cooling: the supply chain behind a GPU quota, and how to read capacity news.",
+      "lessons": [
+        {
+          "title": "From one GPU to a cluster",
+          "scope": "Server, rack, cluster. Scale-up, scale-out and scale-across. Interconnects and RDMA. Why distributed training needs a fast fabric and most inference does not. What acceptance testing of a new cluster checks."
+        },
+        {
+          "title": "Storage and data paths",
+          "scope": "Where datasets, checkpoints and weights live. Why loading weights is slow and what that does to cold starts. Object storage against parallel file systems. Checkpoint size and frequency as a storage decision."
+        },
+        {
+          "title": "Power, cooling and the building",
+          "scope": "Power against energy. Megawatts as the real unit of data center capacity. PUE. Air against liquid cooling and what a coolant distribution unit is. Backup power. Grid interconnection and time to power. Who is responsible for what in colocation."
+        },
+        {
+          "title": "The supply chain, and how to read an announcement",
+          "scope": "Foundry, advanced packaging and high-bandwidth memory as the narrow points. Announced, contracted, energized and usable capacity are four different numbers. What this means for you: quotas, lead times, reservations, region choice, price."
+        }
+      ],
+      "mustCover": [
+        "scale-up vs scale-out",
+        "InfiniBand vs Ethernet with RoCE",
+        "air cooling vs liquid cooling",
+        "own the hardware vs colocate vs rent from a cloud",
+        "announced capacity vs energized capacity"
+      ],
+      "failureSignatures": [
+        "a quota increase is denied or a region reports no capacity",
+        "multi-node training throughput stops scaling when nodes are added",
+        "a delivered cluster fails acceptance on the network test",
+        "a training job is preempted and resumes from an old checkpoint",
+        "weights take eight minutes to load from network storage"
+      ],
+      "atlas": [
+        "concept-compute-cluster",
+        "concept-server-rack",
+        "concept-scale-up",
+        "concept-scale-out",
+        "concept-scale-across",
+        "concept-rdma",
+        "concept-interconnect",
+        "concept-persistent-storage",
+        "concept-watts-energy",
+        "concept-pue",
+        "concept-liquid-cooling",
+        "concept-grid-interconnection",
+        "concept-advanced-packaging",
+        "concept-cluster-acceptance",
+        "concept-colocation-boundary",
+        "concept-data-center",
+        "concept-semiconductor-foundry",
+        "concept-chiplets",
+        "concept-optical-interconnect",
+        "concept-compute-networking",
+        "concept-cdu",
+        "concept-ups-backup-power",
+        "concept-data-center-commissioning"
+      ],
+      "tools": [
+        "cloud quota and reservation pages",
+        "IEA Energy and AI report",
+        "neocloud and hyperscaler capacity models"
+      ]
+    },
+    {
+      "day": 38,
+      "id": "d38",
+      "phase": "p8",
+      "title": "Data platforms: lake, warehouse, lakehouse",
+      "tagline": "Where analytical and AI data lives, how it gets there, and which engine to ask.",
+      "lessons": [
+        {
+          "title": "Why a second system exists",
+          "scope": "Transactional against analytical workloads. Row storage against columnar storage. Why you do not run analytics on the primary database. Parquet as the common file format."
+        },
+        {
+          "title": "Lake, warehouse, lakehouse",
+          "scope": "Object storage plus open table formats, with storage and compute separated. How Snowflake, BigQuery and Databricks position themselves. Paying per bytes scanned against paying per compute time."
+        },
+        {
+          "title": "Pipelines: ETL, ELT and orchestration",
+          "scope": "Batch against streaming. Transformations as versioned code. Orchestrators and schedules. Backfills, idempotent partitions, late-arriving data."
+        },
+        {
+          "title": "Serving AI from the platform",
+          "scope": "Logs, traces and eval results landing in the warehouse. Training and eval snapshots. Embedding pipelines and where the vector index sits. Catalogs, access control and personal data."
+        }
+      ],
+      "mustCover": [
+        "warehouse vs lake vs lakehouse",
+        "ETL vs ELT",
+        "batch vs streaming",
+        "pay per scan vs pay per compute time",
+        "one platform vs best-of-breed parts"
+      ],
+      "failureSignatures": [
+        "a dashboard number disagrees with the application (definition, time zone or late data)",
+        "the query bill spikes after someone drops a partition filter",
+        "the pipeline is green and the table is stale",
+        "duplicate rows after a rerun",
+        "an analyst query slows the production database"
+      ],
+      "atlas": [
+        "concept-lakehouse",
+        "product-databricks-lakehouse",
+        "product-snowflake-data-platform",
+        "product-google-bigquery",
+        "concept-data-lineage",
+        "concept-business-metric-contracts",
+        "lakehouse-pipelines"
+      ],
+      "tools": [
+        "Snowflake",
+        "BigQuery",
+        "Databricks",
+        "Apache Iceberg and Delta Lake",
+        "dbt",
+        "Airflow and Dagster",
+        "DuckDB"
+      ]
+    },
+    {
+      "day": 39,
+      "id": "d39",
+      "phase": "p8",
+      "title": "Data in motion: change capture, freshness, lineage",
+      "tagline": "How a change in the source reaches every copy, and how to prove where a number came from.",
+      "lessons": [
+        {
+          "title": "Change data capture",
+          "scope": "Reading the database log against polling against writing twice. Snapshot then stream. Ordering, schema changes, deletes and tombstones."
+        },
+        {
+          "title": "Freshness of AI indexes",
+          "scope": "Embeddings and search indexes are derived data. Inserts, updates, deletes and permission changes all have to propagate. Re-embedding after a model change. Freshness targets and the lag metric that guards them."
+        },
+        {
+          "title": "Lineage and provenance",
+          "scope": "Table and column lineage, and what a catalog records. Impact analysis before a change, root cause after a wrong number. For AI answers: chunk to document to source version."
+        },
+        {
+          "title": "Data contracts and quality checks",
+          "scope": "Schema contracts between producers and consumers. Tests on freshness, volume, nulls and distributions. Failing the pipeline against quarantining bad rows. Schema drift."
+        }
+      ],
+      "mustCover": [
+        "log-based CDC vs polling vs dual writes",
+        "full reindex vs incremental updates",
+        "fail the pipeline vs quarantine bad rows",
+        "propagate hard deletes vs soft deletes",
+        "tight freshness target vs pipeline cost"
+      ],
+      "failureSignatures": [
+        "the assistant cites a policy that was deleted last week",
+        "replication slot lag grows and the database disk fills",
+        "an answer shows a document the user lost access to yesterday",
+        "row counts differ between source and warehouse",
+        "a renamed column turns a downstream field into nulls with no error"
+      ],
+      "atlas": [
+        "concept-cdc-freshness",
+        "concept-data-lineage",
+        "concept-financial-number-lineage",
+        "concept-permission-trimmed-retrieval",
+        "concept-lakehouse"
+      ],
+      "tools": [
+        "Debezium",
+        "Kafka Connect",
+        "OpenLineage",
+        "dbt tests",
+        "Great Expectations",
+        "data catalogs"
+      ]
+    },
+    {
+      "day": 40,
+      "id": "d40",
+      "phase": "p8",
+      "title": "Labels, annotation, and synthetic data",
+      "tagline": "A dataset is a measuring instrument. Check the instrument before trusting what it says.",
+      "lessons": [
+        {
+          "title": "What labeled data is for",
+          "scope": "Eval sets, tuning sets and judge calibration sets are three different jobs. The guideline is the real specification. Choosing what to label: stratified samples and failure-driven samples."
+        },
+        {
+          "title": "Agreement and adjudication",
+          "scope": "Why two people label the same item. Percent agreement against chance-corrected agreement, as ideas. Disagreement as a diagnosis: an unclear guideline, a hard item, or a careless annotator. Adjudication and gold questions."
+        },
+        {
+          "title": "Labeling operations and tools",
+          "scope": "Open-source labeling tools, managed vendors and in-house experts. Model-assisted pre-labeling and the anchoring it causes. Cost, turnaround, quality and privacy."
+        },
+        {
+          "title": "Synthetic data: when it helps and when it lies",
+          "scope": "Generating eval cases and training examples with models, programs or simulation. Coverage against realism. Circularity when one model writes and grades. Validating against a real sample. Deduplication and leakage."
+        }
+      ],
+      "mustCover": [
+        "more labels vs better labels",
+        "one annotator per item vs overlap with adjudication",
+        "in-house experts vs a vendor workforce",
+        "real vs synthetic eval data",
+        "pre-labeling speed vs anchoring bias"
+      ],
+      "failureSignatures": [
+        "the eval score jumps after a guideline edit with no model change",
+        "agreement is low on one class only",
+        "the model aces the synthetic set and fails on production traffic",
+        "the same examples appear in both the tuning set and the eval set",
+        "annotators agree with the pre-label 99 percent of the time"
+      ],
+      "atlas": [
+        "concept-annotation-agreement",
+        "concept-synthetic-data",
+        "product-label-studio",
+        "product-argilla",
+        "product-scale-generative-data-engine",
+        "concept-data-feedback-loop",
+        "data-supply"
+      ],
+      "tools": [
+        "Label Studio",
+        "Argilla",
+        "Scale AI",
+        "inter-annotator agreement measures",
+        "dataset cards"
+      ]
+    },
+    {
+      "day": 41,
+      "id": "d41",
+      "phase": "p8",
+      "title": "Retrieval in depth: hybrid search, fusion, reranking",
+      "tagline": "Past basic RAG: getting the right evidence into the top five, and only what the user may see.",
+      "lessons": [
+        {
+          "title": "Why one retriever is not enough",
+          "scope": "Dense retrieval misses exact terms such as order numbers and error codes. Keyword retrieval misses paraphrase. Query types and which signal serves each. Hybrid retrieval."
+        },
+        {
+          "title": "Fusion and reranking",
+          "scope": "Combining candidate lists: rank fusion against weighted scores. Rerankers as a precise second stage over a wide first stage. The latency and cost budget of each stage, and choosing the cutoffs."
+        },
+        {
+          "title": "Vector engines and filters",
+          "scope": "Approximate search and its recall and latency settings, as intuition. Metadata filters, and why filtering before or after the search changes recall. Postgres with pgvector against dedicated engines. Tenancy."
+        },
+        {
+          "title": "Permissions, query rewriting, and measuring retrieval",
+          "scope": "Trimming results to what the requesting user may see, at index time and at query time. Rewriting and expanding queries. Recall at k, reciprocal rank and nDCG. Building a retrieval eval set."
+        }
+      ],
+      "mustCover": [
+        "dense vs keyword vs hybrid retrieval",
+        "rank fusion vs weighted score fusion",
+        "add a reranker vs raise k",
+        "filter before the search vs after it",
+        "pgvector vs a dedicated vector engine",
+        "permissions applied at index time vs at query time"
+      ],
+      "failureSignatures": [
+        "an exact product code is never retrieved",
+        "the right document sits at rank 30 and never reaches the model",
+        "a filtered query returns two results where hundreds match",
+        "a user sees a snippet from a document they cannot open",
+        "recall falls after an index setting is changed for speed"
+      ],
+      "atlas": [
+        "concept-hybrid-retrieval",
+        "concept-reranking",
+        "concept-embeddings",
+        "concept-vector-database",
+        "concept-rag",
+        "concept-permission-trimmed-retrieval",
+        "product-qdrant-engine",
+        "company-pinecone",
+        "retrieval-memory"
+      ],
+      "tools": [
+        "pgvector",
+        "Qdrant",
+        "Pinecone",
+        "Elasticsearch or OpenSearch BM25",
+        "cross-encoder rerankers",
+        "MTEB and BEIR"
+      ]
+    },
+    {
+      "day": 42,
+      "id": "d42",
+      "phase": "p8",
+      "title": "Knowledge graphs and GraphRAG",
+      "tagline": "When relationships carry the answer: typed edges, traversal, and where a graph beats a vector index.",
+      "lessons": [
+        {
+          "title": "What a knowledge graph adds",
+          "scope": "Entities, typed directed relationships, and provenance on each edge. The questions a vector index cannot answer: multi-hop, aggregation, how two things are related. Your own Atlas as the worked example."
+        },
+        {
+          "title": "Building one: extraction, resolution, schema",
+          "scope": "Extracting entities and relations with a model. Entity resolution with stable ids and aliases. A small, enforced set of relationship types. Keeping source claims, assertions and interpretations apart."
+        },
+        {
+          "title": "GraphRAG patterns",
+          "scope": "A vector hit as the entry point, then one or two hops of expansion. Fixed traversal templates against model-written graph queries. Community summaries for questions about the whole corpus. When plain retrieval is enough."
+        },
+        {
+          "title": "Operating a graph",
+          "scope": "Freshness, duplicates, reversed edges and hub nodes. A shortest path is a discovery route and not a causal claim. A graph database against a few relational tables. Static agent-readable graphs."
+        }
+      ],
+      "mustCover": [
+        "vector RAG vs GraphRAG",
+        "graph database vs relational tables for a small graph",
+        "model-extracted edges vs curated edges",
+        "model-written graph queries vs fixed traversal templates",
+        "one hop vs two hops of expansion"
+      ],
+      "failureSignatures": [
+        "two nodes for the same entity under different spellings",
+        "an answer asserts causation from a path through the graph",
+        "a traversal explodes through one hub node",
+        "a generated graph query returns nothing because the edge direction is reversed",
+        "graph answers go stale while the documents were updated"
+      ],
+      "atlas": [
+        "concept-knowledge-graph",
+        "product-neo4j-graphrag",
+        "company-neo4j",
+        "concept-rag",
+        "concept-hybrid-retrieval",
+        "concept-data-lineage",
+        "retrieval-memory"
+      ],
+      "tools": [
+        "Neo4j and Cypher",
+        "Neo4j GraphRAG",
+        "Microsoft GraphRAG",
+        "Postgres recursive queries",
+        "LlamaIndex property graph index"
+      ]
+    },
+    {
+      "day": 43,
+      "id": "d43",
+      "phase": "p8",
+      "title": "Agent memory",
+      "tagline": "What an agent keeps between turns and sessions, how it is recalled, and how memory goes wrong.",
+      "lessons": [
+        {
+          "title": "Four things people call memory",
+          "scope": "The context window, conversation history and its summaries, task state, and long-term memory about a user or a domain. Different stores, different lifetimes, different owners."
+        },
+        {
+          "title": "Writing memory: what to keep",
+          "scope": "Raw transcripts against extracted facts. Updating and contradicting old memories. Scope: user, organization, session. Expiry and provenance. Files, structured profiles and vector stores as three shapes of memory."
+        },
+        {
+          "title": "Recalling memory",
+          "scope": "Always in the prompt, retrieved by similarity, or fetched by the agent through a tool. Relevance and staleness. The context cost of memory. Compaction, and memory across sub-agents."
+        },
+        {
+          "title": "Boundaries: privacy, poisoning and persona",
+          "scope": "Memory as an attack surface: an injected instruction that persists. Leakage across users. Deletion on request. Memory the user can see and edit. A persona simulates continuity and has no authority of its own. Testing whether memory helps."
+        }
+      ],
+      "mustCover": [
+        "a long context vs external memory",
+        "store raw transcripts vs store extracted facts",
+        "automatic recall vs a memory tool the agent calls",
+        "per-user memory vs shared memory",
+        "a memory product vs your own tables"
+      ],
+      "failureSignatures": [
+        "the agent insists on a preference the user changed last month",
+        "the agent asks again for something answered last session",
+        "a memory written for one user appears for another",
+        "an injected instruction keeps acting across sessions",
+        "token cost creeps up as memories accumulate"
+      ],
+      "atlas": [
+        "concept-agent-memory",
+        "product-mem0",
+        "concept-persona-memory-boundaries",
+        "concept-task-state-and-recovery",
+        "concept-context-budget",
+        "concept-context-compression",
+        "retrieval-memory"
+      ],
+      "tools": [
+        "Mem0",
+        "LangGraph memory store",
+        "Letta",
+        "provider memory tools",
+        "Zep"
+      ]
+    },
+    {
+      "day": 44,
+      "id": "d44",
+      "phase": "p8",
+      "title": "Adapting a model: fine-tuning, LoRA, preferences, distillation",
+      "tagline": "When prompting is not enough: the tuning methods, what each one needs, and how to tell it worked.",
+      "lessons": [
+        {
+          "title": "Decide whether to tune at all",
+          "scope": "The ladder: prompt, examples, retrieval, then tuning. What tuning fixes (format, tone, a narrow skill, latency and cost through a smaller model) and what it does not (missing or changing knowledge). The data it needs."
+        },
+        {
+          "title": "Supervised fine-tuning and LoRA",
+          "scope": "Learning from demonstrations. Full fine-tuning against adapters that train a small set of added parameters. The settings you will be asked about. Overfitting signatures. Hosted fine-tuning against your own run."
+        },
+        {
+          "title": "Learning from preferences and rewards",
+          "scope": "Chosen and rejected pairs, and where they come from: users, raters, judges. Preference optimization against supervised tuning. Reward signals computed from outcomes, and the reward hacking risk from day 28."
+        },
+        {
+          "title": "Distillation, and shipping a tuned model",
+          "scope": "Teacher to student with generated examples. Evals before and after, regression suites, forgetting. Serving adapters, versioning, rollback."
+        }
+      ],
+      "mustCover": [
+        "prompting or retrieval vs fine-tuning",
+        "full fine-tune vs LoRA adapter",
+        "supervised fine-tuning vs preference optimization",
+        "distill to a small model vs keep the large one",
+        "hosted fine-tuning vs your own training run"
+      ],
+      "failureSignatures": [
+        "training loss falls while eval loss rises",
+        "the tuned model nails the format and gets worse at everything else",
+        "outputs repeat phrases from the training set",
+        "the improvement vanishes on a fresh test set",
+        "the tuned model lags the base model after the provider upgrades it"
+      ],
+      "atlas": [
+        "concept-sft",
+        "concept-peft",
+        "concept-dpo",
+        "concept-distillation",
+        "concept-pretraining",
+        "concept-reinforcement-learning",
+        "product-together-fine-tuning",
+        "product-vertex-ai",
+        "product-sagemaker-hyperpod",
+        "training-platforms"
+      ],
+      "tools": [
+        "Hugging Face PEFT and TRL",
+        "Unsloth",
+        "Axolotl",
+        "provider fine-tuning APIs",
+        "Together AI fine-tuning"
+      ]
+    },
+    {
+      "day": 45,
+      "id": "d45",
+      "phase": "p8",
+      "title": "Model artifacts and registries",
+      "tagline": "Which exact model is running? Identity, versions, promotion and rollback for weights and prompts.",
+      "lessons": [
+        {
+          "title": "Artifact identity: revision and alias",
+          "scope": "An immutable revision against a friendly name that can move. Everything that must be pinned to reproduce an output: weights, tokenizer, chat template, quantization, engine version, sampling settings, prompt version."
+        },
+        {
+          "title": "Hubs and registries",
+          "scope": "A model hub: repositories, revisions, model cards, gated access, licenses. A registry: versions, aliases, and links back to the run, the data and the eval results that produced a model."
+        },
+        {
+          "title": "Promotion, rollback and recovery state",
+          "scope": "Moving a version through stages behind eval gates. Rolling back by moving an alias. What a training checkpoint must contain to resume cleanly. Retention and storage cost."
+        },
+        {
+          "title": "Supply chain and safety of artifacts",
+          "scope": "Weight file formats and the risk in loading untrusted ones. License compliance. Provenance and signing. Prompts, eval sets and judge prompts as versioned artifacts with the same discipline."
+        }
+      ],
+      "mustCover": [
+        "pin a revision vs track an alias",
+        "promote by moving a registry alias vs redeploy a new image",
+        "keep every checkpoint vs a retention policy",
+        "bake weights into the image vs pull them at start",
+        "one registry for models and prompts vs separate tools"
+      ],
+      "failureSignatures": [
+        "two replicas answer differently during a rollout (mixed revisions)",
+        "last month eval result cannot be reproduced",
+        "loss spikes after resuming from a checkpoint (optimizer state missing)",
+        "startup fails on a gated model with a 401 or 403",
+        "garbled output from a tokenizer or chat template mismatch"
+      ],
+      "atlas": [
+        "concept-artifact-identity",
+        "concept-training-recovery-state",
+        "product-hugging-face-hub",
+        "product-mlflow-model-registry",
+        "product-google-model-registry",
+        "concept-persistent-storage",
+        "model-hubs"
+      ],
+      "tools": [
+        "Hugging Face Hub",
+        "MLflow Model Registry",
+        "safetensors",
+        "Weights and Biases artifacts",
+        "OCI registries for models"
+      ]
+    },
+    {
+      "day": 46,
+      "id": "d46",
+      "phase": "p9",
+      "title": "Durable execution: agents that survive a restart",
+      "tagline": "Long-running work needs saved progress. Checkpoints, replay and resumption, without doing things twice.",
+      "lessons": [
+        {
+          "title": "Why long tasks die",
+          "scope": "Deploys, crashes, timeouts, rate limits and human waits that last hours or days. What is lost when the loop lives in memory. The naive fixes and the gap each one leaves."
+        },
+        {
+          "title": "Durable execution in concepts",
+          "scope": "Workflows and activities. An event history and deterministic replay. Checkpointing graph state. Timers, signals and waiting for a human. What exactly-once really means here."
+        },
+        {
+          "title": "Task state, conversation state, workspace state",
+          "scope": "A progress ledger, the state of external actions, the transcript, and the computer where code ran. What to persist where. Resuming into a world that changed while the task slept."
+        },
+        {
+          "title": "Choosing and operating it",
+          "scope": "A workflow engine, an agent graph framework with a checkpointer, or a queue plus a state table. Changing workflow code while runs are in flight. Stuck runs, heartbeats, timeouts, visibility."
+        }
+      ],
+      "mustCover": [
+        "a durable workflow engine vs a queue plus a state table",
+        "checkpoint every step vs checkpoint at boundaries",
+        "replay-based recovery vs snapshot-based recovery",
+        "resume the task vs restart it from scratch",
+        "one long activity timeout vs heartbeats"
+      ],
+      "failureSignatures": [
+        "the agent restarts a two-hour task from step one after a deploy",
+        "a non-determinism error on replay after a code change",
+        "a workflow shows Running for three days with no progress",
+        "the customer receives the same email twice after a resume",
+        "a resumed task acts on a plan that is no longer valid"
+      ],
+      "atlas": [
+        "concept-durable-execution",
+        "concept-task-state-and-recovery",
+        "concept-runtime-lifecycle",
+        "concept-agent-loop",
+        "product-temporal-platform",
+        "product-langgraph",
+        "product-llamaindex-workflows",
+        "agent-frameworks"
+      ],
+      "tools": [
+        "Temporal",
+        "LangGraph checkpointers",
+        "LlamaIndex Workflows",
+        "Inngest",
+        "AWS Step Functions",
+        "Restate"
+      ]
+    },
+    {
+      "day": 47,
+      "id": "d47",
+      "phase": "p9",
+      "title": "Actions with consequences: idempotency, receipts, confirmation",
+      "tagline": "When an agent writes to the world, retries must be safe and every action must leave proof.",
+      "lessons": [
+        {
+          "title": "The ambiguous write",
+          "scope": "A timeout after the request was sent: did it happen? Why the transcript is not evidence of an external effect. Three classes of tool: read, reversible write, irreversible write."
+        },
+        {
+          "title": "Idempotency keys, receipts and reconciliation",
+          "scope": "Deriving a key from the task and the intent so a retry reuses it. A store of action receipts. Asking the external system before trying again. APIs that offer no idempotency. Compensation when an effect must be undone."
+        },
+        {
+          "title": "Plan, offer, transaction",
+          "scope": "A generated plan, a live offer and a confirmed transaction are three states with three kinds of evidence. Re-validating price and availability before commit. Approval gates and what the approver must see."
+        },
+        {
+          "title": "Binding actions to the right account",
+          "scope": "Which user, tenant and connection an action runs under. The confused deputy. Receipts that record principal, parameters and result. Dry runs. Testing by killing the process right after a write."
+        }
+      ],
+      "mustCover": [
+        "retry vs reconcile then retry",
+        "approve every action vs approve by risk tier",
+        "execute then compensate vs prepare then confirm",
+        "credentials held by the agent vs connections bound per user",
+        "trust the tool result vs verify in the system of record"
+      ],
+      "failureSignatures": [
+        "two refunds for one ticket",
+        "a booking is confirmed at a different price than the one quoted",
+        "the agent reports done and the system of record has no entry",
+        "an action runs against the wrong tenant account",
+        "a duplicate charge appears after a workflow resumes"
+      ],
+      "atlas": [
+        "concept-side-effect-idempotency",
+        "concept-tool-account-binding",
+        "concept-plan-versus-transaction",
+        "concept-system-of-record",
+        "concept-task-state-and-recovery",
+        "concept-tool-calling"
+      ],
+      "tools": [
+        "Stripe idempotency keys",
+        "Temporal activity retries",
+        "saga and outbox patterns",
+        "human approval steps in agent frameworks"
+      ]
+    },
+    {
+      "day": 48,
+      "id": "d48",
+      "phase": "p9",
+      "title": "Tools and MCP",
+      "tagline": "How models reach other systems: tool design, the Model Context Protocol, and connector platforms.",
+      "lessons": [
+        {
+          "title": "Tool calling, one level deeper",
+          "scope": "The model proposes and the application validates and executes. Schemas and descriptions are prompts. Errors the model can act on. Result size, parallel calls, forcing or forbidding a tool."
+        },
+        {
+          "title": "MCP: hosts, clients, servers",
+          "scope": "What the protocol standardizes: tools, resources and prompts. Local and remote transports. Capability negotiation and authorization. What it does not solve: trust, quality, and context filled by tool definitions."
+        },
+        {
+          "title": "Designing tools an agent can use",
+          "scope": "Fewer tools shaped around tasks. Names, parameters, pagination and filters. Concise against detailed responses. Reading transcripts to improve a tool. Loading tools on demand when there are hundreds."
+        },
+        {
+          "title": "Connector platforms and web tools",
+          "scope": "Connector platforms that handle sign-in to other products, search APIs and page extraction APIs. Build against buy. Tool output is untrusted input. Rate limits, cost, robots rules and terms."
+        }
+      ],
+      "mustCover": [
+        "an MCP server vs functions defined in the application",
+        "a local server vs a remote server",
+        "many granular tools vs a few task-shaped tools",
+        "build a connector vs use a connector platform",
+        "a search API vs your own crawler"
+      ],
+      "failureSignatures": [
+        "the model calls a tool with argument names that do not exist",
+        "one tool result of 200 KB fills the context",
+        "the server connects and no tools appear",
+        "the agent follows an instruction found inside a fetched page",
+        "401 from a connector after its token expired"
+      ],
+      "atlas": [
+        "concept-mcp",
+        "concept-tool-calling",
+        "product-composio-toolkits",
+        "product-tavily-search",
+        "product-firecrawl-api",
+        "concept-tool-account-binding",
+        "concept-ai-crawlability",
+        "tools-connectors"
+      ],
+      "tools": [
+        "Model Context Protocol specification",
+        "MCP Inspector",
+        "Composio",
+        "Tavily",
+        "Firecrawl",
+        "provider tool use docs"
+      ]
+    },
+    {
+      "day": 49,
+      "id": "d49",
+      "phase": "p9",
+      "title": "Sandboxes and code execution",
+      "tagline": "Where agent-written code runs: isolation levels, lifecycles, and keeping the blast radius small.",
+      "lessons": [
+        {
+          "title": "Why agents need a computer",
+          "scope": "Code execution for analysis, file work, builds and tests. The risk: untrusted code, untrusted input and credentials in one place."
+        },
+        {
+          "title": "Isolation levels",
+          "scope": "A process, a container that shares the host kernel, a user-space kernel, a microVM, a full virtual machine. What each one stops. Network egress rules, file system, resource limits, and where secrets live."
+        },
+        {
+          "title": "Lifecycle and workspace state",
+          "scope": "Ephemeral against persistent sandboxes. Snapshots, pause and resume, cold start, reclaiming idle machines. What survives: the transcript, the files, the running processes. Reproducible environments."
+        },
+        {
+          "title": "Choosing and operating a sandbox",
+          "scope": "Hosted sandbox services against your own containers. Cost per sandbox-hour, start latency, limits. Recording commands and exit codes. Cleanup, quotas and abuse."
+        }
+      ],
+      "mustCover": [
+        "container vs microVM",
+        "ephemeral vs persistent workspace",
+        "open network egress vs an allowlist",
+        "hosted sandbox service vs self-hosted",
+        "credentials inside the sandbox vs injected by a proxy outside it"
+      ],
+      "failureSignatures": [
+        "a file the agent wrote is gone after the session resumes",
+        "a package install fails because egress is blocked",
+        "a process is killed with exit code 137",
+        "a secret appears in command output or logs",
+        "idle sandboxes keep billing for days"
+      ],
+      "atlas": [
+        "concept-sandbox",
+        "concept-container",
+        "concept-runtime-lifecycle",
+        "product-docker",
+        "product-e2b-sandbox",
+        "product-daytona-sandbox",
+        "product-modal-functions",
+        "sandboxes-runtime"
+      ],
+      "tools": [
+        "Docker",
+        "gVisor",
+        "Firecracker",
+        "E2B",
+        "Daytona",
+        "Modal Sandboxes",
+        "provider code execution tools"
+      ]
+    },
+    {
+      "day": 50,
+      "id": "d50",
+      "phase": "p9",
+      "title": "Agent identity and delegated permissions",
+      "tagline": "Whose authority is the agent using? Identities, scopes and consent for software that acts.",
+      "lessons": [
+        {
+          "title": "The principal question",
+          "scope": "An agent acting as itself against an agent acting for a user. Why one shared powerful token fails. Least privilege. What a model can do and what it is permitted to do are separate questions."
+        },
+        {
+          "title": "Delegation mechanics",
+          "scope": "Scopes and consent. Exchanging a user token for a narrower one. Short-lived tokens and a vault for long-lived ones. Connections per user. Authorization in MCP. Identity for workloads."
+        },
+        {
+          "title": "Permission-aware data access",
+          "scope": "Retrieval trimmed to the requesting user. Row-level rules. Carrying user identity through every tool. Caches that leak across users. Background agents: who is the user when nobody is present, and asking for approval out of band."
+        },
+        {
+          "title": "Auditing and revoking",
+          "scope": "A trail from action to agent to user to scope. Expiry, rotation, revocation. Narrowing scope down a chain of agents. Negative tests for permissions."
+        }
+      ],
+      "mustCover": [
+        "a service account vs a user-delegated token",
+        "broad consent once vs consent when a scope is first needed",
+        "a long-lived API key vs a short-lived token",
+        "enforce in the tool vs instruct in the prompt",
+        "an agent identity of its own vs impersonating the user"
+      ],
+      "failureSignatures": [
+        "the agent returns data the requesting user cannot see in the source system",
+        "403 for some users only (a scope or consent is missing)",
+        "the audit log shows a service bot and no human",
+        "a refresh token expires in the middle of a long task",
+        "a broad token is found inside a prompt or a trace"
+      ],
+      "atlas": [
+        "concept-agent-identity",
+        "concept-agent-permissions",
+        "concept-permission-trimmed-retrieval",
+        "product-auth0-ai-agents",
+        "concept-tool-account-binding",
+        "concept-copilot-vs-agent",
+        "safety-governance"
+      ],
+      "tools": [
+        "OAuth 2.1 and token exchange",
+        "MCP authorization",
+        "Auth0 for AI Agents",
+        "SPIFFE workload identity",
+        "Postgres row-level security"
+      ]
+    },
+    {
+      "day": 51,
+      "id": "d51",
+      "phase": "p9",
+      "title": "Guardrails and policy enforcement",
+      "tagline": "Rules a model cannot talk its way past: where to check, what to check, and what guardrails cannot do.",
+      "lessons": [
+        {
+          "title": "Threats specific to LLM systems",
+          "scope": "Direct and indirect prompt injection, data exfiltration, excessive agency, unsafe handling of model output. The combination that makes an agent dangerous: private data, untrusted content and a way to send data out."
+        },
+        {
+          "title": "Decision points and enforcement points",
+          "scope": "Separating the rule that decides from the boundary that must apply it. Policy as code for tool calls. Enforcing where the action executes. Default deny, and what context the policy needs."
+        },
+        {
+          "title": "Input, output, retrieval and action rails",
+          "scope": "Classifiers, redaction of personal data, schema validation, topic rails, groundedness checks, allowlists. The latency and false-positive cost of each. Layers."
+        },
+        {
+          "title": "Testing and operating guardrails",
+          "scope": "Red-team suites and injection cases inside the eval set. Watching block rates. Shadow mode before enforcing. What guardrails cannot guarantee, and human approval as the last rail."
+        }
+      ],
+      "mustCover": [
+        "an instruction in the prompt vs a policy enforced in code",
+        "a model-based guard vs a deterministic rule",
+        "block vs flag for review",
+        "guard the input vs guard the action",
+        "strict rails vs the cost of false positives"
+      ],
+      "failureSignatures": [
+        "the agent sends data out after reading a poisoned document",
+        "the guard starts blocking legitimate refunds after a prompt change",
+        "policy says deny and the action still happened through another path",
+        "an image link in the output carries data in its URL",
+        "the block rate drops to zero after a refactor"
+      ],
+      "atlas": [
+        "concept-guardrails",
+        "concept-policy-enforcement-point",
+        "product-nemo-guardrails",
+        "product-open-policy-agent",
+        "concept-agent-permissions",
+        "concept-human-review",
+        "safety-governance"
+      ],
+      "tools": [
+        "OWASP Top 10 for LLM Applications",
+        "Open Policy Agent",
+        "NVIDIA NeMo Guardrails",
+        "Llama Guard",
+        "Guardrails AI",
+        "provider moderation endpoints"
+      ]
+    },
+    {
+      "day": 52,
+      "id": "d52",
+      "phase": "p9",
+      "title": "LLM observability in practice",
+      "tagline": "Reading an agent run as a trace: spans, sessions, costs, and finding the step that went wrong.",
+      "lessons": [
+        {
+          "title": "The trace of an agent run",
+          "scope": "Trace, span, generation, tool span, session, user. What to capture on each: inputs, outputs, model, settings, tokens, cost, latency, prompt version, retrieved documents, scores. Shared naming conventions."
+        },
+        {
+          "title": "Reading traces to debug",
+          "scope": "Find the first wrong step. The latency waterfall. Token blow-ups and loops. Putting a good run next to a bad one. Filtering by metadata."
+        },
+        {
+          "title": "From traces to metrics, alerts and datasets",
+          "scope": "Cost per task, error rate by tool, time to first token. Scores and user feedback attached to traces. Sampling. Turning a bad trace into an eval case."
+        },
+        {
+          "title": "Tools and operating concerns",
+          "scope": "Tracing products and open standards. A vendor SDK against OpenTelemetry. Self-hosted against cloud. Personal data in traces, redaction, retention and the cost of keeping everything."
+        }
+      ],
+      "mustCover": [
+        "log lines vs structured traces",
+        "trace everything vs sample",
+        "a vendor SDK vs OpenTelemetry",
+        "self-hosted vs cloud tracing",
+        "store full prompts vs redact them"
+      ],
+      "failureSignatures": [
+        "a trace is missing its child spans after work crosses a queue",
+        "the cost dashboard disagrees with the provider invoice",
+        "the same tool call repeats twelve times in one run",
+        "one retrieval span accounts for most of the latency",
+        "a score drops on exactly one prompt version"
+      ],
+      "atlas": [
+        "concept-tracing",
+        "product-langfuse",
+        "product-arize-phoenix",
+        "product-braintrust-platform",
+        "concept-evaluations",
+        "concept-alert-evidence-chain",
+        "eval-observability"
+      ],
+      "tools": [
+        "Langfuse",
+        "Arize Phoenix",
+        "Braintrust",
+        "LangSmith",
+        "OpenTelemetry GenAI semantic conventions",
+        "OpenInference"
+      ]
+    },
+    {
+      "day": 53,
+      "id": "d53",
+      "phase": "p9",
+      "title": "Eval operations: rubrics, judges, and verified outcomes",
+      "tagline": "Making evals trustworthy and routine: calibrated judges, task-level success, and gates that block bad releases.",
+      "lessons": [
+        {
+          "title": "From behavior to verified outcome",
+          "scope": "Did the job get done, shown by the state of the system of record, against did the transcript look right. Acceptance criteria. Grading the end state."
+        },
+        {
+          "title": "Writing rubrics and calibrating judges",
+          "scope": "Binary criteria with anchored examples. Judge prompts. Calibrating a judge against human labels and reading the disagreements. Judge drift after a model upgrade. Known judge biases."
+        },
+        {
+          "title": "Datasets, experiments and regression gates",
+          "scope": "Golden sets and slices. Versioned datasets. Comparing prompt and model variants. Gates in CI with thresholds and noise bands. Flaky evals."
+        },
+        {
+          "title": "Online evaluation and the feedback loop",
+          "scope": "Sampling production, review queues, user signals. Who owns the eval set after launch. Eval platforms and open frameworks, and what each is good for."
+        }
+      ],
+      "mustCover": [
+        "grade the end state vs grade the transcript",
+        "binary criteria vs a 1 to 5 scale",
+        "one judge vs a panel with human spot checks",
+        "gate on an absolute threshold vs gate on regression from a baseline",
+        "an eval platform vs your own harness"
+      ],
+      "failureSignatures": [
+        "the judge passes answers that human reviewers reject",
+        "the score moves three points between two identical runs",
+        "evals are green while production complaints rise",
+        "scores jump the day the judge model is upgraded",
+        "a release is blocked by a case whose expected answer is out of date"
+      ],
+      "atlas": [
+        "concept-eval-rubric-calibration",
+        "concept-task-evaluation",
+        "concept-evaluations",
+        "concept-annotation-agreement",
+        "concept-ai-operating-model-handoff",
+        "product-braintrust-platform",
+        "product-langfuse",
+        "eval-observability"
+      ],
+      "tools": [
+        "Braintrust",
+        "Langfuse evals",
+        "Inspect",
+        "promptfoo",
+        "DeepEval",
+        "OpenAI Evals"
+      ]
+    },
+    {
+      "day": 54,
+      "id": "d54",
+      "phase": "p9",
+      "title": "Coding agents and evidence",
+      "tagline": "How coding agents work, how to supervise them, and why runtime evidence beats a plausible story.",
+      "lessons": [
+        {
+          "title": "The patch, test, review loop",
+          "scope": "The harness around the model: search, read, edit, run, observe. Executable checks as the feedback signal. A diff a person can inspect. Where the loop fails: plausible and untested, edited tests, scope creep."
+        },
+        {
+          "title": "Setting an agent up to succeed",
+          "scope": "Repository instructions, a reproducible environment, fast tests, a task with acceptance criteria, small scope. Isolation and permissions. Assist in the editor against an agent in the background."
+        },
+        {
+          "title": "Static analysis and runtime evidence",
+          "scope": "What reading an artifact can establish and what only running it can. Logs, traces, debuggers and profilers as evidence. Marking each claim as observed, inferred or unknown."
+        },
+        {
+          "title": "Reverse engineering with agents",
+          "scope": "Understanding shipped software without its source: binaries, bundled applications, network behavior, through an inspection toolkit connected to the agent. Rebuilding one bounded behavior and checking it against explicit cases. Authorization and limits."
+        }
+      ],
+      "mustCover": [
+        "autocomplete vs an editor agent vs a background agent",
+        "the agent reviews itself vs an independent reviewer",
+        "static analysis vs runtime observation",
+        "more autonomy vs tighter checkpoints",
+        "reconstruct from evidence vs rewrite from a description"
+      ],
+      "failureSignatures": [
+        "tests pass because the agent edited the test",
+        "a pull request fixes a bug that was never reproduced",
+        "a claim about behavior with no run output behind it",
+        "works in the sandbox and fails in CI (environment drift)",
+        "a reconstruction matches the happy path and nothing else"
+      ],
+      "atlas": [
+        "concept-patch-test-review-loop",
+        "concept-evidence-backed-reconstruction",
+        "concept-static-runtime-evidence",
+        "product-rea",
+        "product-reverse-engineer-anything-skill",
+        "product-cursor-agent",
+        "product-github-copilot",
+        "product-devin",
+        "software-engineering"
+      ],
+      "tools": [
+        "Claude Code",
+        "Cursor",
+        "GitHub Copilot coding agent",
+        "SWE-bench",
+        "Ghidra",
+        "browser devtools and mitmproxy",
+        "REA"
+      ]
+    },
+    {
+      "day": 55,
+      "id": "d55",
+      "phase": "p10",
+      "title": "Grounding and provenance",
+      "tagline": "An answer you can check: claims tied to evidence, numbers tied to sources, and definitions that hold.",
+      "lessons": [
+        {
+          "title": "Claim-level support",
+          "scope": "Each important claim connected to evidence that actually supports it. A citation is not support. Checking attribution. Quote first, then answer. Abstaining when nothing supports the claim."
+        },
+        {
+          "title": "Numbers need lineage",
+          "scope": "A figure needs a source, a period, a unit, a definition and a transformation history. Normalizing before comparing. Computing with a tool instead of the model. Showing the work."
+        },
+        {
+          "title": "Metric contracts and the semantic layer",
+          "scope": "Why a model writing SQL against raw tables goes wrong. Governed definitions for measures, entities, joins, filters and time boundaries. Verified queries."
+        },
+        {
+          "title": "Evidence chains for investigations",
+          "scope": "Keeping observations, queries, assumptions and inferences apart, in security triage, legal work and prospect research. Fact against authority, with jurisdiction and date. Outputs a reviewer can audit."
+        }
+      ],
+      "mustCover": [
+        "a free-form answer vs quote and cite",
+        "model arithmetic vs numbers computed by a tool",
+        "SQL over the raw schema vs a semantic layer",
+        "always show sources vs show them on request",
+        "abstain vs give a best guess"
+      ],
+      "failureSignatures": [
+        "a citation links to a page that does not contain the claim",
+        "a revenue figure is off by a factor of a thousand, or mixes two periods",
+        "two dashboards disagree on active users",
+        "a confident conclusion with no query or observation behind it",
+        "the answer cites the right document and the wrong version"
+      ],
+      "atlas": [
+        "concept-answer-provenance",
+        "concept-ai-citations",
+        "concept-financial-number-lineage",
+        "concept-business-metric-contracts",
+        "concept-alert-evidence-chain",
+        "concept-legal-authority-grounding",
+        "concept-structured-prospect-research",
+        "concept-onchain-evidence-and-labels",
+        "concept-data-lineage"
+      ],
+      "tools": [
+        "provider citation features",
+        "dbt Semantic Layer",
+        "groundedness and faithfulness checks such as RAGAS",
+        "text-to-SQL benchmarks"
+      ]
+    },
+    {
+      "day": 56,
+      "id": "d56",
+      "phase": "p10",
+      "title": "Human review and bounded autonomy",
+      "tagline": "Deciding what the system may do alone, when it must hand off, and how to make the handoff work.",
+      "lessons": [
+        {
+          "title": "Assist, delegate, own",
+          "scope": "Suggesting work, executing bounded steps, owning an ongoing task. Who is accountable at each level. Choosing the level from risk, reversibility and how easily the result can be verified."
+        },
+        {
+          "title": "Operating domains and bounded deployment",
+          "scope": "Stating the conditions a system is designed for, an idea borrowed from automated driving. Detecting that a request is outside them. Behavior at the boundary. Widening the domain with evidence."
+        },
+        {
+          "title": "Escalation and handoff that works",
+          "scope": "Detecting that a person is needed and delivering that help are two separate steps. Triggers, queues, context packets, staffing. Uncertainty estimates and thresholds. What the reviewer sees."
+        },
+        {
+          "title": "Review at scale, acceptance and operating handoff",
+          "scope": "Reviewing everything against reviewing a sample. Automation bias and rubber stamps. Professional verification as part of the record. Acceptance criteria, owners and duties after launch."
+        }
+      ],
+      "mustCover": [
+        "approve before the action vs review after it",
+        "review everything vs review a sample",
+        "a high confidence threshold vs a low one",
+        "automate the decision vs automate the draft",
+        "widen the domain vs deepen reliability inside it"
+      ],
+      "failureSignatures": [
+        "escalations pile up with nobody assigned",
+        "reviewers approve 99.8 percent of items in four seconds each",
+        "the agent acts outside its stated domain with no flag",
+        "the handoff loses context and the customer repeats everything",
+        "the escalation rate triples after a threshold change"
+      ],
+      "atlas": [
+        "concept-copilot-vs-agent",
+        "concept-human-review",
+        "concept-service-escalation-policy",
+        "concept-operational-design-domain",
+        "concept-workflow-ownership",
+        "concept-photo-to-claim-assessment",
+        "concept-ambient-clinical-documentation",
+        "concept-teacher-in-the-loop",
+        "concept-ai-operating-model-handoff"
+      ],
+      "tools": [
+        "human-in-the-loop interrupts in agent frameworks",
+        "review queue tools",
+        "NIST AI Risk Management Framework",
+        "SAE levels of driving automation"
+      ]
+    },
+    {
+      "day": 57,
+      "id": "d57",
+      "phase": "p10",
+      "title": "Multimodal systems: images, video, voice",
+      "tagline": "Models that see, hear and generate media: what the contract is, what it costs, and how it fails.",
+      "lessons": [
+        {
+          "title": "Input and output are separate capabilities",
+          "scope": "Understanding a modality against generating it. The contract at the boundary: accepted types, sizes, durations, controls. How images are counted and billed. Documents and screenshots. A text extraction pipeline against a vision model."
+        },
+        {
+          "title": "Vision in a workflow: evidence, not proof",
+          "scope": "Estimating from a photo is two uncertain tasks: what is visible, and how much of it. Asking for another angle. Structured output with a confidence. Routing exceptions to a person."
+        },
+        {
+          "title": "Generating images and video",
+          "scope": "Generation as a long asynchronous job: submit, then poll or receive a callback. Text, image and reference conditioning. Control settings and seeds. Cost per image or per second. Consistency across shots. Provenance marks, rights and filters."
+        },
+        {
+          "title": "Voice and real time",
+          "scope": "Speech to text, a model, then text to speech, against a single speech-to-speech model. The latency budget of a conversation turn. Interruptions and turn detection. Evaluating media outputs."
+        }
+      ],
+      "mustCover": [
+        "a text extraction pipeline vs a vision model",
+        "a text prompt alone vs reference-conditioned generation",
+        "a synchronous call vs an asynchronous job with a callback",
+        "a cascaded voice pipeline vs speech-to-speech",
+        "generate many and select vs iterate on one"
+      ],
+      "failureSignatures": [
+        "vision cost spikes because full-resolution images are sent",
+        "a confident estimate that is wrong on quantity",
+        "a video job sits in processing or is rejected by a content filter",
+        "a character changes appearance between shots",
+        "a voice agent talks over the caller"
+      ],
+      "atlas": [
+        "concept-multimodal-model",
+        "concept-modality-contract",
+        "concept-video-generation",
+        "concept-reference-conditioned-creation",
+        "concept-photo-food-estimation",
+        "concept-photo-to-claim-assessment",
+        "product-veo",
+        "product-seedance",
+        "product-seedream",
+        "product-runway",
+        "product-elevenlabs"
+      ],
+      "tools": [
+        "provider vision docs",
+        "Veo, Seedance and Runway APIs",
+        "ElevenLabs",
+        "LiveKit Agents and Pipecat",
+        "C2PA content credentials",
+        "Whisper"
+      ]
+    },
+    {
+      "day": 58,
+      "id": "d58",
+      "phase": "p10",
+      "title": "Being found by AI: crawlers, citations, and agent-readable sites",
+      "tagline": "How answer engines pick sources, how to make a site legible to them, and how to measure visibility honestly.",
+      "lessons": [
+        {
+          "title": "How an answer engine uses the web",
+          "scope": "Training data, a search index, and live retrieval at answer time are three routes. Query fan-out. A mention, a citation and a recommendation are different outcomes. What carries over from search optimization and what does not."
+        },
+        {
+          "title": "Crawler access and agent-readable websites",
+          "scope": "Robots rules and the separate agents for training, search and user-triggered fetches. Content that only exists after JavaScript runs. Structured data, sitemaps, markdown alternates and llms.txt, agent manifests. Your Atlas as a worked example."
+        },
+        {
+          "title": "Measuring AI visibility",
+          "scope": "A defined set of questions, engines, locations and collection times. Non-deterministic answers and sampling noise. Citation rate and share of voice. Referral traffic you can and cannot see. Visibility tools against your own panel."
+        },
+        {
+          "title": "Local discovery, and acting on it",
+          "scope": "Listings, maps, reviews and menus as facts that must agree everywhere. Third-party sources an engine trusts more than you. A restaurant as the worked example. What you control, what you influence, and what is spam."
+        }
+      ],
+      "mustCover": [
+        "block vs allow AI crawlers, by purpose",
+        "client-rendered vs server-rendered content",
+        "markdown alternates and llms.txt vs structured data",
+        "buy a visibility tool vs run your own prompt panel",
+        "improve your own site vs the third-party sources engines cite"
+      ],
+      "failureSignatures": [
+        "an engine describes the product with last year pricing",
+        "no citations despite good search rankings (content behind JavaScript or a blocked agent)",
+        "AI referrals are invisible in analytics because no referrer is sent",
+        "a visibility score swings week to week with no change made",
+        "an engine lists the restaurant as closed from a stale listing"
+      ],
+      "atlas": [
+        "concept-geo",
+        "concept-ai-crawlability",
+        "concept-ai-citations",
+        "concept-geo-measurement",
+        "concept-ai-referral-attribution",
+        "concept-ai-distribution",
+        "local-discovery",
+        "product-profound-platform",
+        "product-google-search-console",
+        "geo-distribution"
+      ],
+      "tools": [
+        "robots.txt and crawler documentation from OpenAI, Anthropic, Google and Perplexity",
+        "llms.txt",
+        "schema.org",
+        "Google Search Console",
+        "Profound, Scrunch, Peec AI, OtterlyAI, AthenaHQ"
+      ]
+    },
+    {
+      "day": 59,
+      "id": "d59",
+      "phase": "p10",
+      "title": "Experiments, attribution, and whether it worked",
+      "tagline": "Separating what your change caused from what would have happened anyway.",
+      "lessons": [
+        {
+          "title": "Attribution is not causation",
+          "scope": "Sales credited to a touchpoint against sales caused by it. Last-touch and platform-reported numbers. The counterfactual. Selection effects. A restaurant promotion that mostly discounts regulars."
+        },
+        {
+          "title": "A/B tests done properly",
+          "scope": "The unit of randomization, sample size as intuition, guardrail metrics. Peeking, novelty effects, sample ratio mismatch, interference. Testing prompt and model variants on live traffic."
+        },
+        {
+          "title": "When you cannot randomize",
+          "scope": "Holdouts, geographic experiments, switchbacks, difference in differences, before and after with a control. Experiments on AI visibility when the engines change underneath you."
+        },
+        {
+          "title": "From effect to economics",
+          "scope": "Turning an effect size into contribution. Unit economics of an AI task and of an order. Retention, lifetime value and payback. A ship, iterate or stop rule. Feedback loops that actually compound."
+        }
+      ],
+      "mustCover": [
+        "last-touch attribution vs an incrementality test",
+        "an A/B test vs a before and after comparison",
+        "randomize by user vs by region or time",
+        "statistical significance vs economic significance",
+        "a fast noisy test vs a long clean one"
+      ],
+      "failureSignatures": [
+        "the test shows plus eight percent and total sales are flat",
+        "the split comes out 52 to 48 when 50 to 50 was configured",
+        "a win disappears when the test is rerun",
+        "a dashboard credits the AI channel for visits that would have come anyway",
+        "conversions rise and contribution falls"
+      ],
+      "atlas": [
+        "concept-geo-experiments",
+        "concept-ai-referral-attribution",
+        "restaurant-growth-attribution",
+        "restaurant-unit-economics",
+        "restaurant-retention",
+        "concept-ai-unit-economics",
+        "concept-outcome-pricing",
+        "concept-data-feedback-loop",
+        "direct-ordering"
+      ],
+      "tools": [
+        "Trustworthy Online Controlled Experiments (Kohavi, Tang, Xu)",
+        "GrowthBook, Statsig and Eppo",
+        "geo experiment and switchback methods",
+        "sample size calculators"
+      ]
+    },
+    {
+      "day": 60,
+      "id": "d60",
+      "phase": "p11",
+      "title": "Capstone two: design reviews across the AI stack",
+      "tagline": "Six design reviews and incidents that cross part two, then the second final exam.",
+      "lessons": [
+        {
+          "title": "The AI stack map: from symptom to layer",
+          "scope": "One map of part two: model and inference, data, agent runtime, governance, product. For each recurring symptom, the layer to suspect first and the evidence that confirms it."
+        },
+        {
+          "title": "The decision ledger",
+          "scope": "The tradeoffs that recur across part two, in one place: rent or run, pin or follow, instruct or enforce, automate or review, believe or measure. The question that settles each."
+        },
+        {
+          "title": "Vertical AI: taking the stack into one industry",
+          "scope": "Building around one industry: its system of record, its action surfaces, its rules and its economics. Relay deployed for restaurants as the worked design. How to keep using your Atlas and the reading lists after day 60."
+        }
+      ],
+      "mustCover": [
+        "cross-layer reasoning: each drill must involve at least two different part two days, at least two drills must be set in the restaurant deployment, and at least three drills must be design reviews (choose an approach under stated constraints) while the rest are incidents"
+      ],
+      "failureSignatures": [
+        "see drills"
+      ],
+      "atlas": [
+        "concept-vertical-ai",
+        "concept-system-of-record",
+        "concept-workflow-ownership",
+        "concept-ai-service-delivery",
+        "concept-ai-application",
+        "restaurant-operating-models",
+        "owner-agent",
+        "toast-iq",
+        "restaurant-industry",
+        "concept-copilot-vs-agent",
+        "concept-guided-practice-feedback"
+      ],
+      "tools": [
+        "everything from days 31 to 59"
+      ],
+      "capstone": true
     }
-  ]
+  ],
+  "parts": [
+    {
+      "id": "part1",
+      "name": "Part one",
+      "from": 1,
+      "to": 30,
+      "blurb": "The backend from the request inward, then how AI systems are built on it."
+    },
+    {
+      "id": "part2",
+      "name": "Part two",
+      "from": 31,
+      "to": 60,
+      "blurb": "The AI stack from your Atlas, applied: what to reach for, in which situation, and what it costs you."
+    }
+  ],
+  "atlas": {
+    "site": "https://atlas.invalid",
+    "nodeUrl": "https://atlas.invalid/#node={id}"
+  }
 }
