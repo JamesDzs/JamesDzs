@@ -191,7 +191,7 @@
           "t": "callout",
           "kind": "debug",
           "title": "Gated model fails at startup",
-          "text": "Read the status code first. 401: check that the token secret is mounted and named the way the library expects. 403: check which account the token belongs to and whether that account's access request was approved, rejected or reset. The durable fix is to mirror the approved revision into storage you control, so production never needs the Hub to start."
+          "text": "Read the status code first. 401: check that the token secret is mounted and named the way the library expects. 403: check which account the token belongs to, whether that account's access request was approved, rejected or reset, and, for a fine-grained token, whether it grants read access to that repo. The durable fix is to mirror the approved revision into storage you control, so production never needs the Hub to start."
         },
         {
           "t": "tradeoff",
