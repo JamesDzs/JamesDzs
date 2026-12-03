@@ -180,10 +180,10 @@
           "t": "code",
           "lang": "text",
           "title": "How much fits on one Relay triage replica (illustrative; read yours from the engine startup log)",
-          "code": "accelerator memory                         48 GB\nengine share (90 percent, configured)      43 GB\nweights: 8B params x 2 bytes               16 GB\nactivations, graphs, runtime overhead       3 GB\nleft for KV cache                          24 GB\n\nKV per token = 2 (K and V) x 32 layers x 8 KV heads\n               x 128 dims x 2 bytes = 128 KB\ntokens that fit: 24 GB / 128 KB      ~ 190,000\n\ntokens per sequence    sequences at once\n      2,000                 ~ 95\n      4,000                 ~ 48\n     16,000                 ~ 12",
+          "code": "accelerator memory                         48 GB\nengine share (90 percent, configured)      43 GB\nweights: 8B params x 2 bytes               16 GB\nactivations, graphs, runtime overhead       3 GB\nleft for KV cache                          24 GB\n\nKV per token = 2 (K and V) x 32 layers x 8 KV heads\n               x 128 dims x 2 bytes = 128 KB\ntokens that fit: 24 GB / 128 KB      ~ 183,000\n\ntokens per sequence    sequences at once\n      2,000                 ~ 91\n      4,000                 ~ 45\n     16,000                 ~ 11",
           "notes": [
             "KV size grows with context length times concurrent sequences. Doubling one halves the other.",
-            "The per-token figure depends on the architecture. Grouped-query attention, used by many recent models, stores fewer key and value heads and shrinks it.",
+            "The per-token figure depends on the architecture. It already assumes grouped-query attention, 8 key and value heads shared by 32 query heads; a model that stores all 32 would need four times as much per token.",
             "Weights are a fixed cost. Everything after them is the concurrency budget, which is why smaller weights buy more users.",
             "vLLM prints the KV cache size and the maximum concurrency for the configured context length when it starts. Read that line instead of guessing."
           ]
@@ -272,12 +272,12 @@
         },
         {
           "t": "check",
-          "q": "A replica serves 48 concurrent sequences of about 4,000 tokens. A new feature adds 4,000 tokens of order history to every prompt. With nothing else changed, roughly how many sequences fit at once?",
+          "q": "A replica serves 45 concurrent sequences of about 4,000 tokens. A new feature adds 4,000 tokens of order history to every prompt. With nothing else changed, roughly how many sequences fit at once?",
           "options": [
-            "About 96",
-            "About 48",
-            "About 24",
-            "About 12"
+            "About 90",
+            "About 45",
+            "About 22",
+            "About 11"
           ],
           "answer": 2,
           "explain": "The KV budget is fixed, and each sequence now needs about twice as many tokens, so about half as many fit. The new feature halves peak concurrency unless the history is trimmed or the pool grows."
@@ -465,7 +465,7 @@
         },
         {
           "t": "p",
-          "text": "Day 31 treated prefix caching as a provider billing feature. Inside vLLM it is **automatic prefix caching**: KV blocks are hashed, and a new request that starts with the same tokens reuses them instead of recomputing prefill. vLLM's V1 engine turns it on by default; confirm in your deployment flags. It reuses only whole blocks from the start, and each block's hash covers every token before it."
+          "text": "Day 31 treated prefix caching as a provider billing feature. Inside vLLM it is **automatic prefix caching**: KV blocks are hashed, and a new request that starts with the same tokens reuses them instead of recomputing prefill. Current vLLM turns it on by default for models that support it; pass `--enable-prefix-caching` explicitly and confirm it in the startup config, because defaults have changed between versions. It reuses only whole blocks from the start, and each block's hash covers every token before it."
         },
         {
           "t": "code",
@@ -1067,7 +1067,7 @@
           ],
           "answer": 1,
           "explain": "More replicas add real capacity, and a queue cap turns 15-second waits into fast 503s that the gateway can send to the hosted fallback. A cap of 256 would fill the KV cache at about 74 sequences and start preempting. Rolling back saves a few percent.",
-          "reveal": "Two more replicas become ready at 10:21. Queues drain by 10:24. In the meantime about 300 triage requests went to the hosted fallback after fast 503s."
+          "reveal": "Two more replicas become ready at 10:21. Queues drain by 10:24. In the meantime about 1,000 triage requests, the excess of roughly 2 per second for eight minutes, went to the hosted fallback after fast 503s."
         },
         {
           "q": "What prevents a repeat at the next promo?",
@@ -1214,7 +1214,7 @@
       "why": "A practitioner's tour of TTFT, per-token latency, batching and memory bandwidth with measured examples. One sitting, and it ties the four metrics together."
     },
     {
-      "title": "Achieve 23x LLM Inference Throughput & Reduce p50 Latency",
+      "title": "How continuous batching enables 23x throughput in LLM inference while reducing p50 latency",
       "by": "Anyscale",
       "kind": "guide",
       "url": "https://www.anyscale.com/blog/continuous-batching-llm-inference",

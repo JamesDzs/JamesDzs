@@ -277,7 +277,7 @@
         },
         {
           "t": "check",
-          "q": "A replica shows 64 running, 0 waiting, KV usage 0.99 and preemptions climbing. What is the binding limit?",
+          "q": "A replica with max-num-seqs 64 shows 52 running, 9 waiting, KV usage 0.99 and preemptions climbing. What is the binding limit?",
           "options": [
             "The max-num-seqs cap on running sequences",
             "The queue cap set by max-num-queued-reqs",
@@ -285,7 +285,7 @@
             "The context limit set by max-model-len"
           ],
           "answer": 2,
-          "explain": "With KV usage at 0.99 and preemptions rising, sequences are being evicted for lack of memory. Nothing is waiting, so neither the sequence cap nor the queue cap is turning requests away. Shorter contexts, fewer sequences, quantization or more replicas address it."
+          "explain": "Running is below the 64 cap while requests wait, so the sequence cap is not what holds them back, and 61 in flight is far under the queue cap. KV usage at 0.99 with rising preemptions means sequences are evicted for lack of memory. Shorter contexts, fewer sequences, quantization or more replicas address it."
         }
       ]
     },
@@ -305,7 +305,7 @@
             {
               "actor": "Autoscaler",
               "label": "Decides to add a replica",
-              "detail": "KEDA polls the metric, by default every 30 seconds, and raises the desired replica count.",
+              "detail": "KEDA feeds the metric to a Kubernetes HPA, which by default checks it every 15 seconds once replicas exist; KEDA's own 30-second polling interval governs scaling up from zero.",
               "fail": "Scaling on CPU, which stays low while the GPU queue grows, means this step never happens."
             },
             {
@@ -441,7 +441,7 @@
       "blocks": [
         {
           "t": "p",
-          "text": "**Capacity planning** turns a latency target and a traffic forecast into a replica count. The input is a load test on one replica with real prompt and output lengths. Tools such as GuideLLM and NVIDIA's GenAI-Perf send requests at rising rates and report TTFT, ITL and throughput percentiles, which is exactly what the plan needs."
+          "text": "**Capacity planning** turns a latency target and a traffic forecast into a replica count. The input is a load test on one replica with real prompt and output lengths. Tools such as GuideLLM and NVIDIA's AIPerf, the successor to GenAI-Perf, send requests at rising rates and report TTFT, ITL and throughput percentiles, which is exactly what the plan needs."
         },
         {
           "t": "code",
@@ -518,7 +518,7 @@
         {
           "t": "code",
           "lang": "text",
-          "title": "kubectl describe pod triage-vllm-7d9f-x2k4q (events)",
+          "title": "kubectl describe pod triage-vllm-7d9f-x2k4q (events; illustrative, wording varies by version)",
           "code": "Events:\n  Type     Reason             From                Message\n  Warning  FailedScheduling   default-scheduler   0/7 nodes are available:\n    2 Insufficient nvidia.com/gpu, 3 node(s) didn't match Pod's node\n    affinity/selector, 2 node(s) had untolerated taint {workload: training}.\n    preemption: 0/7 nodes are available: 2 No preemption victims found\n    for incoming pod, 5 Preemption is not helpful for scheduling.\n  Normal   NotTriggerScaleUp  cluster-autoscaler  pod didn't trigger\n    scale-up: 1 max node group size reached",
           "notes": [
             "Seven nodes, three reasons: 2 + 3 + 2 = 7. The two inference GPU nodes are full.",
@@ -572,12 +572,12 @@
           "q": "A load test shows one replica meets the latency target up to 6 requests per second. Peak traffic is 9 requests per second. The team plans 2 replicas, since 2 x 6 = 12. What is wrong with the plan?",
           "options": [
             "Nothing; 12 is above 9 with room to spare",
-            "It leaves no headroom for bursts or for losing a replica",
+            "It has no spare replica if one restarts at peak",
             "Replicas cannot share traffic evenly enough to add up",
             "Load tests overstate capacity by about half"
           ],
           "answer": 1,
-          "explain": "At 9 of 12 the pool runs at 75 percent, with no slack for bursts inside a minute. If one replica restarts, the other gets 9 requests per second against a capacity of 6 and queues badly. Plan at about 75 percent of tested capacity and add one replica for failure: 9 / 4.5 = 2, plus 1 makes 3."
+          "explain": "Two replicas at 9 of 12 already sit exactly at the 75 percent planning line, so nothing covers a lost replica. If one restarts, the other gets 9 requests per second against a capacity of 6 and queues badly. Plan at about 75 percent of tested capacity and add one replica for failure: 9 / 4.5 = 2, plus 1 makes 3."
         }
       ]
     }
@@ -764,7 +764,7 @@
       "context": "Relay's autoscaler raised the triage pool to 5 replicas, but the fifth pod has been Pending for 20 minutes.",
       "artifact": {
         "lang": "text",
-        "title": "kubectl describe pod (events)",
+        "title": "kubectl describe pod (events; illustrative, wording varies by version)",
         "code": "Warning  FailedScheduling   default-scheduler   0/6 nodes are available:\n  4 Insufficient nvidia.com/gpu, 2 node(s) didn't match Pod's node\n  affinity/selector.\nNormal   NotTriggerScaleUp  cluster-autoscaler  pod didn't trigger\n  scale-up: 1 max node group size reached"
       },
       "q": "What is the fix?",
@@ -1038,7 +1038,7 @@
     {
       "id": "d33-x1",
       "title": "Monday morning: triage times out",
-      "brief": "On Monday from 08:55 to 09:20, triage requests time out or return 503, and tickets pile up. On Friday a cost-saving change let the triage pool scale to zero overnight and switched its autoscaler to the cluster's standard CPU-based HPA. Also on Friday, a new triage model revision was deployed. A teammate wants to roll back the model.",
+      "brief": "On Monday from 08:55 to 09:20, triage requests time out or return 503, and tickets pile up. On Friday a cost-saving change added a scheduled job that scales the triage pool to zero overnight and back to one replica at 08:55, and switched its autoscaler to the cluster's standard CPU-based HPA. Also on Friday, a new triage model revision was deployed. A teammate wants to roll back the model.",
       "steps": [
         {
           "q": "What do you check first?",
@@ -1165,7 +1165,7 @@
     },
     {
       "when": "An internal tool or dev environment calls a model a few times an hour.",
-      "reach": "Scale to zero on a dedicated deployment or a serverless GPU function, with client retries on cold-start 503s.",
+      "reach": "Scale to zero on a dedicated deployment or a serverless GPU function, with client retries for platforms that answer 503 during a cold start.",
       "why": "Idle time costs nothing, and the occasional slow first call is acceptable for internal use.",
       "skip": "Customer-facing routes with a latency target, which need a warm floor."
     },
@@ -1238,11 +1238,11 @@
       "why": "The two-minute notice and how to detect it. Read before putting any inference on spot capacity."
     },
     {
-      "title": "GenAI-Perf",
-      "by": "NVIDIA documentation",
-      "kind": "docs",
-      "url": "https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/perf_analyzer/genai-perf/README.html",
-      "why": "A load-testing tool for OpenAI-compatible endpoints that reports TTFT, ITL and throughput. Use it, or GuideLLM, to produce the table your capacity plan needs."
+      "title": "AIPerf: Comprehensive LLM Benchmarking",
+      "by": "NVIDIA AIPerf documentation",
+      "kind": "guide",
+      "url": "https://docs.nvidia.com/aiperf/latest/getting-started/ai-perf-comprehensive-llm-benchmarking",
+      "why": "Worked load tests against an OpenAI-compatible endpoint, including the goodput analysis a capacity plan needs. AIPerf replaces GenAI-Perf, which NVIDIA is phasing out. Read the first and goodput use cases."
     }
   ],
   "atlas": [

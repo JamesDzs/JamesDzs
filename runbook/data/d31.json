@@ -355,7 +355,7 @@
         },
         {
           "t": "p",
-          "text": "Provider prompt caching matches an exact prefix from the first token, as Day 24 showed. The layout rule follows: stable content first, per-customer content next, per-request content last. Providers differ in the mechanics. OpenAI caches eligible prefixes automatically above a minimum length. Anthropic caches at breakpoints you mark, and also offers an automatic mode. Entries expire after minutes of inactivity unless you choose a longer retention."
+          "text": "Provider prompt caching matches an exact prefix from the first token, as Day 24 showed. The layout rule follows: stable content first, per-customer content next, per-request content last. Providers differ in the mechanics. OpenAI caches eligible prefixes automatically above a minimum length, and its newer models also accept explicit breakpoints. Anthropic caches at breakpoints you mark, and also offers an automatic mode. Entries expire after minutes of inactivity unless you choose a longer retention."
         },
         {
           "t": "code",
@@ -482,7 +482,7 @@
         },
         {
           "t": "p",
-          "text": "Outcome pricing is already a commercial model in support. Intercom's Fin publishes what it counts as a billable outcome, including when a customer confirms an answer helped or leaves without asking for more, and what it does not count. Read definitions like that skeptically: if a customer comes back the next day with the same problem, was it a resolution? The answer decides whether the price rewards real work."
+          "text": "Outcome pricing is already a commercial model in support. Intercom's Fin publishes what it counts as a billable outcome, including when a customer confirms an answer helped or leaves without asking for more, and what it does not count. Read definitions like that skeptically: if a customer opens a new conversation the next day about the same problem, was the first one a resolution? The answer decides whether the price rewards real work."
         },
         {
           "t": "h",
@@ -495,7 +495,7 @@
             "Stop waste: cap retries and tool loops, and treat deterministic failures as final (Day 24).",
             "Cache the static prefix and verify the read counts after every prompt change.",
             "Trim tool results and history so each call sends what the answer needs.",
-            "Move work nobody waits for, such as nightly re-triage and eval runs, to a batch API. Anthropic and OpenAI both document a 50 percent discount for batches that complete within 24 hours.",
+            "Move work nobody waits for, such as nightly re-triage and eval runs, to a batch API. Anthropic and OpenAI both document a large batch discount (half price at the time of writing) for results returned within 24 hours.",
             "Route easy, well-evaluated categories to a smaller model, with escalation to the large one.",
             "Only then negotiate committed-use pricing, because commitments lock in today's waste."
           ]
@@ -1030,8 +1030,8 @@
           "reveal": "Per call, uncached input rose from 1,400 to 3,200, cache reads fell from 7,680 to 0, and cache writes rose from 0 to 7,700. Output and calls per ticket did not change.",
           "artifact": {
             "lang": "text",
-            "title": "Average agent call, made-up rates (cache write $2.50/M)",
-            "code": "                     Monday (v31)   Tuesday (v32)\ninput_tokens                1,400           3,200\ncache_creation                  0           7,700\ncache_read                  7,680               0\noutput_tokens                 160             160\ncost per call            $0.00594        $0.02725\nagent calls per ticket        5.0             5.0\ncost per ticket          $0.03248        $0.13905"
+            "title": "Average agent call, Day 24's made-up rates, plus a made-up cache write rate of $2.50/M",
+            "code": "                     Monday (v31)   Tuesday (v32)\ninput_tokens                1,400           3,200\ncache_creation                  0           7,700\ncache_read                  7,680               0\noutput_tokens                 160             160\ncost per call            $0.00594        $0.02725\nagent calls per ticket        5.0             5.0\nother costs per ticket   $0.00280        $0.00280\ncost per ticket          $0.03248        $0.13905"
           }
         },
         {
@@ -1194,7 +1194,7 @@
       "by": "OpenAI API documentation",
       "kind": "docs",
       "url": "https://developers.openai.com/api/docs/guides/prompt-caching",
-      "why": "The automatic-caching model, the cached token field and what breaks a hit. Useful as a contrast, since the reporting differs from Anthropic's."
+      "why": "Implicit caching, the explicit breakpoints newer models accept, the cached token field and what breaks a hit. Useful as a contrast, since the reporting differs from Anthropic's."
     },
     {
       "title": "Batch processing",
