@@ -6,8 +6,28 @@ const ALL_DAYS = CUR.days.slice().sort((a, b) => a.day - b.day);
 const DAYS = ALL_DAYS.filter((d) => d.day >= 1);
 const DAY = {}; ALL_DAYS.forEach((d) => { DAY[d.id] = d; });
 const CHECKS = CUR.checkpoints;
+const TOTAL = DAYS.length;
+const FIRST_DAY = DAYS.length ? DAYS[0].day : 1;
+const LAST_DAY = DAYS.length ? DAYS[DAYS.length - 1].day : 1;
+const PARTS = (CUR.parts && CUR.parts.length ? CUR.parts : [{ id: 'part1', name: 'The course', from: FIRST_DAY, to: LAST_DAY, blurb: '' }])
+  .map((p) => Object.assign({}, p, { days: DAYS.filter((d) => d.day >= p.from && d.day <= p.to) }));
+const ATLAS = CUR.atlas || null;
+const ATLAS_TITLES = CUR.atlasTitles || {};
 function phaseVar(pid) { return 'var(--' + (PHASE[pid] ? pid : 'p6') + ')'; }
 function phaseOfDay(id) { return PHASE[(DAY[id] || {}).phase] || null; }
+function partOfDay(n) { return PARTS.find((p) => n >= p.from && n <= p.to) || null; }
+function partPhases(part) { return PHASES.filter((p) => p.from <= part.to && p.to >= part.from); }
+function partChecks(part) { return CHECKS.filter((c) => c.afterDay >= part.from && c.afterDay <= part.to); }
+function isFinalCheck(c) { return /^final/.test(c.id); }
+/* Only absolute https URLs go into an href. Returns the escaped URL, or '' when it does not qualify. */
+function safeUrl(u) {
+  const s = String(u || '').trim();
+  if (!/^https:\/\/[^\s"'<>`]+$/i.test(s)) return '';
+  try { const x = new URL(s); if (x.protocol !== 'https:' || !x.hostname) return ''; } catch (e) { return ''; }
+  return esc(s);
+}
+function atlasHref(id) { return ATLAS && ATLAS.nodeUrl ? safeUrl(String(ATLAS.nodeUrl).split('{id}').join(encodeURIComponent(String(id || '')))) : ''; }
+function atlasTitle(id) { return ATLAS_TITLES[id] || ''; }
 
 /* ----- day files: fetched on demand, cached in memory ----- */
 const dayCache = new Map();
@@ -24,7 +44,11 @@ function loadDay(id) {
     return r.json();
   }).then((d) => {
     if (!d || !Array.isArray(d.lessons) || !Array.isArray(d.quiz)) throw new Error('This day file is not in the expected shape.');
-    d.lessons = d.lessons || []; d.quiz = d.quiz || []; d.drills = d.drills || []; d.fieldGuide = d.fieldGuide || []; d.glossary = d.glossary || [];
+    const arr = (x) => (Array.isArray(x) ? x : []);
+    d.drills = arr(d.drills); d.fieldGuide = arr(d.fieldGuide); d.glossary = arr(d.glossary);
+    d.uses = arr(d.uses).filter((u) => u && typeof u === 'object');
+    d.resources = arr(d.resources).filter((r) => r && typeof r === 'object');
+    d.atlas = arr(d.atlas).filter((a) => a && typeof a.id === 'string');
     d.quiz.forEach((q) => { QINDEX[q.id] = { q: q, day: id }; });
     dayCache.set(id, d);
     dayLoads.delete(id);
