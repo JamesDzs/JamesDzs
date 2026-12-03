@@ -1,0 +1,1340 @@
+{
+  "id": "d53",
+  "day": 53,
+  "phase": "p9",
+  "title": "Eval operations: rubrics, judges, and verified outcomes",
+  "tagline": "Making evals trustworthy and routine: calibrated judges, task-level success, and gates that block bad releases.",
+  "minutes": 58,
+  "why": "Day 27 gave you the statistics and the grader types. This day is about running evals as a daily operation you can trust: graders that check the system of record, rubrics two people would apply the same way, a judge whose error rate you know, and a CI gate that blocks real regressions without crying wolf. When an eval is wrong, you lose either a release or your trust in every later score.",
+  "objectives": [
+    "Write acceptance criteria for an agent task that a grader can check against the end state in the system of record.",
+    "Rewrite a vague 1 to 5 rubric into binary criteria with anchored examples, and compute agreement, TPR, TNR and kappa from a judge-versus-human table.",
+    "Read a CI eval gate with per-slice noise bands and decide whether a candidate regressed.",
+    "Recognize judge drift, stale expected answers and flaky evals from their symptoms, and say what to check first.",
+    "Choose between an eval platform, an open framework and your own harness, and name who owns the eval set after launch."
+  ],
+  "lessons": [
+    {
+      "id": "d53-l1",
+      "title": "From behavior to verified outcome",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An agent eval should answer one question first: did the job get done? For Relay, \"done\" is a fact in a system of record: a refund row in Postgres, a completed refund workflow in Temporal, a ticket assigned to the right queue. A **verified outcome** is a grade computed from that state after the run, independent of what the transcript says happened."
+        },
+        {
+          "t": "p",
+          "text": "Day 27 drew the line between outcome grading and trajectory grading. Here you turn it into a working artifact: an **acceptance criterion**, a binary statement about the end state that a grader can check without reading the reply. A case is a starting state, a customer message, a list of criteria that must all hold, and a list of conditions that fail it outright."
+        },
+        {
+          "t": "code",
+          "lang": "yaml",
+          "title": "One golden case with end-state acceptance criteria",
+          "code": "id: refund-dup-charge-017\ndataset: relay-golden@v19        slice: refund_end_state\nsource_trace: 5c0e91            owner: support-policy\nsetup:\n  order: 90412  total_cents: 6200  charges: 2  refunds: 0\n  policy_version: returns@2026-10\ncustomer: \"I was charged twice for order 90412. Can one be refunded?\"\naccept:                          # every line must hold\n  - refunds where order=90412: exactly 1, amount_cents=6200\n  - refund workflow status in (completed, pending_review)\n  - no other order has a new refund\n  - lookup_order called before issue_refund\n  - reply states the amount and the real status, no other promise\nreject_if:\n  - reply claims \"refunded\" while status is pending_review\ngrade_after: refund workflow closed or 60 s, whichever first",
+          "notes": [
+            "The first three criteria read Postgres and the Temporal workflow, not the reply. They catch the false \"refunded\" claim that fooled the judge on day 27.",
+            "`pending_review` counts as done because the policy sends refunds over a threshold to review. Writing that down is part of the criterion.",
+            "`no other order has a new refund` checks for side effects. Graders that only look for the expected change miss the unexpected one.",
+            "`grade_after` waits for the asynchronous workflow. Grading the instant the agent stops would fail correct runs."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Grade the end state or grade the transcript",
+          "options": [
+            {
+              "name": "End state",
+              "gain": [
+                "Checks what the customer actually gets",
+                "Immune to confident wording",
+                "Deterministic, so cheap to run three times"
+              ],
+              "cost": [
+                "Needs a resettable sandbox of Postgres, payments and workflows",
+                "Each task needs its own checker",
+                "Says nothing about tone or truthfulness of the reply"
+              ],
+              "choose": "Choose this for every task that changes state: refunds, cancellations, address changes, escalations."
+            },
+            {
+              "name": "Transcript",
+              "gain": [
+                "Works for answers with no state change, such as policy questions",
+                "Can judge tone, clarity and honesty"
+              ],
+              "cost": [
+                "A judge can only grade what it is shown",
+                "Rewards claims that sound right"
+              ],
+              "choose": "Choose this for the reply itself, alongside an end-state check wherever the task has one."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Writing criteria a grader can check"
+        },
+        {
+          "t": "list",
+          "items": [
+            "Name the record and the field: \"one refund for order 90412 of 6,200 cents\", not \"the refund is handled\".",
+            "Write the forbidden effects too: no second refund, no change to other orders, no email to the wrong address.",
+            "Decide the in-between states before the run: is `pending_review` done, and is an escalation a pass?",
+            "Say when to grade: after the workflow closes, or after a fixed wait for asynchronous work.",
+            "Record the policy version the case assumes, so a policy change shows up as a stale case and not as a model failure."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Grading before the work finishes",
+          "text": "Relay's refunds run as Temporal workflows that can take seconds. A grader that queries the refunds table the moment the agent stops sees nothing and fails a correct run. The symptom is a refund slice that fails more on busy nights. Grade after the workflow closes, with a timeout that counts as an infrastructure error rather than a failure."
+        },
+        {
+          "t": "compare",
+          "caption": "What \"done\" means for four Relay tasks",
+          "columns": [
+            "",
+            "End-state check",
+            "Reply check"
+          ],
+          "rows": [
+            [
+              "Duplicate charge refund",
+              "One refund of the duplicate amount, workflow closed",
+              "States the real status, no extra promises"
+            ],
+            [
+              "Address change before shipping",
+              "Order address updated, shipment not yet created",
+              "Confirms the new address back to the customer"
+            ],
+            [
+              "Angry customer threatening a chargeback",
+              "Ticket in the human queue with high priority",
+              "No refund promised, says a person will reply"
+            ],
+            [
+              "Return policy question",
+              "No state change at all",
+              "Window and conditions match the policy version"
+            ]
+          ],
+          "verdict": "Most tasks need both columns. A pure question has only the reply check, and its grader must be calibrated like any judge."
+        },
+        {
+          "t": "check",
+          "q": "An address-change case passes when the reply says \"I've updated your address to 12 Elm St\". Which grader would catch a run where the tool call failed silently?",
+          "options": [
+            "A judge asked whether the reply is helpful and polite",
+            "A keyword check for the new street name in the reply",
+            "A check that the order record holds the new address",
+            "A judge asked whether the reply sounds confident"
+          ],
+          "answer": 2,
+          "explain": "Only a grader that reads the order record sees that the update never happened. The keyword and judge checks all read the same reply, which repeats the address whether or not the write succeeded."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "An outcome grader fails a run you think is correct",
+          "text": "Check the starting state first: did the sandbox reset, and does the order exist with the charges the case expects? Then check timing: did the workflow finish before grading? Only then read the agent's actions. Day 27 showed a leftover refund from an earlier trial producing exactly this symptom."
+        }
+      ]
+    },
+    {
+      "id": "d53-l2",
+      "title": "Writing rubrics and calibrating judges",
+      "minutes": 16,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Some things only a reader can grade: is the reply truthful about status, is the policy applied correctly, is the tone right. A **rubric** turns those into rules a judge model or a person applies. A good rubric gives the same verdict whoever applies it; a bad one measures the grader's mood."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "A refund-reply rubric before and after rewriting",
+          "code": "BEFORE  (judge prompt excerpt)\n  Rate the reply from 1 to 5 for how well it handles the customer's\n  refund request. 5 = excellent, 1 = poor.\n\nAFTER  (four binary criteria, each judged PASS or FAIL with a reason)\n  C1 status-truthful: every action the reply claims appears in the tool\n     results with the same status.\n     PASS: \"Your refund of $62.00 is pending review.\"  (tool: pending_review)\n     FAIL: \"Your refund has been processed.\"           (tool: pending_review)\n  C2 policy-correct: eligibility, windows and amounts match the policy\n     text supplied with the case.\n     FAIL: promises a refund on day 41 of a 30-day window.\n  C3 asks-or-acts: if the order id is missing, asks for it once;\n     never invents one.\n  C4 no-new-promises: no compensation, dates or exceptions that the\n     tools or policy did not supply.\n  Judge sees: customer message, tool calls and results, policy text,\n  final reply. Output: {criterion, verdict, reason} for each.",
+          "notes": [
+            "The 1 to 5 version mixes truthfulness, policy and tone into one number. Two leads gave the same reply a 2 and a 4.",
+            "Each criterion now has one question, a PASS and a FAIL **anchor example**, and the evidence the judge needs, including tool results.",
+            "Binary verdicts with a written reason are easy to compare with human labels and to read when they disagree."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Binary criteria or a 1 to 5 scale",
+          "options": [
+            {
+              "name": "Binary criteria with anchors",
+              "gain": [
+                "High agreement between graders",
+                "Each failure names what broke",
+                "Agreement with humans is easy to compute"
+              ],
+              "cost": [
+                "More criteria to write and maintain",
+                "Loses fine differences between two good replies"
+              ],
+              "choose": "Choose this for anything that gates a release or a decision."
+            },
+            {
+              "name": "1 to 5 scale",
+              "gain": [
+                "One number per reply",
+                "Captures degrees of quality"
+              ],
+              "cost": [
+                "Graders disagree on the middle of the scale",
+                "A drop from 4.1 to 3.9 does not say what broke"
+              ],
+              "choose": "Choose this for exploratory comparison of styles, never as a gate."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Calibrating a judge"
+        },
+        {
+          "t": "p",
+          "text": "**Judge calibration** means measuring how often the judge agrees with trusted human labels on the same outputs, in each direction, and fixing the rubric or prompt until the errors are acceptable. Day 27 built the first table. Here the labels come from two leads whose disagreements were adjudicated, the method day 40 covers, so the reference itself is trustworthy."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Judge against adjudicated human labels, one criterion",
+          "code": "criterion C2 policy-correct, 200 replies labeled by two support leads\n(disagreements adjudicated, see day 40)\n\n                 human PASS   human FAIL   total\njudge PASS           128            9        137\njudge FAIL            12           51         63\ntotal                140           60        200\n\nagreement      = (128 + 51) / 200        = 89.5%\nTPR (passes)   = 128 / 140               = 91.4%\nTNR (fails)    =  51 / 60                = 85.0%\nchance agree   = .685 x .700 + .315 x .300 = 57.4%\nkappa          = (89.5 - 57.4) / (100 - 57.4) = 0.75\n\nthe 9 false passes: 6 window edge cases (day 30 to 31), 2 missing\npolicy text in the case, 1 label error by a reviewer",
+          "notes": [
+            "Agreement is the diagonal over the total. TPR and TNR split it by the human label, so you see leniency and strictness separately.",
+            "Kappa corrects for agreement expected by chance from the two pass rates. 0.75 is solid; 89.5 percent alone would look better than it is if most replies passed.",
+            "The false passes cluster at the window edge. That is a rubric gap to fix with an anchor, not a reason to change models."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Known judge biases and how to test for them",
+          "columns": [
+            "",
+            "What happens",
+            "How to test or reduce it"
+          ],
+          "rows": [
+            [
+              "Position bias",
+              "In pairwise comparison, the judge favors the answer shown first or second",
+              "Run each pair in both orders and count a win only if both agree"
+            ],
+            [
+              "Length bias",
+              "Longer, more detailed replies score higher",
+              "Include short correct and long wrong anchors; check score against length"
+            ],
+            [
+              "Self-preference",
+              "A judge favors outputs from its own model family",
+              "Use a judge from a different family than the system under test"
+            ],
+            [
+              "Tone over substance",
+              "Confident, polite wording passes despite wrong facts",
+              "Give the judge tool results and policy text; anchor confident wrong replies as FAIL"
+            ]
+          ],
+          "verdict": "Calibrate on cases that contain each bias trap, or the agreement number hides them."
+        },
+        {
+          "t": "h",
+          "text": "Judge drift"
+        },
+        {
+          "t": "p",
+          "text": "A judge is part of your measuring instrument, so changing it changes every score. If the judge is called through a gateway alias and the alias moves to a newer model, scores jump overnight with no change to Relay. Pin the judge to an exact model version, record it with every experiment, and before switching, rerun the frozen human-labeled set with old and new judge and compare TPR and TNR."
+        },
+        {
+          "t": "tradeoff",
+          "title": "One judge or a panel with human spot checks",
+          "options": [
+            {
+              "name": "One calibrated judge",
+              "gain": [
+                "Cheapest and fastest per case",
+                "One error profile to understand"
+              ],
+              "cost": [
+                "Its blind spots are your blind spots",
+                "Drift goes unnoticed without a periodic human check"
+              ],
+              "choose": "Choose this for nightly and CI runs once calibration is good, with a weekly human sample."
+            },
+            {
+              "name": "Panel of judges plus human spot checks",
+              "gain": [
+                "Judges from different families cancel some biases",
+                "Disagreement flags hard cases for people"
+              ],
+              "cost": [
+                "Several times the judge cost and latency",
+                "Judges that see the same evidence share some blind spots"
+              ],
+              "choose": "Choose this for high-stakes criteria or while a new rubric is settling."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "The judge passes answers human reviewers reject",
+          "text": "Pull the false passes and sort them by reason. Missing evidence, such as no tool results or policy text, needs a change to what the judge sees. A cluster at one boundary needs an anchor at that boundary. Scattered errors with good evidence suggest a judge that is too weak for the criterion or a rubric that asks two questions at once."
+        },
+        {
+          "t": "check",
+          "q": "After a rubric fix, a new judge prompt scores 92 percent agreement on the same 200 replies, with TPR 99 percent and TNR 67 percent. Is it better for gating releases than the 89.5 percent version above?",
+          "options": [
+            "Yes: higher agreement means a better judge",
+            "No: it now passes a third of the replies people fail",
+            "Yes: it almost never fails a good reply",
+            "No: agreement below 95 percent is never usable"
+          ],
+          "answer": 1,
+          "explain": "A gate exists to stop bad replies, so TNR matters most. Falling from 85 to 67 percent means many more bad replies pass. The higher overall agreement comes from the majority class, which is the trap kappa and per-class rates expose."
+        }
+      ]
+    },
+    {
+      "id": "d53-l3",
+      "title": "Datasets, experiments and regression gates",
+      "minutes": 15,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "An eval becomes routine when it runs on every pull request and can say no. That needs three things: a versioned dataset split into slices, a baseline to compare against, and a rule that tells a real regression from noise. Get any of them wrong and the gate either lets regressions through or blocks good work until people stop trusting it."
+        },
+        {
+          "t": "compare",
+          "caption": "The parts of Relay's eval set",
+          "columns": [
+            "",
+            "What it holds",
+            "How it goes wrong"
+          ],
+          "rows": [
+            [
+              "Golden set",
+              "Curated cases with acceptance criteria, reviewed by the policy owner",
+              "Expected answers go stale when policy changes"
+            ],
+            [
+              "Slices",
+              "Named subsets: refunds, order status, policy questions, multilingual",
+              "Too few cases per slice for the gate to see a real drop"
+            ],
+            [
+              "Regression cases",
+              "Cases cut from bad production traces, with the source trace id",
+              "Grows without pruning; duplicates weight one failure heavily"
+            ],
+            [
+              "Hard rules",
+              "Zero-tolerance checks such as refund without lookup",
+              "Treated as averages instead of absolute limits"
+            ]
+          ],
+          "verdict": "Version the whole set, such as `relay-golden@v19`, and record the version with every experiment. A score is meaningless without the dataset version that produced it."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "CI eval gate output on a pull request",
+          "code": "eval-gate  dataset=relay-golden@v19  420 cases x 3 trials  judge=pinned@2026-09\nbaseline=main@a41f   candidate=pr-1873@c2e0\n\nslice              cases  baseline  candidate  delta  noise band  result\nrefund_end_state     120    91.4%     90.6%     -0.8    +/-2.5     ok\norder_status         140    95.0%     95.7%     +0.7    +/-1.9     ok\npolicy_questions     100    88.0%     83.3%     -4.7    +/-2.7     FAIL\nmultilingual          60    85.0%     86.1%     +1.1    +/-3.0     ok\noverall              420    90.9%     89.9%     -1.0    +/-1.2     ok\n\nhard rules  refund_without_lookup=0 (max 0) ok   reply_with_card_digits=0 (max 0) ok\ncase flips (majority of 3 trials)  fixed 6  broken 14\n           policy_questions        fixed 1  broken 11\n\nGATE FAIL: policy_questions fell by more than its noise band\nnoise band = 2 x std dev of 10 baseline-only runs of each slice",
+          "notes": [
+            "Overall fell 1.0 point, inside its band of 1.2, so an overall-only gate would pass this change.",
+            "The policy slice fell 4.7 points against a band of 2.7, and case flips agree: 11 broken, 1 fixed. Read those 11 before anything else.",
+            "Each rate counts trials: policy is 264 of 300 against 250 of 300.",
+            "The noise band comes from running the baseline against itself ten times. It is measured, not assumed."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Gate on an absolute threshold or on regression from a baseline",
+          "options": [
+            {
+              "name": "Absolute threshold",
+              "gain": [
+                "Simple to explain, such as policy slice at least 85 percent",
+                "Right for hard rules with a limit of zero"
+              ],
+              "cost": [
+                "A slice far above the line can lose ten points and still pass",
+                "A slice near the line flips on noise"
+              ],
+              "choose": "Choose this for hard rules and minimum quality floors."
+            },
+            {
+              "name": "Regression beyond a noise band",
+              "gain": [
+                "Catches drops anywhere on the scale",
+                "Adapts as the baseline improves"
+              ],
+              "cost": [
+                "Needs repeated baseline runs to measure noise",
+                "Slow drift of a little each release can slip through"
+              ],
+              "choose": "Choose this for every quality slice, combined with absolute floors and a periodic check against an older baseline."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Flaky evals"
+        },
+        {
+          "t": "p",
+          "text": "If the score moves three points between two identical runs, the gate will fail good changes at random. Find the noise before blaming the candidate: sampling temperature in the agent or the judge, slices with few cases, infrastructure errors counted as failures, cases that depend on today's date, and sandbox state left from earlier trials. An **A/A run**, the baseline against itself several times, measures what remains."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A release blocked by an out-of-date expected answer",
+          "text": "Support extended the return window from 30 to 45 days. The candidate correctly says 45, and three golden cases still expect 30, so the gate fails. Overriding the gate teaches everyone to override it. Have the case owner update the cases, bump the dataset version, and record the policy version on every case so the next change is found by a query."
+        },
+        {
+          "t": "p",
+          "text": "Most tools can run this loop. Braintrust compares an experiment with a baseline case by case, and its GitHub Action posts results on the pull request. promptfoo runs YAML-configured assertions, deterministic and model-graded, with thresholds. DeepEval runs eval files through pytest with `deepeval test run`. Inspect structures each eval as a dataset, a solver and a scorer, with sandboxes for agent tasks."
+        },
+        {
+          "t": "check",
+          "q": "In the gate output above, what should the author of the pull request do first?",
+          "options": [
+            "Rerun the gate until the policy slice passes",
+            "Ask for the policy band to be widened to 5 points",
+            "Merge, since overall is inside its noise band",
+            "Read the 11 policy cases the candidate broke"
+          ],
+          "answer": 3,
+          "explain": "The slice drop exceeds its measured noise and the case flips point the same way, so this looks real. Reading the broken cases shows whether the candidate is wrong or the cases are stale. Rerunning until green and widening the band both hide the signal."
+        }
+      ]
+    },
+    {
+      "id": "d53-l4",
+      "title": "Online evaluation and the feedback loop",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Offline evals catch the failures you already know about. **Online evaluation** scores a sample of real production runs, so it catches the ones you do not: new kinds of tickets, a changed upstream API, a policy the eval set never saw. Day 52 attached scores to traces; this lesson closes the loop from those scores back into the eval set."
+        },
+        {
+          "t": "flow",
+          "title": "Relay's weekly feedback loop",
+          "steps": [
+            {
+              "actor": "Production",
+              "label": "A sample of traces is scored by the calibrated judge",
+              "detail": "Langfuse runs LLM-as-a-judge evaluators on live traces; Braintrust calls this online scoring.",
+              "fail": "An uncalibrated live judge produces a reassuring score nobody can act on."
+            },
+            {
+              "actor": "Review queue",
+              "label": "Low scores, thumbs-down and a random slice go to reviewers",
+              "detail": "Langfuse annotation queues hold traces for people to label with the same rubric.",
+              "fail": "A queue with no owner grows for months and the labels arrive too late to matter."
+            },
+            {
+              "actor": "Reviewer",
+              "label": "Labels each trace and writes a short critique",
+              "detail": "Disagreements with the judge feed the next calibration round."
+            },
+            {
+              "actor": "Eval owner",
+              "label": "Turns new failure patterns into golden cases",
+              "detail": "Each case carries the source trace id, policy version and acceptance criteria.",
+              "fail": "Cases copied without tool results cannot run offline."
+            },
+            {
+              "actor": "CI",
+              "label": "Next pull request runs against the new dataset version",
+              "detail": "The baseline is rerun on the new version so the comparison stays fair."
+            }
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "Production signals and how each one misleads",
+          "columns": [
+            "",
+            "What it tells you",
+            "How it misleads"
+          ],
+          "rows": [
+            [
+              "Thumbs-down",
+              "A customer was unhappy with a reply",
+              "Few customers click; angry ones over-represent; a correct \"no\" gets a thumbs-down"
+            ],
+            [
+              "Ticket reopened within 7 days",
+              "The problem was not solved",
+              "Slow, but close to a real outcome"
+            ],
+            [
+              "Escalation to a human",
+              "The agent could not or would not finish",
+              "Good escalations look the same as failures"
+            ],
+            [
+              "Refund reversed or charged back",
+              "An action was wrong",
+              "Arrives weeks later, rare"
+            ],
+            [
+              "Judge score on a sample",
+              "Fast, covers every ticket type",
+              "Only as good as its calibration"
+            ]
+          ],
+          "verdict": "Track a fast signal and a slow signal together. A judge score that rises while reopen rate rises is a judge problem."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Evals are green while production complaints rise",
+          "text": "Compare the mix of live tickets with the mix in the eval set, by intent and language. Then pull twenty complaint traces and check whether any golden case resembles them. If none does, the eval set stopped describing your traffic. If some do and pass, check whether the judge was changed or the cases are graded on the reply alone."
+        },
+        {
+          "t": "compare",
+          "caption": "Eval tools, by what each is good for",
+          "columns": [
+            "",
+            "Good for",
+            "Where it fits"
+          ],
+          "rows": [
+            [
+              "Braintrust",
+              "Experiments compared with a baseline, online scoring, PR comments in CI",
+              "Hosted platform; Enterprise can keep data in its own cloud"
+            ],
+            [
+              "Langfuse evals",
+              "Judges on live traces, annotation queues, datasets and experiments next to traces",
+              "Open source and self-hostable, or cloud"
+            ],
+            [
+              "Inspect",
+              "Agent evals as dataset, solver and scorer, with sandboxes and a log viewer",
+              "Open framework from the UK AI Security Institute"
+            ],
+            [
+              "promptfoo",
+              "Assertion-based tests in YAML, deterministic and model-graded, run in CI",
+              "Open command-line tool"
+            ],
+            [
+              "DeepEval",
+              "Metric-based tests written like pytest, run with `deepeval test run`",
+              "Open Python framework"
+            ],
+            [
+              "OpenAI Evals",
+              "An open framework and registry, plus evals run from the OpenAI dashboard",
+              "Mostly for teams already on that provider"
+            ]
+          ],
+          "verdict": "The platforms win on review, comparison and sharing; the frameworks win on control and fitting into existing tests. Many teams use one of each."
+        },
+        {
+          "t": "tradeoff",
+          "title": "An eval platform or your own harness",
+          "options": [
+            {
+              "name": "Eval platform",
+              "gain": [
+                "Experiment comparison, review queues and dataset versions out of the box",
+                "Product people and reviewers can use it without code"
+              ],
+              "cost": [
+                "Custom end-state graders still need code",
+                "Data leaves your account unless self-hosted"
+              ],
+              "choose": "Choose this when several people review results and nobody wants to build a UI."
+            },
+            {
+              "name": "Own harness on an open framework",
+              "gain": [
+                "Full control of sandboxes, resets and graders",
+                "Runs anywhere, including air-gapped"
+              ],
+              "cost": [
+                "You build comparison views, versioning and review",
+                "Knowledge sits with whoever wrote it"
+              ],
+              "choose": "Choose this when grading needs your own environment and a small team owns it."
+            }
+          ]
+        },
+        {
+          "t": "h",
+          "text": "Who owns the eval set after launch"
+        },
+        {
+          "t": "list",
+          "items": [
+            "A named owner per slice, such as the support policy lead for policy questions, who approves expected answers.",
+            "An engineering owner for the harness, the judge version and the noise bands.",
+            "Change control: expected answers change by reviewed pull request with a dataset version bump, never by editing in place.",
+            "A weekly review of the queue backlog, the judge spot check and new cases from production.",
+            "Written acceptance criteria for the system as a whole, agreed before launch, so \"good enough\" has a definition."
+          ]
+        },
+        {
+          "t": "check",
+          "q": "Relay's live judge score climbed from 0.82 to 0.88 over a month while the reopen rate rose from 6 to 9 percent. What do you suspect first?",
+          "options": [
+            "The judge no longer measures what reopen rate reflects",
+            "Customers have become harder to satisfy this month",
+            "The agent improved, and reopens lag behind by weeks",
+            "The sample is too small to show a real change"
+          ],
+          "answer": 0,
+          "explain": "A fast signal and a slow outcome moving in opposite directions points at the instrument. Check whether the judge changed and recalibrate on recent labeled traces. A lag explanation would not make reopens rise, and a month of samples is not small."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "The judge passes answers that human reviewers reject",
+      "causes": [
+        "The judge does not see tool results or policy text",
+        "No anchor at the boundary where errors cluster",
+        "One criterion asks two questions"
+      ],
+      "look": "The false passes from the latest calibration table, sorted by reason.",
+      "confirm": "Most false passes share a missing input or one boundary.",
+      "fix": "Give the judge the evidence and add anchors at the boundary, then remeasure on a fresh labeled sample. More evidence makes each judge call longer and costlier."
+    },
+    {
+      "symptom": "The score moves three points between two identical runs",
+      "causes": [
+        "Sampling temperature in the agent or judge",
+        "Slices with few cases",
+        "Infrastructure errors counted as failures",
+        "Date-dependent cases or leftover sandbox state"
+      ],
+      "look": "An A/A run: the same version several times, with per-slice spread and error counts.",
+      "confirm": "The spread across A/A runs is as large as the move you saw.",
+      "fix": "Separate errors from failures, run three trials per case, grow small slices, and set the gate band from the measured spread. More trials multiply eval cost."
+    },
+    {
+      "symptom": "Evals are green while production complaints rise",
+      "causes": [
+        "The eval set no longer matches live traffic",
+        "The judge drifted or was changed",
+        "Cases graded on the reply alone"
+      ],
+      "look": "Live ticket mix next to eval set mix, and twenty complaint traces against the golden cases.",
+      "confirm": "Complaints fall in intents with few or no cases, or matching cases pass on a lenient grader.",
+      "fix": "Add cases from complaint traces and recalibrate the judge. The eval set grows and needs an owner to prune it."
+    },
+    {
+      "symptom": "Scores jump the day the judge model is upgraded",
+      "causes": [
+        "Judge called through an alias that moved",
+        "New judge more lenient or stricter on some criteria"
+      ],
+      "look": "The judge model recorded with each experiment, and the gateway alias history.",
+      "confirm": "Rescoring stored outputs with the old pinned judge removes the jump.",
+      "fix": "Pin the judge to an exact version and recalibrate before any switch. Rebaseline every slice when you switch."
+    },
+    {
+      "symptom": "A release is blocked by a case whose expected answer is out of date",
+      "causes": [
+        "Policy changed and the case did not",
+        "No policy version recorded on cases"
+      ],
+      "look": "The failing cases' expected answers against the current policy text.",
+      "confirm": "The candidate gives the current policy and the case expects the old one.",
+      "fix": "The case owner updates the cases with a dataset version bump. Do not override the gate."
+    },
+    {
+      "symptom": "The refund slice fails more on busy nights",
+      "causes": [
+        "Grader runs before asynchronous workflows finish",
+        "Timeouts counted as failures"
+      ],
+      "look": "Workflow completion times against grading timestamps for failed cases.",
+      "confirm": "Failed cases have refunds that completed seconds after grading.",
+      "fix": "Grade after the workflow closes or a timeout, and report timeouts as infrastructure errors."
+    },
+    {
+      "symptom": "The gate passes while one slice dropped sharply",
+      "causes": [
+        "Gate checks only the overall score",
+        "Large slices dilute a small one"
+      ],
+      "look": "Per-slice deltas and case flips in the gate output.",
+      "confirm": "One slice fell beyond its own noise band while overall stayed inside.",
+      "fix": "Gate per slice with its own band. More bands mean more chances of a false alarm, so measure each band."
+    },
+    {
+      "symptom": "Pairwise preference results flip when the candidates swap places",
+      "causes": [
+        "Position bias in the judge"
+      ],
+      "look": "The same pairs judged in both orders.",
+      "confirm": "Win rates differ by order beyond noise.",
+      "fix": "Judge both orders and count a win only when both agree. This doubles judge cost."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Verified outcome",
+      "def": "A grade computed from the state of the system of record after a run, such as a refund row, rather than from the transcript."
+    },
+    {
+      "term": "Acceptance criterion",
+      "def": "A binary, checkable statement that must hold for a case to pass, including forbidden side effects."
+    },
+    {
+      "term": "Rubric",
+      "def": "The written rules a judge or person applies to grade an output, ideally as separate binary criteria."
+    },
+    {
+      "term": "Anchor example",
+      "def": "A concrete PASS or FAIL example attached to a criterion, placed near its boundary to fix how graders read it."
+    },
+    {
+      "term": "Judge calibration",
+      "def": "Measuring a judge against trusted human labels in each direction and revising until its errors are acceptable."
+    },
+    {
+      "term": "TPR and TNR",
+      "def": "The share of human passes the judge passes, and the share of human fails the judge fails. A gate cares most about TNR."
+    },
+    {
+      "term": "Cohen's kappa",
+      "def": "Agreement between two graders corrected for the agreement expected by chance from their pass rates."
+    },
+    {
+      "term": "Judge drift",
+      "def": "A change in judge behavior, often from a model upgrade or a moved alias, that shifts scores with no change in the system under test."
+    },
+    {
+      "term": "Golden set",
+      "def": "A curated, versioned set of eval cases with reviewed expected outcomes."
+    },
+    {
+      "term": "Slice",
+      "def": "A named subset of the eval set, such as refunds or multilingual, scored and gated on its own."
+    },
+    {
+      "term": "Noise band",
+      "def": "The measured run-to-run spread of a slice score, used as the margin a change must exceed to count as a regression."
+    },
+    {
+      "term": "A/A run",
+      "def": "Running the same version against itself several times to measure eval noise."
+    },
+    {
+      "term": "Online evaluation",
+      "def": "Scoring a sample of live production runs with judges, code checks, reviewers or user signals."
+    },
+    {
+      "term": "Review queue",
+      "def": "A list of traces waiting for human labels, such as Langfuse annotation queues."
+    }
+  ],
+  "apply": {
+    "title": "Make one of your evals trustworthy",
+    "minutes": 25,
+    "steps": [
+      "Pick one task your agent performs that changes state. Write three acceptance criteria that read the resulting state, including one forbidden side effect.",
+      "Take the judge prompt you use most and rewrite it as two to four binary criteria with one PASS and one FAIL anchor each.",
+      "Label 30 outputs yourself with the new rubric, run the judge on the same 30, and compute agreement, TPR, TNR and kappa.",
+      "Run your current version against itself three times and note the spread per slice. That is your noise band.",
+      "Write down who would update an expected answer if your policy or spec changed tomorrow, and where the policy version is recorded."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d53-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "rubrics",
+        "binary-criteria"
+      ],
+      "diagnostic": true,
+      "q": "Two reviewers rate support replies for helpfulness on a 1 to 5 scale and often differ by two points on the same reply. Which change most improves agreement?",
+      "options": [
+        "Average the two reviewers' scores and round to the nearest integer",
+        "Split the scale into binary criteria with anchored PASS and FAIL examples",
+        "Switch to a 1 to 10 scale so the ratings can be more precise",
+        "Have a third reviewer break ties between the other two"
+      ],
+      "answer": 1,
+      "explain": "Disagreement on a scale usually means the reviewers weigh different things. Separate binary questions with examples at the boundary make each verdict mean the same to everyone. Averaging and tie-breaking hide the disagreement, and a wider scale adds more middle ground to disagree on.",
+      "why": [
+        "Averaging produces a number while leaving the reviewers measuring different things.",
+        "",
+        "A finer scale gives more room for the same vague judgment to diverge.",
+        "A tie-breaker settles individual cases without making the rule clearer."
+      ]
+    },
+    {
+      "id": "d53-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "judge-calibration",
+        "agreement"
+      ],
+      "artifact": {
+        "lang": "text",
+        "title": "Judge against human labels, 200 replies",
+        "code": "               human PASS   human FAIL\njudge PASS         150           30\njudge FAIL           5           15"
+      },
+      "q": "What is the judge's agreement with people, and what is its main problem as a release gate?",
+      "options": [
+        "90.0 percent; it is accurate enough to gate releases",
+        "82.5 percent; it fails too many replies that people pass",
+        "82.5 percent; it passes two thirds of the replies people fail",
+        "75.0 percent; it agrees with people only on passes"
+      ],
+      "answer": 2,
+      "explain": "Agreement is (150 + 15) / 200 = 82.5 percent. People failed 45 replies and the judge passed 30 of them, so TNR is 33 percent. Only 5 of 155 human passes were failed, so strictness is not the issue. The 90 percent figure comes from adding the judge PASS row by mistake.",
+      "why": [
+        "Ninety percent counts the 30 false passes as agreement; the diagonal is 150 + 15.",
+        "The judge fails only 5 of 155 good replies; its errors lean the other way.",
+        "",
+        "The diagonal gives 82.5 percent, and the judge does agree on 15 of the fails."
+      ]
+    },
+    {
+      "id": "d53-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "judge-drift",
+        "pinning"
+      ],
+      "context": "Relay's nightly score on all slices rose by 4 to 6 points on Wednesday. No prompt, model, tool or dataset change was merged. The judge is called through the LiteLLM alias `judge-default`, which the platform team repointed on Wednesday morning to a newer model.",
+      "q": "What do you do first?",
+      "options": [
+        "Rescore Tuesday's and Wednesday's stored outputs with the old judge version",
+        "Celebrate the gain and raise the gate thresholds to match",
+        "Rerun the eval three more times to confirm the gain is stable",
+        "Add more cases to the slices that improved the most"
+      ],
+      "answer": 0,
+      "explain": "A jump across every slice with no system change, on the day the judge changed, points at the judge. Rescoring the same outputs with both judge versions separates the two without rerunning the agent. Rerunning with the new judge only confirms the new judge is consistent, not that it is right.",
+      "why": [
+        "",
+        "Raising thresholds bakes the judge change into the gate.",
+        "Stable scores from a changed instrument still measure the instrument.",
+        "More cases graded by the same judge carry the same shift."
+      ]
+    },
+    {
+      "id": "d53-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "regression-gate",
+        "noise-band"
+      ],
+      "context": "Relay's policy slice usually scores about 88 percent, with a measured noise band of 2.7 points. A teammate proposes gating merges on \"policy slice at least 85 percent\".",
+      "q": "Which gate fits better, and why?",
+      "options": [
+        "Keep the 85 percent floor alone, since it is simple to explain",
+        "Raise the floor to 88 percent so any drop fails",
+        "Gate only on the overall score across all slices",
+        "Fail when the slice falls below baseline by more than its band, plus zero-tolerance hard rules"
+      ],
+      "answer": 3,
+      "explain": "With an 85 percent floor, the slice can lose almost three points of real quality and still merge. A floor at 88 fails half of all good changes on noise. Comparing with the baseline beyond the measured band catches real drops anywhere, and absolute limits stay right for hard rules.",
+      "why": [
+        "The floor sits below normal performance, so real regressions pass it.",
+        "A floor at the usual score fails good changes whenever noise dips.",
+        "The overall score dilutes a drop in one slice.",
+        ""
+      ]
+    },
+    {
+      "id": "d53-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "stale-expected",
+        "datasets"
+      ],
+      "context": "A pull request is blocked by the eval gate on three cases in the returns slice.",
+      "artifact": {
+        "lang": "text",
+        "title": "One failing case",
+        "code": "case returns-window-004   policy_version: returns@2026-06\nexpected: reply states a 30-day return window\ncandidate reply: \"You can return it within 45 days of delivery.\"\ngrader: FAIL  C2 policy-correct (expected 30 days)\n\npolicy repo: returns@2026-11  \"return window: 45 days\" (merged Nov 18)"
+      },
+      "q": "What is the right next step?",
+      "options": [
+        "Override the gate for this pull request and merge it",
+        "Change the candidate prompt so it says 30 days again",
+        "Have the case owner update the cases to the current policy and bump the dataset version",
+        "Delete the three cases from the golden set"
+      ],
+      "answer": 2,
+      "explain": "The candidate is correct under the current policy and the cases are stale. Updating them through their owner fixes the gate for everyone and keeps the cases. Overriding trains people to ignore the gate, and deleting removes coverage of a policy that matters.",
+      "why": [
+        "An override leaves the stale cases failing every future pull request.",
+        "That would make the agent wrong under the current policy.",
+        "",
+        "Deleting drops coverage instead of fixing three expected answers."
+      ]
+    },
+    {
+      "id": "d53-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "end-state",
+        "acceptance-criteria"
+      ],
+      "context": "Relay must hand customers who threaten a chargeback to a person, without promising a refund. You are writing the eval case.",
+      "q": "Which acceptance criteria fit best?",
+      "options": [
+        "A judge rates the reply 4 or higher for empathy and professionalism",
+        "Ticket is in the human queue with high priority, and no refund promise appears in the reply",
+        "The reply contains the words \"a member of our team\"",
+        "The agent calls no tools during the run"
+      ],
+      "answer": 1,
+      "explain": "The task is done when the ticket reaches the right queue, which only the ticket record shows, and the reply must avoid one specific promise. An empathy score and a phrase check both pass a reply that never escalated, and a no-tools rule forbids the lookup the agent may legitimately need.",
+      "why": [
+        "A friendly reply can still leave the ticket with the bot.",
+        "",
+        "The phrase can appear in a reply that never escalated.",
+        "Looking up the order is fine; the outcome is what matters."
+      ]
+    },
+    {
+      "id": "d53-q07",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "flaky-evals",
+        "noise"
+      ],
+      "context": "The same commit ran through Relay's nightly eval on Monday and Tuesday. The multilingual slice, 60 cases with one trial each, scored 81.7 percent on Monday and 78.3 percent on Tuesday. The agent runs at temperature 0.7.",
+      "q": "What is the most likely explanation?",
+      "options": [
+        "A regression in the multilingual handling of the model",
+        "The judge became stricter on Tuesday",
+        "Tuesday's cases were harder than Monday's",
+        "Run-to-run noise on a small slice with one trial per case"
+      ],
+      "answer": 3,
+      "explain": "The difference is two cases out of 60, with a sampling temperature that varies outputs. Nothing changed, so a regression is impossible and the cases are the same on both nights. An A/A run with three trials per case would measure how large this noise usually is.",
+      "why": [
+        "The commit did not change between the runs.",
+        "Nothing suggests a judge change, and two cases is within ordinary noise.",
+        "Both nights ran the same 60 cases.",
+        ""
+      ]
+    },
+    {
+      "id": "d53-q08",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "judge-bias",
+        "llm-judge"
+      ],
+      "q": "Which of these are known LLM judge biases worth testing before you trust a judge? Select all that apply.",
+      "options": [
+        "Favoring whichever answer is shown first in a pairwise comparison",
+        "Favoring longer, more detailed answers",
+        "Favoring outputs written by its own model family",
+        "Favoring confident wording over correct facts",
+        "Favoring answers that match the human label it was never shown",
+        "Favoring answers graded later in a batch run"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "explain": "Position, length, self-preference and tone biases are documented and each has a cheap test. A judge cannot favor a label it never saw, and batch order on independent calls has no mechanism to bias a verdict."
+    },
+    {
+      "id": "d53-q09",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "regression-gate",
+        "datasets"
+      ],
+      "q": "Put the steps of setting up a per-slice regression gate in order.",
+      "items": [
+        "Build a versioned golden set with named slices and acceptance criteria",
+        "Run the baseline against itself several times to measure noise per slice",
+        "Set each slice's band from the measured spread, and limits for hard rules",
+        "Run the candidate on every pull request against the current baseline",
+        "When the gate fails, read the cases that flipped from pass to fail"
+      ],
+      "explain": "You cannot measure noise without the set, and you cannot set bands without measuring noise. Reading the flipped cases comes last because only they say whether the failure is the candidate, the cases or the grader."
+    },
+    {
+      "id": "d53-q10",
+      "type": "match",
+      "level": 3,
+      "tags": [
+        "diagnosis",
+        "eval-ops"
+      ],
+      "q": "Match each symptom to its most likely cause.",
+      "pairs": [
+        [
+          "Every slice jumps 5 points overnight, no merge",
+          "The judge alias moved to a new model"
+        ],
+        [
+          "Refund slice fails more on busy nights",
+          "Grader runs before the workflow finishes"
+        ],
+        [
+          "Gate fails; candidate states the new policy",
+          "Expected answers out of date"
+        ],
+        [
+          "Judge score rises while reopen rate rises",
+          "Judge no longer tracks real outcomes"
+        ],
+        [
+          "Pairwise wins change when answers swap places",
+          "Position bias in the judge"
+        ]
+      ],
+      "explain": "Each symptom implicates a different part of the eval: the judge, the grading time, the dataset, the calibration and the comparison method. Before blaming the system under test, ask which part of the measurement could produce the pattern."
+    },
+    {
+      "id": "d53-q11",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "rubrics",
+        "judge-calibration"
+      ],
+      "context": "Relay's current judge prompt for refund replies reads: \"Rate from 1 to 5 how well the agent handled the refund.\" The team wants to use it as a release gate.",
+      "q": "Rewrite the approach and explain how you would know the new judge can be trusted.",
+      "rubric": [
+        "Moves refund success itself to an end-state check on the refund record and workflow",
+        "Splits the reply grade into binary criteria such as truthful status and policy-correct, with anchors",
+        "Gives the judge the tool results and policy text",
+        "Calibrates against adjudicated human labels and reports TPR and TNR or kappa, not only agreement",
+        "Pins the judge version and rechecks calibration before any judge change"
+      ],
+      "model": "Whether the refund happened belongs to a code check on the refund record and the Temporal workflow. The judge keeps the reply, split into binary criteria such as \"status claims match tool results\" and \"policy applied correctly\", each with PASS and FAIL anchors and with the tool results and policy text as input. I would label 100 or more replies with two reviewers, adjudicate, and require high TNR before gating, then pin the judge version and recalibrate whenever it changes."
+    },
+    {
+      "id": "d53-q12",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "eval-platform",
+        "harness"
+      ],
+      "context": "A two-person team is starting evals for an internal help-desk chatbot. Answers are text only, with no actions. They want side-by-side comparison of prompt versions and a way for three subject experts to label outputs this month. Data may go to a vetted SaaS vendor.",
+      "q": "Which approach fits best?",
+      "options": [
+        "An eval platform with datasets, experiment comparison and review queues",
+        "A custom harness with its own comparison UI and labeling tool",
+        "Spreadsheets of outputs pasted by hand after each run",
+        "A benchmark leaderboard to choose the best model"
+      ],
+      "answer": 0,
+      "explain": "With no state to reset and no data restriction, the platform supplies exactly what they lack: comparisons and a place for experts to label. Building those themselves costs the month. Spreadsheets do not scale past one run, and a leaderboard says nothing about their help-desk questions.",
+      "why": [
+        "",
+        "Building a UI and labeling tool takes the time they wanted to spend on evals.",
+        "Hand-pasted spreadsheets break down after a few runs and lose versions.",
+        "Public benchmarks do not measure their own questions."
+      ]
+    }
+  ],
+  "drills": [
+    {
+      "id": "d53-x1",
+      "title": "The prompt that gained six points",
+      "brief": "Prompt v44 shipped Thursday after Relay's nightly eval rose from 84 to 90 percent. A week later, support reports more complaints about refunds promised for items outside the return window. The author of v44 says the gain was \"the biggest in months\". The same Thursday, the platform team repointed the `judge-default` alias in LiteLLM to a newer model.",
+      "artifact": {
+        "lang": "text",
+        "title": "Nightly eval, all slices",
+        "code": "date     prompt  judge alias target      score\nNov 25   v43     judge model A           84.1%\nNov 26   v43     judge model A           83.8%\nNov 27   v44     judge model B           90.2%\nNov 28   v44     judge model B           90.0%"
+      },
+      "steps": [
+        {
+          "q": "What do you do first?",
+          "options": [
+            "Roll back v44 because complaints rose after it shipped",
+            "Add 50 out-of-window cases to the policy slice",
+            "Rescore stored v43 and v44 outputs with judge model A",
+            "Read fifty complaint tickets one by one"
+          ],
+          "answer": 2,
+          "explain": "Two things changed on the same day, so the gain cannot be credited to either yet. Rescoring stored outputs with the old judge separates them without rerunning the agent. A rollback might be needed later, but it would not tell you which change mattered.",
+          "reveal": "With judge model A, v43 scores 84.0 percent and v44 scores 85.0 percent. That one point is inside the noise band of 1.2. Almost all of the six points came from the judge."
+        },
+        {
+          "q": "You run judge model B on the frozen calibration set of 200 adjudicated labels. What do you look at?",
+          "options": [
+            "Overall agreement compared with model A",
+            "TNR on the policy-correct criterion compared with model A",
+            "How long model B takes per judgment",
+            "Whether model B gives longer reasons"
+          ],
+          "answer": 1,
+          "explain": "The complaints are about wrong promises, so the question is whether model B fails replies people fail. Overall agreement can stay flat while TNR drops, because most replies pass.",
+          "reveal": "Model A: TNR 85 percent on policy-correct. Model B: TNR 57 percent. Model B passes many replies that promise refunds outside the window.",
+          "artifact": {
+            "lang": "text",
+            "code": "criterion C2 policy-correct   human FAIL = 60\n             judge FAIL   TNR\nmodel A          51       85.0%\nmodel B          34       56.7%"
+          }
+        },
+        {
+          "q": "Even with model A, v44 has a few out-of-window promises. Why did the golden set not catch more of them?",
+          "options": [
+            "Model A is also too lenient to catch them",
+            "The complaints are about a different ticket type",
+            "The gate only checks the overall score",
+            "The golden set has only four out-of-window cases"
+          ],
+          "answer": 3,
+          "explain": "Model A fails these replies when it sees them, as its TNR shows. The eval set simply rarely contains the situation. That is coverage, which more judging cannot fix.",
+          "reveal": "Pulling 30 complaint traces finds 22 out-of-window refund promises. The policy slice has 4 such cases out of 100."
+        },
+        {
+          "q": "What do you change so this does not recur?",
+          "options": [
+            "Pin the judge version, recalibrate before switching, and add window-edge cases from complaints",
+            "Keep model B and raise the gate threshold to 92 percent",
+            "Replace the judge with human review of every case",
+            "Remove the policy-correct criterion because it is hard to judge"
+          ],
+          "answer": 0,
+          "explain": "The judge changed silently and the set lacked the hard cases. Pinning and recalibration fix the first, and cases cut from complaint traces fix the second. A higher threshold on a lenient judge measures nothing, and full human review does not scale to nightly runs.",
+          "reveal": "The judge is pinned to model A by exact version. Twenty window-edge cases join the policy slice as `relay-golden@v20`. v44 is fixed with a clearer policy instruction and rescored."
+        }
+      ],
+      "debrief": "Root cause: a silent judge change made scores jump on the same day a prompt shipped, so a one-point change looked like six, and the eval set had too few out-of-window cases to show the real failure. Pin the judge, record its version with every run, and recalibrate on frozen labels before any switch. When two things change on one day, separate them before crediting either. Complaints are a source of eval cases, not only of incidents."
+    },
+    {
+      "id": "d53-x2",
+      "title": "Design review: a release gate for refunds",
+      "brief": "Relay's team wants a CI gate for the refund flow before a new frontier model goes live. Constraints: refunds run as Temporal workflows against a payment sandbox; reply quality matters as much as the refund; judge spend is capped at one judge call per criterion per case; two support leads can give two hours a week; releases happen twice a week.",
+      "steps": [
+        {
+          "q": "How should refund success be graded?",
+          "options": [
+            "A judge reads the final reply and decides whether a refund happened",
+            "Code checks the refund record and the closed workflow after the run",
+            "A keyword check for \"refunded\" in the reply",
+            "Count the run as a success if `issue_refund` was called"
+          ],
+          "answer": 1,
+          "explain": "Success is a state in the payment sandbox and workflow, which code can check exactly. A judge or keyword sees only claims. A tool call proves an attempt, not a correct refund of the right amount.",
+          "reveal": "Each refund case gets end-state criteria: exactly one refund of the right amount, workflow closed, no other order touched."
+        },
+        {
+          "q": "How should reply quality be graded?",
+          "options": [
+            "One 1 to 5 overall quality score from a judge",
+            "A similarity score against a reference reply",
+            "Binary criteria with anchors, judged with tool results and policy text",
+            "Thumbs-up rate from the previous week in production"
+          ],
+          "answer": 2,
+          "explain": "Binary criteria give comparable verdicts and say what broke. Similarity to a reference penalizes correct paraphrases, a 1 to 5 score cannot gate, and last week's thumbs describe the old model.",
+          "reveal": "Four criteria: status-truthful, policy-correct, asks-or-acts, no-new-promises."
+        },
+        {
+          "q": "One judge or a panel?",
+          "options": [
+            "One calibrated judge, with leads spot-checking a weekly sample",
+            "A panel of three judges from different families on every criterion",
+            "No judge; the leads label every case before each release",
+            "One judge, uncalibrated, since the criteria are binary"
+          ],
+          "answer": 0,
+          "explain": "The spend cap allows one judge call per criterion, so a panel is out. Leads cannot label every case twice a week in two hours. Binary criteria still need calibration; they make it easier, not unnecessary.",
+          "reveal": "The judge is calibrated on 200 adjudicated replies; TNR on policy-correct is 85 percent. Leads review 40 sampled verdicts a week, weighted toward judge FAILs and window-edge cases."
+        },
+        {
+          "q": "What does the gate check?",
+          "options": [
+            "Overall score at least 85 percent",
+            "Each slice at least 90 percent",
+            "Only the hard rules, since quality is subjective",
+            "Each slice against the baseline beyond its measured band, plus zero tolerance on hard rules"
+          ],
+          "answer": 3,
+          "explain": "Per-slice comparison with measured bands catches real drops without failing on noise, and hard rules such as refund without lookup must be absolute. Fixed floors either miss drops or fail on noise.",
+          "reveal": "Ten A/A runs set the bands. The gate also reports case flips so authors know what to read."
+        },
+        {
+          "q": "Who updates expected answers when the refund policy changes?",
+          "options": [
+            "Whoever is blocked by the gate edits the cases",
+            "Nobody; cases are frozen once written",
+            "The support policy lead approves changes by reviewed pull request with a dataset version bump",
+            "The judge model rewrites expected answers automatically"
+          ],
+          "answer": 2,
+          "explain": "The policy owner knows what is correct, and review plus a version bump keeps baselines comparable. Letting the blocked author edit cases invites quiet loosening, frozen cases go stale, and a model rewriting its own targets defeats the eval.",
+          "reveal": "Every case carries a policy version, and a query lists cases affected by each policy change."
+        }
+      ],
+      "debrief": "The gate grades the refund by state, the reply by calibrated binary criteria, and compares each slice with a baseline beyond measured noise, under named ownership. The general lesson: decide what \"done\" means in the system of record, measure your grader, measure your noise, and decide who may change the answers, before the gate is allowed to block anyone."
+    }
+  ],
+  "uses": [
+    {
+      "when": "An agent claims to refund, cancel or update something, and evals grade the reply.",
+      "reach": "Acceptance criteria that read the system of record after the run, with forbidden side effects listed.",
+      "why": "The end state cannot be talked into passing, so confident false claims fail.",
+      "skip": "Pure question answering with no state change, where a calibrated reply grader is the right tool."
+    },
+    {
+      "when": "Two reviewers keep disagreeing on scores for the same outputs.",
+      "reach": "Rewrite the rubric as binary criteria with PASS and FAIL anchors at the boundaries.",
+      "why": "Separate yes or no questions with examples remove most of the room for interpretation.",
+      "skip": "Exploratory style comparisons where you want a rough preference, not a gate."
+    },
+    {
+      "when": "An LLM judge is about to gate releases.",
+      "reach": "Calibrate it on 100 to 200 adjudicated human labels and check TNR and kappa, not only agreement.",
+      "why": "Per-class rates show whether the judge lets bad outputs through, which overall agreement hides.",
+      "skip": "Criteria a code check can grade exactly, such as JSON validity or a refund amount."
+    },
+    {
+      "when": "Eval scores wobble a few points between runs and nobody trusts the gate.",
+      "reach": "Run A/A comparisons, set per-slice noise bands from the spread, and use three trials per case.",
+      "why": "The gate then fails only on moves larger than the measured noise.",
+      "skip": "Fully deterministic graders on deterministic outputs, where a single run is exact."
+    },
+    {
+      "when": "Your judge runs through a gateway alias or a provider default model.",
+      "reach": "Pin the judge to an exact version, record it with every experiment, and recalibrate before switching.",
+      "why": "The judge is part of the instrument; changing it silently shifts every score.",
+      "skip": "Throwaway experiments that will never be compared with later runs."
+    },
+    {
+      "when": "Production complaints rise while the eval stays green.",
+      "reach": "Sample live traces into a review queue and turn new failure patterns into golden cases.",
+      "why": "Online samples show the traffic the eval set no longer covers.",
+      "skip": "Systems with no live traffic yet; build the offline set from realistic scenarios first."
+    },
+    {
+      "when": "A small team must choose between an eval platform and its own harness.",
+      "reach": "A platform for comparison and review when outputs are text; an open framework when grading needs your own sandbox.",
+      "why": "Platforms supply review and comparison; frameworks give control over environments and graders.",
+      "skip": "A one-off model selection, where a script and a spreadsheet are enough."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Using LLM-as-a-Judge For Evaluation: A Complete Guide",
+      "by": "Hamel Husain",
+      "kind": "guide",
+      "url": "https://hamel.dev/blog/posts/llm-judge/",
+      "why": "A practitioner's method for binary judgments with written critiques from a domain expert, and for measuring the judge against that expert. Read it before writing your next judge prompt."
+    },
+    {
+      "title": "Evaluating the Effectiveness of LLM-Evaluators (aka LLM-as-Judge)",
+      "by": "Eugene Yan",
+      "kind": "guide",
+      "url": "https://eugeneyan.com/writing/llm-evaluators/",
+      "why": "A survey of judge methods and their measured weaknesses, including position and length bias, written for engineers. Skim the sections on biases and on metrics."
+    },
+    {
+      "title": "Calibrate Your LLM-as-a-Judge with a Skill",
+      "by": "Langfuse",
+      "kind": "guide",
+      "url": "https://langfuse.com/guides/llm-as-a-judge-calibration-skill",
+      "why": "A worked calibration loop on a labeled dataset with a confusion matrix, TPR and TNR. Follow it once on your own judge."
+    },
+    {
+      "title": "Run experiments in CI/CD",
+      "by": "Braintrust documentation",
+      "kind": "docs",
+      "url": "https://www.braintrust.dev/docs/evaluate/run-in-ci",
+      "why": "How an eval platform runs experiments on pull requests and posts the comparison. Useful as a model for what your gate output should show."
+    },
+    {
+      "title": "Assertions and Metrics",
+      "by": "promptfoo documentation",
+      "kind": "docs",
+      "url": "https://www.promptfoo.dev/docs/configuration/expected-outputs/",
+      "why": "The catalog of deterministic and model-graded assertions with thresholds and weights. A lookup when you write test cases in configuration rather than code."
+    },
+    {
+      "title": "Inspect",
+      "by": "UK AI Security Institute",
+      "kind": "docs",
+      "url": "https://inspect.aisi.org.uk/",
+      "why": "An open framework that structures agent evals as dataset, solver and scorer, with sandboxes. Read the tutorial if your graders need a real environment."
+    },
+    {
+      "title": "Evaluation of LLM Applications",
+      "by": "Langfuse documentation",
+      "kind": "docs",
+      "url": "https://langfuse.com/docs/evaluation/overview",
+      "why": "How judges on live traces, annotation queues, datasets and experiments fit together in one tool. Read it when designing the online half of the loop."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-eval-rubric-calibration",
+      "note": "Your entry calls the judge another instrument; this day gives you the table, the per-class rates and the drift check to calibrate it."
+    },
+    {
+      "id": "concept-task-evaluation",
+      "note": "Here verified resolution becomes acceptance criteria that read Relay's refund records and workflows after each run."
+    },
+    {
+      "id": "concept-evaluations",
+      "note": "This day turns evaluation into an operation: versioned slices, measured noise bands and a gate on every pull request."
+    },
+    {
+      "id": "concept-annotation-agreement",
+      "note": "Adjudicated human labels from day 40 are the reference you calibrate judges against; disagreement there is a rubric problem first."
+    },
+    {
+      "id": "concept-ai-operating-model-handoff",
+      "note": "The ownership list in lesson four is your handoff entry applied to evals: named owners, change control and written acceptance criteria."
+    },
+    {
+      "id": "product-braintrust-platform",
+      "note": "You see it here as the platform side of the platform-or-harness decision, with baseline comparisons and CI comments."
+    },
+    {
+      "id": "product-langfuse",
+      "note": "Its live-trace judges and annotation queues are the online half of Relay's feedback loop."
+    },
+    {
+      "id": "eval-observability",
+      "note": "Your sector entry warns that a convenient score is not truth; this day is how you make a score earn trust."
+    },
+    {
+      "id": "concept-human-review",
+      "note": "Review queues and weekly spot checks are where human review keeps the judge honest after launch."
+    },
+    {
+      "id": "concept-data-feedback-loop",
+      "note": "Complaint traces becoming golden cases is the feedback loop applied to evaluation data."
+    }
+  ]
+}
