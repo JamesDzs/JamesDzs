@@ -540,8 +540,8 @@
             ],
             [
               "OpenAI Evals",
-              "An open framework and registry, plus evals run from the OpenAI dashboard",
-              "Mostly for teams already on that provider"
+              "An open-source framework and registry of example evals; the hosted Evals API and dashboard shut down on November 30, 2026",
+              "A source of example evals; check the repository is maintained before building on it"
             ]
           ],
           "verdict": "The platforms win on review, comparison and sharing; the frameworks win on control and fitting into existing tests. Many teams use one of each."
@@ -1260,7 +1260,7 @@
       "why": "A survey of judge methods and their measured weaknesses, including position and length bias, written for engineers. Skim the sections on biases and on metrics."
     },
     {
-      "title": "Calibrate Your LLM-as-a-Judge with a Skill",
+      "title": "How to calibrate your LLM-as-a-judge with the Langfuse skill",
       "by": "Langfuse",
       "kind": "guide",
       "url": "https://langfuse.com/guides/llm-as-a-judge-calibration-skill",
@@ -1270,8 +1270,8 @@
       "title": "Run experiments in CI/CD",
       "by": "Braintrust documentation",
       "kind": "docs",
-      "url": "https://www.braintrust.dev/docs/evaluate/run-in-ci",
-      "why": "How an eval platform runs experiments on pull requests and posts the comparison. Useful as a model for what your gate output should show."
+      "url": "https://docs.braintrust.dev/evaluate/run-in-ci",
+      "why": "How an eval platform runs experiments on pull requests and posts the results as a comment. Useful as a model for what your gate output should show."
     },
     {
       "title": "Assertions and Metrics",

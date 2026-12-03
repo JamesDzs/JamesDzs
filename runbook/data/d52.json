@@ -204,7 +204,7 @@
           "notes": [
             "Thirteen generations and twelve tool spans, against two and one in the healthy run. The span count alone says loop.",
             "The argument is `#88213` with a hash sign. The tool returns `not_found` without saying why, so the model has nothing to change.",
-            "Each pair adds about 150 tokens of history. Input sums to 66,430 tokens and the run costs $0.2128, about 5.6 times the healthy run.",
+            "Each pair adds about 150 tokens of history. Input sums to 66,430 tokens and the run costs $0.2128 at the same illustrative prices, about 5.6 times the healthy run.",
             "The reply still passed the output rail and the root status is OK. Only the shape of the trace shows the failure."
           ]
         },
@@ -316,7 +316,7 @@
           "title": "Relay reply agent, 7 days, grouped by prompt version from traces",
           "code": "prompt  runs   resolved  total cost  cost/run  cost/resolved  tool err  p95   tools/run\nv41    9,800    8,330    $392.00     $0.040    $0.047          1.2%    8.1 s    2.3\nv42    9,600    7,680  $1,056.00     $0.110    $0.138          9.8%   14.6 s    6.9\n\nresolved rate   v41 85.0%   v42 80.0%\nthumbs-down     v41 2.1%    v42 4.4%   (share of runs with user feedback = down)\nTTFT p50        v41 0.9 s   v42 0.9 s  (time to first streamed token of the final reply)",
           "notes": [
-            "Cost per resolved ticket is total cost divided by resolved runs: 392 / 8,330 and 1,056 / 7,680. It rose about three times while cost per call barely moved.",
+            "Cost per resolved ticket is total cost divided by resolved runs: 392 / 8,330 and 1,056 / 7,680. It rose about three times while cost per call barely moved. Dollar figures here use the same illustrative prices as the traces.",
             "Tool error rate and tool calls per run move together. That pairing points at a tool loop before you open one trace.",
             "Time to first token is flat, so the model endpoint is not slower. The extra time is extra steps."
           ]
@@ -1300,11 +1300,11 @@
       "why": "An open, self-hostable tracing and evaluation tool built on OpenTelemetry. Its quickstart is the fastest way to see your own agent as a trace."
     },
     {
-      "title": "Trace with OpenTelemetry",
-      "by": "LangSmith documentation",
-      "kind": "docs",
-      "url": "https://docs.langchain.com/langsmith/trace-with-opentelemetry",
-      "why": "A concrete example of a tracing product accepting standard OpenTelemetry spans. Useful when deciding between a vendor SDK and OTLP export."
+      "title": "Semantic conventions for generative AI systems",
+      "by": "OpenTelemetry",
+      "kind": "spec",
+      "url": "https://github.com/open-telemetry/semantic-conventions-genai/blob/main/docs/gen-ai/README.md",
+      "why": "The index of the `gen_ai.*` span, metric and event conventions, now kept in their own repository and still marked Development. Open the inference and agent span pages as a lookup when you name attributes."
     },
     {
       "title": "Sampling",

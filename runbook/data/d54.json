@@ -275,7 +275,7 @@
         },
         {
           "t": "p",
-          "text": "Give the agent the least it needs. Claude Code separates guidance from enforcement: `CLAUDE.md` is advice the model may weigh, while deny rules, hooks and its OS-level sandbox are applied by the harness every time. GitHub documents that its cloud agent has restricted internet access, pushes only to its own `copilot/` branches, and does not trigger Actions workflows until its code is reviewed."
+          "text": "Give the agent the least it needs. Claude Code separates guidance from enforcement: `CLAUDE.md` is advice the model may weigh, while deny rules, hooks and its OS-level sandbox, once turned on, are applied by the harness every time. GitHub documents that its cloud agent has restricted internet access, pushes only to the `copilot/` branch created for a new task, and does not trigger Actions workflows until its code is reviewed."
         },
         {
           "t": "callout",
@@ -454,7 +454,7 @@
             },
             {
               "name": "Analysis engines",
-              "role": "Ghidra, IDA or Hopper for native code, installed and licensed separately; JavaScript and .NET inspection need none.",
+              "role": "An existing Ghidra, IDA, Hopper or Kuna installation for native code; static JavaScript and .NET inspection need none.",
               "breaks": "No engine present, so native analysis returns nothing useful."
             },
             {
@@ -919,7 +919,7 @@
       "q": "Put the steps of a sound agent bug fix in order.",
       "items": [
         "Reproduce the bug with a test that fails on main",
-        "Read the code path the failing test exercises",
+        "Follow the failing test through the code to find the cause",
         "Make the smallest change that addresses the cause",
         "Run the failing test, then the full suite",
         "Inspect the diff for test edits and scope, then hand it to an independent reviewer"
@@ -1191,7 +1191,7 @@
       "by": "SWE-bench",
       "kind": "docs",
       "url": "https://www.swebench.com/",
-      "why": "The benchmark most coding-agent claims cite, with its variants. Read how tasks are scored before trusting any headline number."
+      "why": "The benchmark most coding-agent claims cite, with its variants. Check which variant a claim cites, such as Verified or Lite, before trusting any headline number."
     },
     {
       "title": "REA: Reverse Engineering for Your Coding Agent",
