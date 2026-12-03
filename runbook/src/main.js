@@ -1,10 +1,11 @@
 /* ---------- main.js: hash router and boot ---------- */
 let currentRoute = '';
-const PASSIVE = /^(today|path|tests|review|prefs|guide|glossary|d\d\d)$/;
+const PASSIVE = /^(today|path|tests|review|prefs|guide|guide-uses|guide-reading|glossary|d\d\d)$/;
 function navKey(r) {
   if (r === 'today' || r === '') return 'today';
   if (r === 'path' || /^d\d\d/.test(r)) return 'path';
   if (r === 'tests' || /^test-|^practice/.test(r)) return 'tests';
+  if (/^guide/.test(r)) return 'guide';
   return r;
 }
 function updateNav() {
@@ -24,12 +25,14 @@ function route(first) {
     else if (r === 'path') renderPath(main);
     else if (r === 'tests') renderTests(main);
     else if (r === 'review') renderReview(main);
-    else if (r === 'guide') renderGuide(main);
+    else if (r === 'guide') renderGuide(main, 'symptoms');
+    else if (r === 'guide-uses') renderGuide(main, 'uses');
+    else if (r === 'guide-reading') renderGuide(main, 'reading');
     else if (r === 'glossary') renderGlossary(main);
     else if (r === 'prefs') renderPrefs(main);
     else if (r === 'practice') renderPractice(main, null);
     else if ((m = /^practice-(d\d\d|tag-[a-z0-9-]+)$/.exec(r))) renderPractice(main, m[1]);
-    else if ((m = /^test-(c\d+|final|placement)$/.exec(r))) renderTest(main, m[1]);
+    else if ((m = /^test-([a-z0-9-]+)$/.exec(r)) && (/^placement(-[a-z0-9]+)?$/.test(m[1]) || CHECKS.some((c) => c.id === m[1]))) renderTest(main, m[1]);
     else if ((m = /^(d\d\d)$/.exec(r)) && DAY[m[1]]) renderDay(main, m[1]);
     else if ((m = /^(d\d\d)-l(\d+)$/.exec(r)) && DAY[m[1]]) renderLesson(main, m[1], +m[2]);
     else if ((m = /^(d\d\d)-quiz$/.exec(r)) && DAY[m[1]]) renderDayQuiz(main, m[1]);
@@ -40,7 +43,7 @@ function route(first) {
     main.innerHTML = '<div class="empty"><b>This view failed to draw.</b><span>' + esc(e.message) + '</span><a class="btn" href="#today">Go to today</a></div>';
   }
   updateNav();
-  document.title = 'Thirty-Day Backend Runbook';
+  document.title = CUR.title || 'Backend and AI Runbook';
   if (!first) { window.scrollTo(0, 0); main.focus({ preventScroll: true }); }
 }
 window.addEventListener('hashchange', () => route(false));
@@ -59,7 +62,7 @@ const refreshToday = debounce(() => {
   const y = window.scrollY; route(true); window.scrollTo(0, y);
 }, 800);
 dayLoadListeners.push((id) => {
-  if (currentRoute === 'guide') drawGuide();
+  if (/^guide/.test(currentRoute)) drawGuide();
   if (currentRoute === 'glossary') drawGlossary();
   if (currentRoute === 'today' && Object.keys(S.review).some((q) => q.slice(0, 3) === id)) refreshToday();
 });

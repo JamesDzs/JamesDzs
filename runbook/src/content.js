@@ -62,7 +62,12 @@ const BG = { started: false, done: 0, total: 0, failed: 0 };
 function loadAllDays() {
   if (BG.started) return;
   BG.started = true;
-  const ids = ALL_DAYS.filter((d) => d.available).map((d) => d.id);
+  /* The current part first (from the current day onward, then its earlier days), then the other parts, then the example. */
+  const cur = currentDay();
+  const part = cur ? partOfDay(cur.day) : null;
+  const inPart = (d) => part && d.day >= part.from && d.day <= part.to;
+  const rank = (d) => (d.day === 0 ? 3 : inPart(d) ? (d.day >= cur.day ? 0 : 1) : 2);
+  const ids = ALL_DAYS.filter((d) => d.available).sort((a, b) => rank(a) - rank(b) || a.day - b.day).map((d) => d.id);
   BG.total = ids.length;
   let i = 0;
   const worker = () => {
@@ -70,7 +75,7 @@ function loadAllDays() {
     const id = ids[i++];
     return loadDay(id).then(() => { BG.done++; }, () => { BG.failed++; }).then(() => { refreshLoadNotes(); return worker(); });
   };
-  Promise.all([worker(), worker(), worker()]).then(() => refreshLoadNotes());
+  Promise.all([worker(), worker()]).then(() => refreshLoadNotes());
 }
 function loadedCountText() {
   const n = ALL_DAYS.filter((d) => d.available && dayCache.has(d.id)).length;
@@ -106,7 +111,7 @@ function paceInfo() {
   const cal = calendarDay(), done = doneCount();
   if (!S.settings.start) return { text: 'No start date set', diff: 0, cal: cal };
   if (cal < 1) return { text: 'Starts ' + fmtDate(S.settings.start), diff: 0, cal: cal };
-  const target = Math.min(cal, 30);
+  const target = Math.min(cal, TOTAL);
   const ahead = done - target, behind = (target - 1) - done;
   if (ahead > 0) return { text: plural(ahead, 'day') + ' ahead', diff: ahead, cal: cal };
   if (behind > 0) return { text: plural(behind, 'day') + ' behind', diff: -behind, cal: cal };
