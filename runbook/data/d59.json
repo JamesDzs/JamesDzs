@@ -183,7 +183,7 @@
         },
         {
           "t": "p",
-          "text": "Sample size is mostly intuition plus a calculator. Small effects need large samples, and halving the effect you want to detect roughly quadruples the sample, the same square-root rule as day 27. As a rough guide, telling a 10 percent order rate from 11 percent needs on the order of 15,000 visitors per arm; telling it from 12 percent needs about 4,000. If the ordering page gets 7,000 visitors a week, a 1-point lift is a month-long test."
+          "text": "Sample size is mostly intuition plus a calculator. Small effects need large samples, and halving the effect you want to detect roughly quadruples the sample, the same square-root rule as day 27. As a rough guide, at the usual 5 percent significance and 80 percent power, telling a 10 percent order rate from 11 percent needs on the order of 15,000 visitors per arm; telling it from 12 percent needs about 4,000. If the ordering page gets 7,000 visitors a week, a 1-point lift is a month-long test."
         },
         {
           "t": "p",
@@ -928,8 +928,8 @@
       "q": "Put the steps of reading a finished A/B test in order.",
       "items": [
         "Check the observed split against the configured split",
-        "Read the guardrail metrics",
-        "Read the primary metric's effect and interval",
+        "Read the guardrail metrics, and stop if one broke",
+        "With guardrails intact, read the primary metric's effect and interval",
         "Convert the interval into contribution and compare with the cost",
         "Apply the ship, iterate or stop rule written before launch"
       ],
