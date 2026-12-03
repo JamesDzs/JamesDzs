@@ -1266,7 +1266,7 @@
     },
     {
       "id": "product-veo",
-      "note": "An example of reference-conditioned video with a SynthID watermark, and a reminder that provider access changes: its Gemini API preview has been shut down."
+      "note": "An example of reference-conditioned video with a SynthID watermark, and of a provider whose access routes change, so check its current page before you build on it."
     },
     {
       "id": "product-seedance",
