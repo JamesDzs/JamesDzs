@@ -831,7 +831,7 @@
         "latency-waterfall",
         "retrieval"
       ],
-      "context": "Relay replies got slower this week. One slow trace:",
+      "context": "Relay replies got slower this week; last week a typical run took about 3.5 seconds. One slow trace:",
       "artifact": {
         "lang": "trace",
         "code": "trace 91c4  invoke_agent relay-reply  6,620 ms\nstart(ms) dur(ms) span\n      0    6620  invoke_agent relay-reply\n     45    1290    chat frontier-model      4,180 / 88\n   1340     175    execute_tool lookup_order\n   1520    3640    retrieval help_center\n   1525     190      pgvector query\n   1525     150      postgres fts query\n   1720    3430      rerank  200 candidates\n   5165    1420    chat frontier-model      6,350 / 290\n   6590      25    postgres INSERT message"
@@ -844,7 +844,7 @@
         "Whether `lookup_order` should be cached"
       ],
       "answer": 2,
-      "explain": "The rerank child takes 3,430 of the 3,640 ms retrieval span, which is more than half the run. The healthy runs reranked 40 candidates, so a configuration change is the likely cause. The model calls and the vector query are short and not worth chasing first.",
+      "explain": "The rerank child takes 3,430 of the 3,640 ms retrieval span, which is more than half the run. Scoring 200 candidates is far more than a reply needs, so check what changed in the reranker configuration. The model calls and the vector query are short and not worth chasing first.",
       "why": [
         "The two generations take 2.7 seconds together, a normal share for this agent.",
         "The pgvector query takes 190 ms; speeding it up saves almost nothing.",
