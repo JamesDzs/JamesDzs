@@ -18,29 +18,55 @@ function dayFile(id) {
   if (!existsSync(p)) return null;
   try { return JSON.parse(readFileSync(p, 'utf8')); } catch (e) { console.warn(`warn: ${id}.json is not valid JSON yet (${e.message}); treated as not written`); return null; }
 }
+const isWritten = (d) => !!(d && Array.isArray(d.lessons) && Array.isArray(d.quiz));
+const arr = (x) => (Array.isArray(x) ? x : []);
 function metaFrom(planDay, d) {
   const id = planDay.id;
-  if (!d || !Array.isArray(d.lessons) || !Array.isArray(d.quiz)) {
-    return { id, day: planDay.day, phase: planDay.phase, title: planDay.title, tagline: planDay.tagline, available: false,
+  const cap = planDay.capstone ? { capstone: true } : {};
+  if (!isWritten(d)) {
+    return { id, day: planDay.day, phase: planDay.phase, title: planDay.title, tagline: planDay.tagline, available: false, ...cap,
       lessons: planDay.lessons.map((l, i) => ({ id: `${id}-l${i + 1}`, title: l.title, scope: l.scope })), drills: [] };
   }
+  // Counts of the part-two sections, only when present, so the index stays small.
+  const counts = {};
+  if (arr(d.uses).length) counts.usesCount = d.uses.length;
+  if (arr(d.resources).length) counts.resourcesCount = d.resources.length;
+  if (arr(d.atlas).length) counts.atlasCount = d.atlas.length;
   return {
-    id, day: planDay.day, phase: planDay.phase, title: planDay.title, tagline: d.tagline || planDay.tagline, available: true,
+    id, day: planDay.day, phase: planDay.phase, title: planDay.title, tagline: d.tagline || planDay.tagline, available: true, ...cap,
     minutes: d.minutes || null,
     lessons: d.lessons.map((l, i) => ({ id: l.id || `${id}-l${i + 1}`, title: l.title, minutes: l.minutes || null })),
-    quizCount: d.quiz.length, drillCount: (d.drills || []).length,
-    fieldGuideCount: (d.fieldGuide || []).length, glossaryCount: (d.glossary || []).length,
-    drills: (d.drills || []).map((x) => ({ id: x.id, title: x.title })),
+    quizCount: d.quiz.length, drillCount: arr(d.drills).length,
+    fieldGuideCount: arr(d.fieldGuide).length, glossaryCount: arr(d.glossary).length, ...counts,
+    drills: arr(d.drills).map((x) => ({ id: x.id, title: x.title })),
     ...(d.example ? { example: true } : {})
   };
 }
 
-const days = plan.days.map((pd) => metaFrom(pd, dayFile(pd.id)));
+const written = [];
+const days = plan.days.map((pd) => { const d = dayFile(pd.id); if (isWritten(d)) written.push(d); return metaFrom(pd, d); });
 if (DEV) {
   const ex = dayFile('d00');
+  if (isWritten(ex)) written.push(ex);
   if (ex) days.unshift(metaFrom({ id: 'd00', day: 0, phase: ex.phase || 'p1', title: ex.title, tagline: ex.tagline, lessons: [] }, ex));
 }
-const curriculum = { title: plan.title, built: new Date().toISOString(), dev: DEV, phases: plan.phases, checkpoints: plan.checkpoints, days };
+
+// Atlas titles: only the ids that some written day file references.
+let atlasNodes = {};
+try { atlasNodes = JSON.parse(read('atlas-nodes.json')).nodes || {}; } catch (e) { console.warn(`warn: atlas-nodes.json not readable (${e.message}); Atlas titles fall back to ids`); }
+const atlasTitles = {};
+written.forEach((d) => arr(d.atlas).forEach((a) => {
+  const id = a && typeof a.id === 'string' ? a.id : null;
+  if (id && atlasNodes[id] && atlasNodes[id].title) atlasTitles[id] = atlasNodes[id].title;
+}));
+
+const curriculum = {
+  title: plan.title, built: new Date().toISOString(), dev: DEV,
+  parts: plan.parts || [{ id: 'part1', name: 'The course', from: 1, to: plan.days.length, blurb: '' }],
+  phases: plan.phases, checkpoints: plan.checkpoints,
+  atlas: plan.atlas ? { site: plan.atlas.site, nodeUrl: plan.atlas.nodeUrl } : null,
+  atlasTitles, days
+};
 
 const css = read('src/app.css');
 const js = '(function () {\n"use strict";\n' + JS_ORDER.map((f) => `/* ===== ${f} ===== */\n` + read('src/' + f)).join('\n') + '\n})();\n';
@@ -62,4 +88,4 @@ const skeleton = '<!doctype html><html><head><meta charset=utf8><meta name=viewp
 writeFileSync(join(ROOT, 'preview.html'), skeleton + html + '</body></html>');
 
 const avail = days.filter((d) => d.available && d.day > 0).length;
-console.log(`built index.html (${(html.length / 1024).toFixed(1)} KiB) and preview.html; ${avail}/30 days written${DEV ? '; dev build includes d00' : ''}`);
+console.log(`built index.html (${(html.length / 1024).toFixed(1)} KiB, index ${(safeJson.length / 1024).toFixed(1)} KiB) and preview.html; ${avail}/${plan.days.length} days written in ${curriculum.parts.length} part(s); ${Object.keys(atlasTitles).length} Atlas titles${DEV ? '; dev build includes d00' : ''}`);

@@ -1231,5 +1231,11 @@
       ],
       "debrief": "Root cause: a template change removed a field the refund email needed, and the worker swallowed the exception and acknowledged the job. The email provider looked like the obvious suspect and was never involved. Three fixes: copy the request ID into every job and the worker's logging context, count jobs by outcome with an alert on the failure share, and let failed jobs fail so they retry or land in a dead-letter queue, covered on Day 17. The general lesson: alert on what the user should receive, not on the health of the machines that deliver it."
     }
+  ],
+  "atlas": [
+    {
+      "id": "concept-tracing",
+      "note": "Your entry describes traces and spans for AI runs. This day teaches the general version, and day 52 applies it to agent runs."
+    }
   ]
 }

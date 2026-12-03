@@ -1126,5 +1126,15 @@
       ],
       "debrief": "Root cause: eight oversized tickets became poison messages, and a worker that requeued every error without limit kept them in front of every worker. The slow-provider theory was wrong; the error rate showed fast failure. The fix is error classification, an attempt cap with a dead-letter queue, and an alert on its depth. The general lesson: when a queue stalls, look at errors per message before adding capacity."
     }
+  ],
+  "atlas": [
+    {
+      "id": "concept-side-effect-idempotency",
+      "note": "This day explains why a redelivered job must be safe to run twice. Day 47 applies it where an agent calls an outside system."
+    },
+    {
+      "id": "concept-durable-execution",
+      "note": "Queues, retries and acknowledgments are the raw material. Day 46 shows the engines that package them into resumable workflows."
+    }
   ]
 }

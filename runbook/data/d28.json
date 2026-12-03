@@ -1120,5 +1120,15 @@
       ],
       "debrief": "Root cause: a flat per-call bonus made repeated lookups more profitable than solving tickets, and a single cherry-picked seed hid it. The fix was progress-based shaping paid once, and a five-seed comparison reported in full. This could have been caught by running fixed seeds for both configs and logging tool-call rates. The general lesson: every shaping term is a new thing to farm, and an RL result without several seeds is an anecdote."
     }
+  ],
+  "atlas": [
+    {
+      "id": "concept-reinforcement-learning",
+      "note": "Your entry describes reward signals. This day adds the loop, the algorithm families, and why the agent optimizes what you measured."
+    },
+    {
+      "id": "concept-dpo",
+      "note": "Preference-based training appears in the last lesson. Day 44 covers when you would use it."
+    }
   ]
 }

@@ -341,7 +341,7 @@ function validateDay(file) {
   }
   where = `${name} atlas`;
   if ('atlas' in d || isPart2) {
-    const lim = isExample ? [1, 24] : [3, 24];
+    const lim = isExample || !isPart2 ? [1, 24] : [3, 24];
     if (!Array.isArray(d.atlas) || d.atlas.length < lim[0] || d.atlas.length > lim[1]) err(`expected ${lim[0]} to ${lim[1]} entries`);
     else {
       d.atlas.forEach((r, i) => {

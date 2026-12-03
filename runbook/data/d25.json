@@ -1138,5 +1138,27 @@
       ],
       "debrief": "Root cause: removing the reranker and stuffing 20 chunks into the prompt turned retrieval wins into generation losses, because the model favored the general policy at the top over the exception mid-context. The fix is a wide first stage plus a reranker and a short prompt. Tracking recall and end-to-end accuracy separately made the split visible: recall rose, accuracy fell, so the problem had to be after retrieval."
     }
+  ],
+  "atlas": [
+    {
+      "id": "concept-rag",
+      "note": "The pipeline in this day is your entry, stage by stage, with the failure each stage produces."
+    },
+    {
+      "id": "concept-embeddings",
+      "note": "Used here for similarity search."
+    },
+    {
+      "id": "concept-vector-database",
+      "note": "This day compares pgvector with a dedicated engine. Day 41 goes into index settings and filtered search."
+    },
+    {
+      "id": "concept-reranking",
+      "note": "Introduced here. Day 41 gives it a full lesson as the precise second stage."
+    },
+    {
+      "id": "concept-hybrid-retrieval",
+      "note": "This day names hybrid search as an option. Day 41 explains fusion and when it pays."
+    }
   ]
 }

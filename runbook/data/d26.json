@@ -1130,5 +1130,27 @@
       ],
       "debrief": "Root cause: a question the help center could not answer, an agent with no way to give up, a generous turn limit, and full-article search results resent on every turn. Cost grew with the square of the turn count. The tokenizer theory failed the first test, since only one ticket was affected. Cap cost and turns in the harness, give the agent an escalation path, and keep tool results small."
     }
+  ],
+  "atlas": [
+    {
+      "id": "concept-agent-loop",
+      "note": "The first lesson is your entry, slowed down, with the place each failure enters."
+    },
+    {
+      "id": "concept-tool-calling",
+      "note": "The model proposes and the application executes. Day 48 goes a level deeper on tool design."
+    },
+    {
+      "id": "concept-mcp",
+      "note": "Introduced in the orchestration lesson. Day 48 covers the protocol and its limits."
+    },
+    {
+      "id": "concept-agent-memory",
+      "note": "The second lesson separates context, memory and state. Day 43 is a full day on memory."
+    },
+    {
+      "id": "concept-copilot-vs-agent",
+      "note": "The autonomy against approval tradeoff on this day is your entry. Day 56 turns it into an operating design."
+    }
   ]
 }

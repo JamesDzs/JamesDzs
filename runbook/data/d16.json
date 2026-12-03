@@ -1192,5 +1192,19 @@
       ],
       "debrief": "Root cause: a development key committed months ago stayed valid after the file was deleted, and became public when the repository did. The eval concurrency change was a coincidence that drew attention first. Revocation stopped the loss; history rewriting alone would not have. Earlier detection would have come from secret scanning on every push, revoking unused keys, and alerting on usage per key. The general lesson: a leaked secret is stolen from the moment it is pushed, and the first action is always revocation."
     }
+  ],
+  "atlas": [
+    {
+      "id": "concept-agent-permissions",
+      "note": "Authorization here is about human users. Day 50 applies the same checks to an agent acting on delegated authority."
+    },
+    {
+      "id": "concept-policy-enforcement-point",
+      "note": "This day shows where an access check runs in a request. Day 51 separates the decision from the enforcement point for tool calls."
+    },
+    {
+      "id": "concept-guardrails",
+      "note": "The classic web attacks on this day include prompt injection in one row. Day 51 is the full treatment of checks around model inputs, outputs and actions."
+    }
   ]
 }

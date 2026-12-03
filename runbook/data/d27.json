@@ -1131,5 +1131,23 @@
       ],
       "debrief": "Root cause: the sandbox reset failed and the runner carried on, so refund tasks started with orders already refunded by the previous night's run. The agent behaved correctly and was graded as failing. The provider was never involved. Treat environment setup failures as infra errors that stop the trial, verify each trial's starting state, and diff flipped cases before blaming the model."
     }
+  ],
+  "atlas": [
+    {
+      "id": "concept-evaluations",
+      "note": "Your entry defines evals. This day is how to build ones you can trust."
+    },
+    {
+      "id": "concept-eval-rubric-calibration",
+      "note": "Judges are introduced here. Day 53 covers calibrating one against human labels."
+    },
+    {
+      "id": "concept-task-evaluation",
+      "note": "Grading the outcome against grading the trajectory, from this day, is the heart of your entry. Day 53 grades the end state."
+    },
+    {
+      "id": "concept-synthetic-data",
+      "note": "This day uses recorded tickets. Day 40 covers when generated cases help and when they mislead."
+    }
   ]
 }
