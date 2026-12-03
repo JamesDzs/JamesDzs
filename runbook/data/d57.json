@@ -66,7 +66,7 @@
         },
         {
           "t": "p",
-          "text": "One concrete case from Anthropic's documentation: an image costs about width over 28 times height over 28 visual tokens, so a 1000 by 1000 image is 36 times 36, or 1,296 tokens. On a high-resolution tier, a large photo can reach the cap of about 4,800, nearly four times as much. A receipt read at 1000 pixels rarely needs more."
+          "text": "One concrete case from Anthropic's documentation: an image costs about width over 28 times height over 28 visual tokens, so a 1000 by 1000 image is 36 times 36, or 1,296 tokens. On the high-resolution tier at the time of writing, a large photo can reach the cap of about 4,800, nearly four times as much. A receipt read at 1000 pixels rarely needs more."
         },
         {
           "t": "h",
@@ -291,7 +291,7 @@
             {
               "actor": "Worker",
               "label": "Downloads and stores the output",
-              "detail": "Provider output URLs expire, within a day or two at Runway and ModelArk.",
+              "detail": "Provider output URLs expire; at the time of writing, Runway and ModelArk keep them for a day or two.",
               "fail": "The product links to the provider URL, which 404s the next day."
             },
             {
@@ -336,11 +336,11 @@
           "t": "code",
           "lang": "json",
           "title": "Two job states as a worker sees them (abridged)",
-          "code": "{\"id\": \"task_7f1c\", \"status\": \"THROTTLED\", \"createdAt\": \"2026-12-01T09:00:04Z\"}\n\n{\"id\": \"task_9a20\", \"status\": \"FAILED\",\n \"failure\": \"Prompt or input flagged by content moderation\",\n \"failureCode\": \"moderation_flagged\",\n \"createdAt\": \"2026-12-01T09:01:10Z\"}",
+          "code": "{\"id\": \"task_7f1c\", \"status\": \"THROTTLED\", \"createdAt\": \"2026-12-01T09:00:04Z\"}\n\n{\"id\": \"task_9a20\", \"status\": \"FAILED\",\n \"failure\": \"Prompt or input flagged by content moderation\",\n \"failureCode\": \"SAFETY.INPUT.TEXT\",\n \"createdAt\": \"2026-12-01T09:01:10Z\"}",
           "notes": [
             "Throttled is not an error: the job waits behind your rate limit. A dashboard that shows it as stuck sends people chasing nothing.",
-            "At Runway, moderation shows up as a failed task, not an HTTP error, and a moderated generation costs the same as a successful one.",
-            "Google's Veo documentation for the Gemini API says a video blocked by safety filters is not charged. Read the contract; the same failure costs differently by provider."
+            "At Runway, at the time of writing, moderation shows up as a failed task with a `SAFETY` failure code, not an HTTP error, and a moderated generation costs the same as a successful one.",
+            "Whether a blocked job is billed differs by provider and changes over time. Read each provider's current moderation and pricing pages before you write a retry rule."
           ]
         },
         {
@@ -420,7 +420,7 @@
         },
         {
           "t": "p",
-          "text": "Provenance has two mechanisms. **C2PA content credentials** attach a signed manifest describing origin and edits; a hash binds it to the exact file, and stripping the metadata removes it unless a watermark or fingerprint can recover it. **SynthID** embeds an imperceptible watermark that Google says survives cropping and compression; Veo output carries it. Many platforms strip metadata on upload, so check after publishing."
+          "text": "Provenance has two mechanisms. **C2PA content credentials** attach a signed manifest describing origin and edits; a hash binds it to the exact file, and stripping the metadata removes it unless a watermark or fingerprint can recover it. **SynthID** embeds an imperceptible watermark that Google says survives cropping and compression, and Google says Veo output carries it. Many platforms strip metadata on upload, so check after publishing."
         },
         {
           "t": "callout",
@@ -455,7 +455,7 @@
       "blocks": [
         {
           "t": "p",
-          "text": "A voice agent is built one of two ways. A **cascaded** pipeline runs speech to text, then a language model, then text to speech. A **speech-to-speech** model takes audio in and produces audio out in one model, such as OpenAI's Realtime API or Gemini Live. Frameworks such as LiveKit Agents and Pipecat orchestrate either, and ElevenLabs Agents offers both a configurable cascade and a speech-to-speech option."
+          "text": "A voice agent is built one of two ways. A **cascaded** pipeline runs speech to text, then a language model, then text to speech. A **speech-to-speech** model takes audio in and produces audio out in one model, such as OpenAI's Realtime API or Gemini Live. Frameworks such as LiveKit Agents and Pipecat orchestrate either, and ElevenLabs' agent platform offers, at the time of writing, a custom mode where you pick the speech recognition, model and voice, and a managed realtime mode."
         },
         {
           "t": "tradeoff",
@@ -814,7 +814,7 @@
         "vision-workflow",
         "uncertainty"
       ],
-      "context": "Relay refunded a guest for two missing tacos after the vision step reported \"1 of 3 carnitas tacos visible, confidence 0.91\". The restaurant later showed all three were delivered. The photo shows the tray at an angle with the lid half closed.",
+      "context": "Relay refunded a guest for two missing tacos after the vision step reported \"1 of 3 carnitas tacos visible, confidence 0.96\". The restaurant later showed all three were delivered. The photo shows the tray at an angle with the lid half closed.",
       "q": "Which change addresses the cause?",
       "options": [
         "Raise the refund confidence threshold from 0.90 to 0.95",
@@ -823,9 +823,9 @@
         "Ask the guest to confirm the missing count in text"
       ],
       "answer": 2,
-      "explain": "The model named the item correctly and could not see the rest; the 0.91 described recognition, not the count. Quality flags catch occlusion whatever the label confidence. Raising the threshold is tempting, and the model would still be confident about what it could see.",
+      "explain": "The model named the item correctly and could not see the rest; the 0.96 described recognition, not the count. Quality flags catch occlusion whatever the label confidence. Raising the threshold is tempting, and the model would still be confident about what it could see.",
       "why": [
-        "The confidence was about the item, so a higher bar would still pass.",
+        "The 0.96 was about the item, so it clears either bar and the hidden count still passes.",
         "No model can count tacos under a lid.",
         "",
         "The guest's own count is the claim being checked."
@@ -867,7 +867,7 @@
       "artifact": {
         "lang": "log",
         "title": "Video worker log",
-        "code": "10:02:14 job j_441 submit task_9a20\n10:03:40 task_9a20 FAILED failureCode=moderation_flagged\n10:03:41 job j_441 retry 1 submit task_9a51\n10:05:02 task_9a51 FAILED failureCode=moderation_flagged\n10:05:03 job j_441 retry 2 submit task_9a77"
+        "code": "10:02:14 job j_441 submit task_9a20\n10:03:40 task_9a20 FAILED failureCode=SAFETY.INPUT.TEXT\n10:03:41 job j_441 retry 1 submit task_9a51\n10:05:02 task_9a51 FAILED failureCode=SAFETY.INPUT.TEXT\n10:05:03 job j_441 retry 2 submit task_9a77"
       },
       "q": "What should the worker do differently?",
       "options": [
@@ -950,7 +950,7 @@
         ],
         [
           "SynthID",
-          "An imperceptible watermark embedded in the generated media itself"
+          "Google's imperceptible watermark, checked with Google's own detector"
         ]
       ],
       "explain": "Manifests and hard bindings prove what a file is while the metadata travels with it. Watermarks survive when metadata is stripped, which is why durable credentials pair the two."
@@ -1204,11 +1204,11 @@
       "why": "The detail setting and patch versus tile counting. Useful to see how the same image costs differently by model."
     },
     {
-      "title": "API Getting Started Guide",
+      "title": "Handle Task Failures",
       "by": "Runway Dev documentation",
       "kind": "docs",
-      "url": "https://docs.dev.runwayml.com/guides/using-the-api/",
-      "why": "A clean example of the submit-then-poll lifecycle for video and image generation. Read it with the task failures page."
+      "url": "https://docs.dev.runwayml.com/errors/task-failures/",
+      "why": "Which failure codes to retry and which not to, including the `SAFETY` moderation codes. Read it before you write a worker's retry rule."
     },
     {
       "title": "Create video generation task API",
@@ -1221,7 +1221,7 @@
       "title": "C2PA and Content Credentials Explainer",
       "by": "C2PA",
       "kind": "spec",
-      "url": "https://spec.c2pa.org/specifications/specifications/2.2/explainer/Explainer.html",
+      "url": "https://spec.c2pa.org/specifications/specifications/2.4/explainer/Explainer.html",
       "why": "Manifests, hard and soft bindings, and why stripped metadata needs a watermark. Thirty minutes."
     },
     {
@@ -1266,7 +1266,7 @@
     },
     {
       "id": "product-veo",
-      "note": "An example of provider contract details that matter: reference images, a SynthID watermark, and no charge for blocked videos."
+      "note": "An example of reference-conditioned video with a SynthID watermark, and a reminder that provider access changes: its Gemini API preview has been shut down."
     },
     {
       "id": "product-seedance",
@@ -1282,7 +1282,7 @@
     },
     {
       "id": "product-elevenlabs",
-      "note": "Its agent platform offers both a cascaded pipeline and a speech-to-speech option, the central voice decision of lesson four."
+      "note": "Its agent platform offers a custom cascaded pipeline and a managed realtime mode, the central voice decision of lesson four."
     }
   ]
 }
