@@ -191,7 +191,7 @@
       "blocks": [
         {
           "t": "p",
-          "text": "An **operational design domain** (ODD) is the set of conditions a system is designed to work in. The term comes from automated driving, where SAE J3016 defines it and regulators such as NHTSA treat it as a safety element: a robotaxi service runs in mapped areas, under stated weather and road conditions. Outside them, the system is not expected to perform."
+          "text": "An **operational design domain** (ODD) is the set of conditions a system is designed to work in. The term comes from automated driving, where SAE J3016 defines it and NHTSA's voluntary guidance asks developers to document it for each system: a robotaxi service runs in mapped areas, under stated weather and road conditions. Outside them, the system is not expected to perform."
         },
         {
           "t": "compare",
@@ -1021,7 +1021,7 @@
       "why": [
         "Helps, but any future misclassification still reaches the tool unchecked.",
         "A prompt line changes behavior on average and enforces nothing.",
-        "The classification had 0.91 confidence and was simply wrong; a higher bar would not catch confident errors.",
+        "It would escalate this case only because 0.91 falls under 0.95; a catering order labeled at 0.97 would still go through.",
         ""
       ]
     }
@@ -1216,14 +1216,14 @@
       "why": "A clear product example of separating when to escalate from where the case goes. Ten minutes."
     },
     {
-      "title": "J3016_202104 Taxonomy and Definitions for Terms Related to Driving Automation Systems for On-Road Motor Vehicles",
+      "title": "J3016_202609: Taxonomy and Definitions for Terms Related to Driving Automation Systems for On-Road Motor Vehicles",
       "by": "SAE International",
       "kind": "spec",
-      "url": "https://saemobilus.sae.org/content/j3016_202104",
-      "why": "The source of the levels of driving automation and the operational design domain. The summary page is enough; the full standard is paid."
+      "url": "https://saemobilus.sae.org/content/j3016_202609",
+      "why": "The source of the levels of driving automation and the operational design domain. The summary page is enough for this day."
     },
     {
-      "title": "Message passing",
+      "title": "Workflow message passing",
       "by": "Temporal Python SDK documentation",
       "kind": "docs",
       "url": "https://docs.temporal.io/develop/python/message-passing",

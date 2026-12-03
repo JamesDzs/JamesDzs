@@ -191,7 +191,7 @@
         },
         {
           "t": "p",
-          "text": "**Entity resolution** decides whether two mentions are the same thing. Your Atlas gets the most important part right: stable ids such as `product-neo4j-graphrag`, and the company `company-neo4j` kept separate from its product. The node index has an `aliases` field, but all 453 entries leave it empty today, so resolution relies on titles, tags and summaries. Filling aliases is the cheapest way to stop a future import from creating a duplicate."
+          "text": "**Entity resolution** decides whether two mentions are the same thing. Your Atlas gets the most important part right: stable ids such as `product-neo4j-graphrag`, and the company `company-neo4j` kept separate from its product. The node index already has an `aliases` field, not yet filled for any of the 453 entries, so resolution relies on titles, tags and summaries for now. Filling aliases is the cheapest next step to stop a future import from creating a duplicate."
         },
         {
           "t": "code",
@@ -218,11 +218,11 @@
           "t": "code",
           "lang": "text",
           "title": "Relationship types and provenance in your Atlas (computed from graph.json)",
-          "code": "relationship types: 96 across 1,186 edges\n  top 10 types cover   657 edges (55%)\n  types used once       38\n\ninverse pairs, both directions in use\n  enables 23          enabled_by 49\n  implements 15       implemented_by 2\n  constrains 7        constrained_by 2\nnear-synonyms\n  overlaps_with 25    overlaps 2\n\nprovenance on edges: 445 of 1,186\n  plain string  287  (atlas-synthesis 202, analyst-interpretation 71,\n                      official-documentation 14)\n  object        158  (analyst-interpretation 138, primary-documentation 20)\nsource URLs on edges: 1,186 of 1,186",
+          "code": "relationship types: 96 across 1,186 edges\n  top 10 types cover   657 edges (55%)\n  types used once       38\n\ninverse pairs, both directions in use\n  enables 23          enabled_by 49\n  implements 15       implemented_by 2\n  constrains 7        constrained_by 2\n  evaluates 4         evaluated_by 1\n  operates 1          operated_by 1\nnear-synonyms\n  overlaps_with 25    overlaps 2\n\nprovenance on edges: 445 of 1,186\n  plain string  287  (atlas-synthesis 202, analyst-interpretation 71,\n                      official-documentation 14)\n  object        158  (analyst-interpretation 138, primary-documentation 20)\nsource URLs on edges: 1,186 of 1,186",
           "notes": [
             "Every edge carries sources, which many extracted graphs lack. That is the hard part, and it is done.",
-            "Inverse pairs mean the same meaning can be stored in either direction. A query for one form misses edges stored in the other.",
-            "Provenance has two shapes. A reader that checks `provenance.kind` silently skips the 287 string values. A schema validator would catch this at publish time."
+            "Single-use types and inverse pairs are what a graph typically accumulates as it grows past a thousand hand-written edges. For a system that traverses it, they mean a query for one form misses edges stored in the other, so a reading tool should map each pair to one meaning.",
+            "Provenance has two shapes. A reader that checks `provenance.kind` skips the 287 string values. The usual next step at this size is one shape, checked by a schema validator at publish time."
           ]
         },
         {
@@ -485,7 +485,7 @@
             [
               "Keep each second hop's intermediary",
               "Invented direct links and false transitivity",
-              "Knowledge graph to SFT exists only through RAG and a contrast"
+              "Within two hops, knowledge graph reaches SFT only through RAG and a contrast"
             ],
             [
               "Read source, type, target in its original direction",
@@ -941,7 +941,7 @@
       "options": [
         "The Atlas records that company-neo4j provides product-neo4j-graphrag",
         "Neo4j and Pinecone are partners, since they share a sector",
-        "The Atlas links knowledge graphs to SFT only through RAG, via a contrasts_with edge",
+        "Within two hops, the Atlas links knowledge graphs to SFT only through RAG, via a contrasts_with edge",
         "Qdrant is better than Pinecone for hybrid search",
         "Three products in the Atlas have an illustrates edge to hybrid retrieval"
       ],
@@ -1283,7 +1283,7 @@
     },
     {
       "id": "retrieval-memory",
-      "note": "As a hub with 35 incoming edges and none outgoing, it shows both the hub problem and the inverse-type problem in your own data."
+      "note": "With 35 incoming edges and none outgoing, it is where a traversing agent meets both the hub effect and inverse types in your own data."
     },
     {
       "id": "concept-agent-memory",

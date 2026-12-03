@@ -136,12 +136,12 @@
             "**Tools**: functions the model can call, each with a name, description and input schema, listed by `tools/list` and run by `tools/call`.",
             "**Resources**: data the host or user can read by URI, such as a policy document or an order record.",
             "**Prompts**: reusable message templates a user can pick, such as \"summarize this ticket\".",
-            "**Elicitation**: a way for a server to ask the user for more input through the host. Sampling and roots still exist in the current specification but are marked deprecated."
+            "**Elicitation**: a way for a server to ask the user for more input through the host. Sampling, roots and the logging utility still exist in the current specification but are marked deprecated, so new servers should not depend on them."
           ]
         },
         {
           "t": "p",
-          "text": "The protocol has changed more than once, so read the version a server speaks. In the current revision every request is self-contained: it carries its protocol version and the client's capabilities in a `_meta` field, there is no connection handshake, and servers must answer `server/discover` with their versions, capabilities and identity. Earlier revisions opened each connection with an `initialize` handshake and could keep a session; clients that talk to both probe with `server/discover` and fall back."
+          "text": "The protocol has changed more than once, so read the version a server speaks. In the current revision every request is self-contained: it carries its protocol version and the client's capabilities in a `_meta` field, there is no connection handshake, and servers must answer `server/discover` with their versions, capabilities and identity. Earlier revisions opened each connection with an `initialize` handshake and could keep a session with an `Mcp-Session-Id` header, and many servers in the wild still do. Clients that speak both probe with a modern request first and fall back to `initialize`."
         },
         {
           "t": "code",
@@ -260,7 +260,7 @@
           "t": "callout",
           "kind": "insight",
           "title": "What MCP does not solve",
-          "text": "It standardizes discovery and calling. It does not make a server's descriptions honest, its tools well designed, or its results safe to obey; the specification itself says tool annotations are untrusted unless the server is. And every connected server's definitions take context, which is why hosts now load them on demand."
+          "text": "It standardizes discovery and calling. It does not make a server's descriptions honest, its tools well designed, or its results safe to obey; the specification itself says tool annotations are untrusted unless the server is. And every connected server's definitions take context, which is why many hosts now load them on demand."
         },
         {
           "t": "callout",
@@ -959,7 +959,7 @@
       "artifact": {
         "lang": "log",
         "title": "reply agent, one ticket",
-        "code": "10:41:02 mcp help-center: server/discover ok\n10:41:02 mcp help-center: tools/list -> 0 tools\n10:41:03 model answered without calling search_help_center"
+        "code": "10:41:02 mcp help-center: server/discover ok\n10:41:02 mcp help-center: no tools capability, 0 tools\n10:41:03 model answered without calling search_help_center"
       },
       "steps": [
         {
@@ -975,7 +975,7 @@
           "reveal": "Inspector gets the same result: discovery succeeds, and the capabilities hold only `resources` and `prompts`. There is no `tools` key.",
           "artifact": {
             "lang": "json",
-            "code": "{\"resultType\": \"complete\", \"supportedVersions\": [\"2026-07-28\"],\n \"capabilities\": {\"resources\": {}, \"prompts\": {}}}"
+            "code": "{\"resultType\": \"complete\", \"supportedVersions\": [\"2026-07-28\"],\n \"capabilities\": {\"resources\": {}, \"prompts\": {}},\n \"ttlMs\": 300000, \"cacheScope\": \"private\"}"
           }
         },
         {

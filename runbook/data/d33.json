@@ -1,0 +1,1294 @@
+{
+  "id": "d33",
+  "day": 33,
+  "phase": "p7",
+  "title": "Serving models: engines, endpoints, and capacity",
+  "tagline": "Rent an endpoint or run the engine yourself: what each choice makes you responsible for, and how to size it.",
+  "minutes": 55,
+  "why": "A self-hosted model fails in ways a hosted API never shows you: pods stuck Pending, replicas that take minutes to warm, queues that fill while the autoscaler watches the wrong metric. Knowing what each serving option makes you own, and how to size and scale a pool from a load test, turns those failures from mysteries into a short checklist.",
+  "objectives": [
+    "Place a workload on the serving ladder and name what you own at that rung: capacity, upgrades, on-call and cost shape",
+    "Read a vLLM deployment's settings and metrics and say which one limits the replica",
+    "Explain why a GPU replica takes minutes to become ready, and choose between scale to zero and warm replicas",
+    "Configure autoscaling on queue depth or concurrency and explain why CPU is the wrong signal",
+    "Size a replica pool from a load test, and read a Pending GPU pod event to find the placement problem"
+  ],
+  "lessons": [
+    {
+      "id": "d33-l1",
+      "title": "The serving ladder",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "There are four common ways to get a model behind an endpoint, and each step down the ladder hands you more control and more responsibility. The choice is less about which is fastest and more about which failures you want to own at 2 a.m., and whether your bill should track tokens or hours."
+        },
+        {
+          "t": "layers",
+          "title": "The serving ladder, from least to most owned",
+          "layers": [
+            {
+              "name": "Per-token hosted API",
+              "role": "A provider runs the model; you send requests and pay per token. Frontier APIs, and serverless open-model endpoints from providers such as Fireworks and Together AI.",
+              "breaks": "Rate limits, provider incidents, and model versions that change on the provider's schedule."
+            },
+            {
+              "name": "Dedicated deployment",
+              "role": "A platform runs your chosen or fine-tuned model on GPUs reserved for you, with replica limits you set. Fireworks on-demand deployments, Together AI dedicated endpoints, Baseten.",
+              "breaks": "You pay for GPU time whether or not traffic arrives; scaled-to-zero deployments cold start."
+            },
+            {
+              "name": "Serverless GPU functions",
+              "role": "You write the container and the serving code; the platform starts GPUs per request burst and bills per second. Modal is the common example.",
+              "breaks": "Cold starts on bursts, and your own serving code to maintain."
+            },
+            {
+              "name": "Your engine on rented GPUs",
+              "role": "vLLM or another engine on GPU instances you rent, such as EC2 accelerated instances or CoreWeave's managed Kubernetes, often under KServe or Ray Serve.",
+              "breaks": "Everything: drivers, scheduling, autoscaling, upgrades, capacity shortages and on-call."
+            }
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "What you own at each rung",
+          "columns": [
+            "",
+            "Per-token API",
+            "Dedicated deployment",
+            "Own engine on Kubernetes"
+          ],
+          "rows": [
+            [
+              "Capacity",
+              "The provider's problem, within your rate limits",
+              "You set replica limits; the platform finds GPUs",
+              "You find GPUs, nodes and quota"
+            ],
+            [
+              "Upgrades",
+              "Provider changes models and engine",
+              "You choose the model; platform runs the engine",
+              "You upgrade engine, drivers and CUDA"
+            ],
+            [
+              "On-call",
+              "Watch the provider status page",
+              "Shared: platform for infra, you for config",
+              "You, for every layer"
+            ],
+            [
+              "Cost shape",
+              "Per token, zero when idle",
+              "Per GPU-second or minute while replicas run",
+              "Per instance-hour, busy or idle"
+            ],
+            [
+              "Cold starts",
+              "None you see",
+              "When scaled to zero",
+              "When replicas or nodes are added"
+            ]
+          ],
+          "verdict": "Start at the top. Move down a rung only for a reason the rung above cannot meet: custom weights, data that must stay in your account, steady volume that makes hours cheaper than tokens, or control over the engine."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Relay triage: tokens or hours? (made-up prices)",
+          "code": "traffic   4 req/s average, about 2,700 tokens each (2,400 in, 300 out)\n          4 x 2,592,000 s in 30 days = 10,368,000 requests\n          x 2,700 tokens = about 28.0 billion tokens a month\n\nA. serverless per-token endpoint, blended $0.20 per million tokens\n          28,000 x $0.20 = about $5,600 a month\n\nB. own replicas, $1.50 per GPU-hour, 3 replicas on average\n          3 x 720 h x $1.50 = $3,240 a month\n          capacity about 3 x 6 = 18 req/s, average use 4 / 18 = 22%\n\nat half the traffic: A about $2,800, B at its 2-replica floor $2,160",
+          "notes": [
+            "Per-token cost scales with traffic; hours cost the same whether replicas are busy or idle.",
+            "Option B is cheaper here only because volume is steady and high enough. At a quarter of the traffic, option A wins.",
+            "B leaves out engineer time, on-call and the GPU shortages of the last lesson. Add those before deciding.",
+            "Relay also self-hosts for reasons the arithmetic does not show: fine-tuned weights and ticket text that stays in its own account."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Hosted API or self-hosted engine",
+          "options": [
+            {
+              "name": "Hosted per-token API",
+              "gain": [
+                "No GPUs, no capacity planning",
+                "Cost is zero when idle",
+                "Newest models with no upgrade work"
+              ],
+              "cost": [
+                "Rate limits and provider incidents",
+                "Data leaves your account",
+                "Per-token price at any volume"
+              ],
+              "choose": "Choose this for new features, spiky or low traffic, and any team without GPU on-call."
+            },
+            {
+              "name": "Self-hosted engine",
+              "gain": [
+                "Your own or fine-tuned weights, versions pinned",
+                "Data stays in your account",
+                "Cheaper per token at steady high use"
+              ],
+              "cost": [
+                "You own scaling, cold starts and upgrades",
+                "Idle replicas still cost money",
+                "GPU shortages become your outage"
+              ],
+              "choose": "Choose this when volume is steady and high, the model is your own, or data must stay put, and someone can carry the pager."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Comparing a token price with a GPU-hour price at full utilization",
+          "text": "A replica's cost per token is its hourly cost divided by the tokens it actually serves. Vendors quote the best case: a busy replica at maximum throughput. Your replicas idle at night and run below capacity to meet latency targets, so divide by your real utilization, which is often well under half."
+        },
+        {
+          "t": "check",
+          "q": "A new internal feature will send a few hundred requests a day to an open-weight model, with bursts during office hours. Nobody on the team has run GPUs before. Which rung fits?",
+          "options": [
+            "Your own vLLM engine on a Kubernetes GPU node pool",
+            "A dedicated deployment with one replica always running",
+            "A serverless per-token endpoint for that model",
+            "A serverless GPU function you write and maintain"
+          ],
+          "answer": 2,
+          "explain": "Low, bursty volume means per-token pricing costs little and idle costs nothing, and no one has to run GPUs. A dedicated replica would sit idle most of the day, and the other two add serving code and on-call the team cannot staff."
+        }
+      ]
+    },
+    {
+      "id": "d33-l2",
+      "title": "Inside a serving engine",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A serving engine is the program that holds the weights in accelerator memory, schedules requests into batches, and exposes an HTTP API. vLLM is the one Relay uses. Started with `vllm serve`, it offers OpenAI-compatible endpoints such as `/v1/chat/completions` and `/v1/models`, a `/health` endpoint, and Prometheus metrics at `/metrics`. Your gateway and code talk to it as if it were a hosted API."
+        },
+        {
+          "t": "code",
+          "lang": "yaml",
+          "title": "Relay triage replica on Kubernetes (excerpt)",
+          "code": "containers:\n- name: vllm\n  image: vllm/vllm-openai:<pinned-tag>\n  args:\n  - --model=/models/relay-triage-8b\n  - --served-model-name=relay-triage-8b\n  - --max-model-len=16384\n  - --max-num-seqs=64\n  - --max-num-batched-tokens=8192\n  - --gpu-memory-utilization=0.90\n  - --max-num-queued-reqs=128\n  - --enable-prefix-caching\n  resources:\n    limits:\n      nvidia.com/gpu: 1\n  readinessProbe:\n    httpGet: {path: /health, port: 8000}\n    periodSeconds: 10",
+          "notes": [
+            "`--max-model-len` sets the context limit; longer prompts get a 400 before any GPU work.",
+            "`--max-num-seqs` caps running sequences per step; `--max-num-batched-tokens` caps tokens per step, which trades TTFT against ITL.",
+            "`--gpu-memory-utilization` is the share of the card the engine may use. What is left after weights becomes KV cache.",
+            "`--max-num-queued-reqs` caps requests in flight, running or waiting. Beyond it the engine answers 503 so the caller can retry elsewhere.",
+            "The GPU is requested only under `limits`; Kubernetes treats that as the request too."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "The settings that matter and what each trades",
+          "columns": [
+            "",
+            "Raise it",
+            "Lower it",
+            "Watch"
+          ],
+          "rows": [
+            [
+              "max-model-len",
+              "Long inputs succeed",
+              "More sequences fit in the KV cache",
+              "400 errors for length; KV use per sequence"
+            ],
+            [
+              "max-num-seqs",
+              "More throughput per replica",
+              "Faster tokens per user",
+              "ITL percentiles; waiting count"
+            ],
+            [
+              "max-num-batched-tokens",
+              "Faster first token for long prompts",
+              "Steadier streams for running users",
+              "TTFT and ITL tails; memory spikes"
+            ],
+            [
+              "gpu-memory-utilization",
+              "Bigger KV cache",
+              "Room for other processes on the card",
+              "Startup log KV size; out-of-memory errors"
+            ],
+            [
+              "max-num-queued-reqs",
+              "Fewer refusals under bursts",
+              "Faster failure instead of long waits",
+              "503 count; queue time"
+            ]
+          ],
+          "verdict": "Change one setting at a time, rerun the same load test, and compare TTFT, ITL and goodput. Defaults move between vLLM versions, so read the startup log for the values actually in effect."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "One triage replica, last five minutes (from /metrics)",
+          "code": "vllm:num_requests_running        64      (cap: max-num-seqs 64)\nvllm:num_requests_waiting        37\nvllm:kv_cache_usage_perc        0.86\nvllm:num_preemptions_total      +0\nrequests finished             2,070      (6.9 per second)\nmean queue time               2.02 s     (request_queue_time_seconds)\nmean TTFT                     2.34 s     (time_to_first_token_seconds)\nITL p50                       31 ms      (inter_token_latency_seconds)\nHTTP 503 from queue cap           0",
+          "notes": [
+            "Running sits at the cap with requests waiting, so the sequence cap binds. KV usage below 1 and zero preemptions say memory does not.",
+            "Mean TTFT minus mean queue time is about 0.32 s, which is normal prefill for these prompts. The wait is the queue.",
+            "2,070 finished in 300 seconds is 6.9 per second, this replica's ceiling from Day 32.",
+            "No 503s yet: 64 running plus 37 waiting is 101, under the cap of 128. Past 128, callers start getting refusals."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "503s from the engine",
+          "text": "A 503 with the queue cap reached means the replica is full and working as configured. Check whether all replicas are full, which is a capacity problem, or only one, which is a routing problem. Then check whether the caller retried another replica or fell back, or retried the same one and made it worse."
+        },
+        {
+          "t": "p",
+          "text": "Other layers sit around the engine. KServe defines a model service as a Kubernetes resource and wires in autoscaling and rollout. Ray Serve runs vLLM replicas inside a Ray cluster with its own autoscaler. Managed platforms run their own engines behind similar endpoints. In every case, the engine's metrics are the ones that tell you why a request was slow."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Engine queue: long or short",
+          "options": [
+            {
+              "name": "Long or unbounded queue",
+              "gain": [
+                "No refusals during short bursts",
+                "Simple for callers"
+              ],
+              "cost": [
+                "Waits grow to tens of seconds before anyone notices",
+                "Callers time out on requests the engine still processes"
+              ],
+              "choose": "Choose this for offline or batch traffic where only completion matters."
+            },
+            {
+              "name": "Short queue with fast 503",
+              "gain": [
+                "Failures are quick and visible",
+                "Gateway can retry another replica or fall back"
+              ],
+              "cost": [
+                "Some refusals in bursts",
+                "Callers must handle 503 properly"
+              ],
+              "choose": "Choose this for interactive routes with a fallback path, as Relay has through LiteLLM."
+            }
+          ]
+        },
+        {
+          "t": "check",
+          "q": "A replica shows 64 running, 0 waiting, KV usage 0.99 and preemptions climbing. What is the binding limit?",
+          "options": [
+            "The max-num-seqs cap on running sequences",
+            "The queue cap set by max-num-queued-reqs",
+            "Memory for the KV cache",
+            "The context limit set by max-model-len"
+          ],
+          "answer": 2,
+          "explain": "With KV usage at 0.99 and preemptions rising, sequences are being evicted for lack of memory. Nothing is waiting, so neither the sequence cap nor the queue cap is turning requests away. Shorter contexts, fewer sequences, quantization or more replicas address it."
+        }
+      ]
+    },
+    {
+      "id": "d33-l3",
+      "title": "Queues, concurrency and warm replicas",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A web service replica starts in seconds. A GPU replica can take minutes, because it must find a GPU, pull a large image, load gigabytes of weights into accelerator memory, and warm the engine. That delay shapes every scaling decision: you scale on signals that rise early, and you keep enough warm capacity to absorb a spike while new replicas start."
+        },
+        {
+          "t": "flow",
+          "title": "A new triage replica, from decision to first request (illustrative times)",
+          "steps": [
+            {
+              "actor": "Autoscaler",
+              "label": "Decides to add a replica",
+              "detail": "KEDA polls the metric, by default every 30 seconds, and raises the desired replica count.",
+              "fail": "Scaling on CPU, which stays low while the GPU queue grows, means this step never happens."
+            },
+            {
+              "actor": "Scheduler",
+              "label": "Finds a node with a free GPU",
+              "detail": "If no GPU node has room, the cluster autoscaler must provision one, often several minutes.",
+              "fail": "Pod sits Pending with Insufficient nvidia.com/gpu when the node group is at its maximum."
+            },
+            {
+              "actor": "Node",
+              "label": "Pulls the image",
+              "detail": "Engine images run to many gigabytes. A node that has pulled it before skips this.",
+              "fail": "Minutes of image pull on fresh nodes; registry rate limits can stall it."
+            },
+            {
+              "actor": "Engine",
+              "label": "Loads weights",
+              "detail": "About 16 GB for Relay's 8B model, from a volume or object storage into accelerator memory.",
+              "fail": "Slow storage turns this into minutes; a wrong path crashes the pod in a loop."
+            },
+            {
+              "actor": "Engine",
+              "label": "Warms up and reports ready",
+              "detail": "It profiles memory, allocates the KV cache and captures execution graphs, then answers health checks.",
+              "fail": "A readiness probe that only checks the port sends traffic before the engine can serve."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Add the steps up and a replica on an existing node with a cached image might be ready in about 90 seconds; one that needs a new node can take five minutes or more. A pool that scales to zero overnight shows this as **the first request after an idle period taking 90 seconds**, or failing: Fireworks documents that a scaled-to-zero deployment answers 503 while it scales up."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Scale to zero or keep replicas warm",
+          "options": [
+            {
+              "name": "Scale to zero",
+              "gain": [
+                "No cost while idle",
+                "Fits rare or overnight traffic"
+              ],
+              "cost": [
+                "Minutes for the first request after idle, or 503s",
+                "Every burst starts cold"
+              ],
+              "choose": "Choose this for internal tools, batch endpoints and dev environments where a slow first call is acceptable."
+            },
+            {
+              "name": "Always-warm minimum",
+              "gain": [
+                "Steady latency from the first request",
+                "Headroom for spikes while new replicas start"
+              ],
+              "cost": [
+                "Pays for idle GPUs",
+                "Floor must be sized and revisited"
+              ],
+              "choose": "Choose this for customer-facing routes with a latency target, with the floor lowered only in known quiet hours."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "yaml",
+          "title": "KEDA ScaledObject scaling triage on concurrency (excerpt)",
+          "code": "apiVersion: keda.sh/v1alpha1\nkind: ScaledObject\nmetadata:\n  name: triage-vllm\nspec:\n  scaleTargetRef:\n    name: triage-vllm\n  minReplicaCount: 2\n  maxReplicaCount: 6\n  triggers:\n  - type: prometheus\n    metadata:\n      serverAddress: http://prometheus.monitoring:9090\n      query: >-\n        sum(vllm:num_requests_running{model_name=\"relay-triage-8b\"})\n        + sum(vllm:num_requests_waiting{model_name=\"relay-triage-8b\"})\n      threshold: \"48\"",
+          "notes": [
+            "The metric is requests in the engines, running plus waiting. The threshold of 48 per replica is 75 percent of the 64-sequence cap.",
+            "With two replicas full and 30 waiting, the total is 158, and 158 / 48 rounds up to 4 replicas.",
+            "Scaling on waiting alone would never add a replica while every replica is busy but nothing waits yet.",
+            "Scale-down speed is set through the HPA behavior settings. Scale down slowly, because scaling back up costs minutes."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Scale on queue depth and concurrency, or on CPU",
+          "options": [
+            {
+              "name": "Queue depth or concurrency",
+              "gain": [
+                "Tracks the real bottleneck, the GPU batch",
+                "Rises before latency targets break"
+              ],
+              "cost": [
+                "Needs Prometheus and an adapter such as KEDA",
+                "Threshold must come from a load test"
+              ],
+              "choose": "Choose this for any GPU inference pool."
+            },
+            {
+              "name": "CPU utilization",
+              "gain": [
+                "Built into Kubernetes, no extra parts"
+              ],
+              "cost": [
+                "The CPU is mostly idle while the GPU is saturated",
+                "Scales late or never"
+              ],
+              "choose": "Choose this only for CPU-bound services, such as the API pods in front of the model."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "p50 fine and p99 terrible during scale-up",
+          "text": "During the minutes a new replica takes to start, the existing ones queue. Requests that arrive in that window wait, which shows in p99 only. Look at replica readiness times against the latency spike. Fixes: a higher warm floor, pre-scaling before known peaks, a queue cap with fallback, and faster starts from cached images and local weights."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Relay's triage pool runs at a floor of 2 replicas. Marketing schedules a promotion for 10:00 on Thursday. What do you do on Wednesday, and why does the autoscaler alone not cover it?",
+          "answer": "Raise the floor to the replica count the load test says the promo peak needs, from about 09:30, for example with a scheduled scaler. The autoscaler reacts only after load arrives, and each new replica takes minutes to become ready, so the first minutes of the spike would queue or fail over."
+        },
+        {
+          "t": "check",
+          "q": "Relay's triage HPA targets 70 percent CPU. During a spike, waiting requests reach 150 and TTFT reaches 20 s, yet no replica is added. Why?",
+          "options": [
+            "The HPA is waiting for its cooldown to expire",
+            "The GPU nodes are full, so the HPA refuses to act",
+            "The engine's CPU use stays low while the GPU queue grows",
+            "Kubernetes cannot scale pods that request GPUs"
+          ],
+          "answer": 2,
+          "explain": "The work happens on the GPU, and the CPU mostly waits, so CPU stays under the target however long the queue gets. Full nodes would show new pods stuck Pending, and here none were created. Scale on running plus waiting requests instead."
+        }
+      ]
+    },
+    {
+      "id": "d33-l4",
+      "title": "Capacity planning and placement",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Capacity planning** turns a latency target and a traffic forecast into a replica count. The input is a load test on one replica with real prompt and output lengths. Tools such as GuideLLM and NVIDIA's GenAI-Perf send requests at rising rates and report TTFT, ITL and throughput percentiles, which is exactly what the plan needs."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Load test, one triage replica, prompts and outputs sampled from production",
+          "code": "target: TTFT p95 <= 1 s and ITL p95 <= 50 ms\n\nrate req/s  ttft_p95  itl_p95  e2e_p95  success  meets target\n    2         0.35s    24 ms     7.5s     100%      100%\n    4         0.42s    28 ms     8.8s     100%       99%\n    6         0.80s    37 ms    11.9s     100%       94%\n    7         3.90s    41 ms    16.2s     100%       52%\n    8        14.80s    41 ms    27.1s      97%        4%",
+          "notes": [
+            "The highest rate that holds both p95 targets is 6 requests per second. That is the replica's planning capacity.",
+            "At 7 and 8 the replica is past saturation, about 6.9 per second, so TTFT is queue time. Throughput barely rises while success falls.",
+            "End-to-end is roughly TTFT plus 299 tokens times ITL: 0.80 + 299 x 0.037 = 11.9 s at 6 per second.",
+            "Test with production-shaped prompts. A test with 200-token prompts would report a much higher capacity than triage will ever see."
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "From load test to replica count",
+          "code": "peak arrivals (promo, measured last quarter)      16 req/s\ncapacity per replica at target                     6 req/s\nplan each replica at 75 percent                  4.5 req/s\nreplicas for peak: 16 / 4.5 = 3.6            ->    4\nplus one for a replica lost or restarting    ->    5\nquiet hours, 2 req/s: 2 / 4.5 = 0.4          ->    1, floor 2 for redundancy\n\nKEDA: minReplicaCount 2, maxReplicaCount 6",
+          "notes": [
+            "The 25 percent headroom absorbs bursts within a minute, which the autoscaler is too slow to catch.",
+            "The extra replica covers a node failure or a rolling upgrade during the peak.",
+            "A maximum of 6 leaves one replica above the plan. The cluster must actually be able to place 6 GPU pods, which the next part covers."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Reserved, on-demand or spot GPUs",
+          "options": [
+            {
+              "name": "Reserved or committed",
+              "gain": [
+                "Lowest price per hour for the commitment",
+                "Capacity that is there when you need it"
+              ],
+              "cost": [
+                "Paid whether used or not",
+                "Locked to a type and region for the term"
+              ],
+              "choose": "Choose this for the floor that runs all day, such as Relay's two triage replicas."
+            },
+            {
+              "name": "On-demand",
+              "gain": [
+                "No commitment",
+                "Billed only while running"
+              ],
+              "cost": [
+                "Higher hourly price",
+                "Not guaranteed when GPUs are scarce"
+              ],
+              "choose": "Choose this for peak replicas above the floor."
+            },
+            {
+              "name": "Spot",
+              "gain": [
+                "Deep discount on spare capacity"
+              ],
+              "cost": [
+                "Can be reclaimed with short notice",
+                "In-flight generations are lost unless drained"
+              ],
+              "choose": "Choose this for retryable work such as nightly eval runs, re-embedding and backfills."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "On AWS a spot interruption arrives as a notice two minutes before the instance stops. That is enough for an inference pod to stop accepting requests and finish the ones in flight, if something acts on it: a termination handler such as the AWS Node Termination Handler or Karpenter's interruption handling cordons and drains the node. Without one, **a spot preemption drops in-flight generations**, and callers see connection resets mid-stream."
+        },
+        {
+          "t": "h",
+          "text": "Placement: why the same GPU count gives different capacity"
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "kubectl describe pod triage-vllm-7d9f-x2k4q (events)",
+          "code": "Events:\n  Type     Reason             From                Message\n  Warning  FailedScheduling   default-scheduler   0/7 nodes are available:\n    2 Insufficient nvidia.com/gpu, 3 node(s) didn't match Pod's node\n    affinity/selector, 2 node(s) had untolerated taint {workload: training}.\n    preemption: 0/7 nodes are available: 2 No preemption victims found\n    for incoming pod, 5 Preemption is not helpful for scheduling.\n  Normal   NotTriggerScaleUp  cluster-autoscaler  pod didn't trigger\n    scale-up: 1 max node group size reached",
+          "notes": [
+            "Seven nodes, three reasons: 2 + 3 + 2 = 7. The two inference GPU nodes are full.",
+            "Three CPU nodes fail the selector, correctly. Two GPU nodes belong to the training pool and carry a taint the pod does not tolerate.",
+            "The cluster autoscaler cannot add an inference node because the node group is already at its maximum size.",
+            "So the cluster holds idle GPUs this pod may not use, and none it may. The fix is a quota or policy decision; a restart changes nothing."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "GPU count alone does not give capacity. Free GPUs may be on nodes reserved for training, in the wrong region, or split one per node when a pod needs two on the same machine, which is **fragmentation**. Replicas that are not warm do not count during a spike. Day 36 covers sizing the hardware itself; this lesson is about whether the hardware you have can be used when you need it."
+        },
+        {
+          "t": "tradeoff",
+          "title": "One large GPU or several smaller ones",
+          "options": [
+            {
+              "name": "One large GPU per replica",
+              "gain": [
+                "More KV cache per replica, more sequences each",
+                "Fits bigger models without splitting"
+              ],
+              "cost": [
+                "Coarse scaling steps and bigger failure units",
+                "Large cards are scarcer in many regions"
+              ],
+              "choose": "Choose this when the model or its context needs the memory, or per-replica concurrency matters most."
+            },
+            {
+              "name": "Several smaller GPUs",
+              "gain": [
+                "Finer scaling and smaller failure units",
+                "Easier to find and place"
+              ],
+              "cost": [
+                "A model that does not fit must be split across GPUs, adding communication",
+                "Split replicas need GPUs on the same node"
+              ],
+              "choose": "Choose this when the model fits one smaller card, as Relay's 8B triage model fits one 48 GB card."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Planning to the maximum the cluster cannot reach",
+          "text": "A maxReplicaCount of 6 means nothing if the node group allows only 4 GPU nodes or the region has no on-demand capacity that morning. Check node group limits, quotas and taints as part of the capacity plan, and test a scale-up to the maximum before the event that needs it."
+        },
+        {
+          "t": "check",
+          "q": "A load test shows one replica meets the latency target up to 6 requests per second. Peak traffic is 9 requests per second. The team plans 2 replicas, since 2 x 6 = 12. What is wrong with the plan?",
+          "options": [
+            "Nothing; 12 is above 9 with room to spare",
+            "It leaves no headroom for bursts or for losing a replica",
+            "Replicas cannot share traffic evenly enough to add up",
+            "Load tests overstate capacity by about half"
+          ],
+          "answer": 1,
+          "explain": "At 9 of 12 the pool runs at 75 percent, with no slack for bursts inside a minute. If one replica restarts, the other gets 9 requests per second against a capacity of 6 and queues badly. Plan at about 75 percent of tested capacity and add one replica for failure: 9 / 4.5 = 2, plus 1 makes 3."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "The first request after an idle period takes 90 seconds, or returns 503",
+      "causes": [
+        "The pool or deployment scaled to zero and is cold starting",
+        "Image pull or weight load on a fresh node"
+      ],
+      "look": "Replica count over the idle period, and pod events and startup logs for the first replica.",
+      "confirm": "Replica count was zero before the request, and the startup log shows weight load and warmup during the wait.",
+      "fix": "Keep a warm floor during business hours, pre-warm before known traffic, and cache the image and weights on nodes. Costs idle GPU time."
+    },
+    {
+      "symptom": "503 or 429 from the engine with its queue full",
+      "causes": [
+        "All replicas saturated",
+        "One replica overloaded by uneven routing",
+        "Queue cap set lower than bursts need"
+      ],
+      "look": "Running and waiting per replica, and the 503 count per replica.",
+      "confirm": "All replicas at their caps means capacity; one replica full while others idle means routing.",
+      "fix": "Add replicas or scale earlier for capacity; use least-outstanding-requests routing for skew; have the gateway retry another replica or fall back."
+    },
+    {
+      "symptom": "Pods Pending with Insufficient nvidia.com/gpu",
+      "causes": [
+        "GPU nodes full and the node group at its maximum",
+        "Free GPUs on tainted or differently labeled nodes",
+        "No on-demand capacity in the region"
+      ],
+      "look": "The pod's FailedScheduling event and the cluster autoscaler's message.",
+      "confirm": "The event counts nodes by reason, and the autoscaler reports a maximum reached or a provisioning failure.",
+      "fix": "Raise the node group limit or quota, allow a second pool or region, or reserve capacity for the floor. A restart changes nothing."
+    },
+    {
+      "symptom": "p50 fine and p99 terrible during scale-up",
+      "causes": [
+        "New replicas take minutes to become ready",
+        "Readiness probe passes before the engine can serve"
+      ],
+      "look": "Replica ready times against the latency spike, and the readiness probe definition.",
+      "confirm": "The spike begins at scale-up and ends when new replicas report ready.",
+      "fix": "Higher warm floor, pre-scaling for known peaks, a queue cap with fallback, and a readiness check that proves the engine can generate."
+    },
+    {
+      "symptom": "A spot preemption drops in-flight generations",
+      "causes": [
+        "No handler acts on the interruption notice",
+        "Interactive traffic placed on spot nodes"
+      ],
+      "look": "Node events for interruption, and client errors at the same time.",
+      "confirm": "Connection resets mid-stream line up with a spot interruption on that node.",
+      "fix": "Run a termination handler that cordons and drains, keep interactive floors on reserved or on-demand capacity, and retry idempotent requests at the gateway."
+    },
+    {
+      "symptom": "Queue grows and TTFT climbs, but the autoscaler adds no replicas",
+      "causes": [
+        "Autoscaling on CPU, which stays low while the GPU queue grows",
+        "Scaling on waiting only, with a threshold never reached"
+      ],
+      "look": "The autoscaler's metric and its current value during the spike.",
+      "confirm": "The metric stays under its target while waiting requests rise.",
+      "fix": "Scale on running plus waiting requests per replica, with a threshold from the load test."
+    },
+    {
+      "symptom": "Load test capacity looked fine but production saturates at half the expected rate",
+      "causes": [
+        "Test prompts or outputs shorter than production",
+        "Test ran with a warm prefix cache production does not get"
+      ],
+      "look": "Prompt and output length distributions in the test against production.",
+      "confirm": "Production prompts are much longer, or prefix hit rate in production is far below the test.",
+      "fix": "Rerun the load test with sampled production requests, and plan from that."
+    },
+    {
+      "symptom": "Replica crash-loops right after scheduling with an engine error at startup",
+      "causes": [
+        "Context limit too large for the card's KV cache",
+        "Weights path or format wrong",
+        "Driver or CUDA version mismatch on a new node image"
+      ],
+      "look": "The container's last log lines before each restart.",
+      "confirm": "The same startup error repeats on every restart.",
+      "fix": "Fix the setting or path, or pin the node image and engine version together."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Serving engine",
+      "def": "The program that loads model weights into accelerator memory, batches requests and exposes an inference API, such as vLLM."
+    },
+    {
+      "term": "Dedicated deployment",
+      "def": "A model served on GPUs reserved for one customer by a managed platform, billed by GPU time rather than per token."
+    },
+    {
+      "term": "Serverless GPU function",
+      "def": "Code in a container that a platform starts on GPUs per burst of requests and bills per second, with cold starts when scaling up."
+    },
+    {
+      "term": "Cold start",
+      "def": "The time a new replica needs before it can serve: finding a GPU, pulling the image, loading weights and warming the engine."
+    },
+    {
+      "term": "Warm floor",
+      "def": "The minimum number of ready replicas kept running so traffic never waits for a cold start."
+    },
+    {
+      "term": "Admission control",
+      "def": "Refusing requests beyond a set queue or concurrency limit, quickly and explicitly, instead of letting waits grow."
+    },
+    {
+      "term": "KEDA",
+      "def": "A Kubernetes autoscaler that scales workloads on external metrics, such as a Prometheus query on queue depth."
+    },
+    {
+      "term": "Capacity planning",
+      "def": "Turning a latency target, a load test and a traffic forecast into a replica count with headroom and redundancy."
+    },
+    {
+      "term": "Spot capacity",
+      "def": "Spare cloud capacity sold at a discount that the provider can reclaim with short notice."
+    },
+    {
+      "term": "Reserved capacity",
+      "def": "Instances committed for a term at a lower hourly price, paid for whether used or not."
+    },
+    {
+      "term": "GPU fragmentation",
+      "def": "Free GPUs spread across nodes or pools in a way that no pending pod can use."
+    },
+    {
+      "term": "Taint",
+      "def": "A Kubernetes node marking that repels pods unless they declare a matching toleration, used to reserve nodes for some workloads."
+    }
+  ],
+  "apply": {
+    "title": "Load test the endpoint your project calls",
+    "minutes": 20,
+    "steps": [
+      "Collect twenty real prompts from your project and note their input and expected output lengths.",
+      "Write a small script that sends them at 1, then 4, then 8 concurrent requests to the model endpoint you use, recording TTFT and total time for each request.",
+      "For each concurrency level, compute the p50 and p95 of TTFT and total time, and the count of errors such as 429 or 503.",
+      "Write down the highest concurrency that still meets a latency target you choose, and compare it with the peak concurrency your project expects."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d33-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "autoscaling",
+        "gpu-serving"
+      ],
+      "diagnostic": true,
+      "q": "Why is CPU utilization a poor autoscaling signal for a GPU model server?",
+      "options": [
+        "CPU metrics are not available inside containers that use GPUs",
+        "The CPU stays mostly idle while the GPU queue grows",
+        "CPU utilization changes too fast for an autoscaler to follow",
+        "GPU servers cannot run more than one replica per node"
+      ],
+      "answer": 1,
+      "explain": "Model work runs on the accelerator, and the server's CPU mostly waits on it, so CPU can stay low while requests pile up. Queue depth or concurrency rises with the real bottleneck.",
+      "why": [
+        "CPU metrics are available as for any container; they just do not reflect the bottleneck.",
+        "",
+        "The problem is that CPU does not move, not that it moves too fast.",
+        "Placement is a separate question; the signal is wrong even with one replica per node."
+      ]
+    },
+    {
+      "id": "d33-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "gpu-scheduling",
+        "placement"
+      ],
+      "context": "Relay's autoscaler raised the triage pool to 5 replicas, but the fifth pod has been Pending for 20 minutes.",
+      "artifact": {
+        "lang": "text",
+        "title": "kubectl describe pod (events)",
+        "code": "Warning  FailedScheduling   default-scheduler   0/6 nodes are available:\n  4 Insufficient nvidia.com/gpu, 2 node(s) didn't match Pod's node\n  affinity/selector.\nNormal   NotTriggerScaleUp  cluster-autoscaler  pod didn't trigger\n  scale-up: 1 max node group size reached"
+      },
+      "q": "What is the fix?",
+      "options": [
+        "Restart the pending pod so it is scheduled again",
+        "Lower the pod's GPU request to half a GPU",
+        "Add a toleration so it can use the CPU nodes",
+        "Raise the GPU node group maximum or the GPU quota"
+      ],
+      "answer": 3,
+      "explain": "All four GPU nodes are full and the cluster autoscaler refuses to add another because the node group is at its maximum. Only more allowed GPU nodes let the pod schedule. The two other nodes are CPU nodes that rightly fail the selector.",
+      "why": [
+        "The scheduler retries on its own; nothing about the cluster changes on restart.",
+        "GPUs are requested as whole devices; a fractional request is not how this resource works.",
+        "CPU nodes have no GPU, so the pod could not run there even if allowed.",
+        ""
+      ]
+    },
+    {
+      "id": "d33-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "cold-start",
+        "scale-to-zero"
+      ],
+      "context": "An internal analytics feature calls a dedicated deployment of an open-weight model. Users say the first question each morning takes about 90 seconds; later questions take 2 seconds. The deployment is configured with a minimum of 0 replicas.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "The deployment scaled to zero overnight and cold starts on the first call",
+        "The prompt cache is empty each morning, so prefill is slow",
+        "The provider rate limits the first request of each day",
+        "The model is quantized and dequantizes on first use"
+      ],
+      "answer": 0,
+      "explain": "A minimum of zero lets the deployment shut down when idle, and the first request must wait for a GPU, weight load and warmup. An empty prefix cache costs fractions of a second, not 88 seconds.",
+      "why": [
+        "",
+        "Prefill of even a long prompt takes well under a few seconds on a warm replica.",
+        "Rate limits return 429 quickly; they do not hold a request for 90 seconds.",
+        "Quantized weights load in that format; there is no 90-second conversion on first use."
+      ]
+    },
+    {
+      "id": "d33-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "serving-ladder",
+        "hosted-vs-self-hosted"
+      ],
+      "context": "Relay wants to try an open-weight model for drafting product descriptions. Expected volume is a few thousand requests a week, mostly during work hours. The model is available as-is on several providers. No one on the team has run GPU infrastructure.",
+      "q": "Which approach fits best for the first months?",
+      "options": [
+        "A vLLM pool on the existing Kubernetes cluster",
+        "A dedicated deployment with two replicas always on",
+        "A serverless per-token endpoint for that model",
+        "Reserved GPU instances bought for one year"
+      ],
+      "answer": 2,
+      "explain": "Low, uncertain volume and a stock model make per-token pricing cheap and commitment-free, with nothing to operate. Every other option pays for GPUs that would mostly sit idle and adds operations the team cannot staff.",
+      "why": [
+        "This adds GPU operations the team has never done, for a few thousand requests a week.",
+        "Two always-on replicas idle most of the week.",
+        "",
+        "A one-year commitment for an experiment with unknown volume locks in waste."
+      ]
+    },
+    {
+      "id": "d33-q05",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "cold-start",
+        "autoscaling"
+      ],
+      "q": "Which of these add to the time before a new GPU replica can serve its first request? Select all that apply.",
+      "options": [
+        "Provisioning a new GPU node when none has room",
+        "Pulling a multi-gigabyte engine image",
+        "Loading the model weights into accelerator memory",
+        "Engine warmup: memory profiling and graph capture",
+        "The length of the system prompt Relay sends",
+        "The client's streaming setting"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "explain": "Node provisioning, image pull, weight load and warmup all happen before the replica is ready. Prompt length and streaming affect each request once the replica serves, not the startup."
+    },
+    {
+      "id": "d33-q06",
+      "type": "order",
+      "level": 2,
+      "tags": [
+        "capacity-planning",
+        "load-testing"
+      ],
+      "q": "Put the steps of sizing a replica pool in order.",
+      "items": [
+        "Sample real prompts and output lengths from production",
+        "Load test one replica at rising request rates",
+        "Find the highest rate that meets the latency target",
+        "Divide forecast peak by a planned share of that rate",
+        "Add a replica for failures and check the cluster can place them all"
+      ],
+      "explain": "The test must use real request shapes, its result is the rate that meets the target rather than the maximum, the plan keeps headroom, and the last step checks that quotas and node groups can actually hold the count."
+    },
+    {
+      "id": "d33-q07",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "serving-ladder",
+        "cost-shape"
+      ],
+      "q": "Match each serving option to how you pay for it.",
+      "pairs": [
+        [
+          "Per-token hosted API",
+          "Tokens in and out, nothing when idle"
+        ],
+        [
+          "Dedicated deployment",
+          "GPU time on replicas the platform runs for you"
+        ],
+        [
+          "Serverless GPU function",
+          "Container seconds, running code and an image you maintain"
+        ],
+        [
+          "Own engine on Kubernetes",
+          "Instance hours, plus drivers, upgrades and on-call"
+        ]
+      ],
+      "explain": "Moving down the ladder shifts cost from tokens to time and adds responsibility at each step. The cost shape decides whether low utilization hurts you."
+    },
+    {
+      "id": "d33-q08",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "capacity-planning",
+        "load-testing"
+      ],
+      "context": "Relay plans each replica at 75 percent of its tested capacity, rounds up, and adds one replica for failures. Peak traffic for a new summary route is forecast at 12 requests per second.",
+      "artifact": {
+        "lang": "text",
+        "title": "Load test, one replica (target: TTFT p95 <= 1 s, ITL p95 <= 50 ms)",
+        "code": "rate req/s  ttft_p95  itl_p95\n    4         0.40s    27 ms\n    6         0.62s    33 ms\n    8         0.95s    46 ms\n   10         4.10s    52 ms"
+      },
+      "q": "How many replicas does the plan call for?",
+      "options": [
+        "2",
+        "3",
+        "4",
+        "5"
+      ],
+      "answer": 1,
+      "explain": "The highest rate meeting both targets is 8 per second. At 75 percent that is 6 per second per replica, so 12 / 6 = 2 replicas, plus 1 for failures makes 3. The 10 per second row misses both targets, so it is not the replica's capacity.",
+      "why": [
+        "Two replicas leaves no room for losing one at peak.",
+        "",
+        "Four would follow from planning at 8 x 0.5, which is not the rule stated.",
+        "Five follows from planning on the 4 per second row: 4 x 0.75 = 3, so 12 / 3 = 4, plus 1. But 8 per second also meets the target."
+      ]
+    },
+    {
+      "id": "d33-q09",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "spot-capacity",
+        "capacity-planning"
+      ],
+      "q": "Relay re-embeds its help center nightly on its own GPUs. The job is checkpointed and safe to retry, and must finish by 06:00. Which capacity fits best?",
+      "options": [
+        "Reserved instances shared with the triage floor",
+        "Spot instances, with retries for interrupted shards",
+        "On-demand instances held all night as a buffer",
+        "The triage pool's replicas during quiet hours"
+      ],
+      "answer": 1,
+      "explain": "Retryable, checkpointed batch work with a deadline hours away is what spot capacity is for: a deep discount, and interruptions only cost a retry. Borrowing the triage floor risks the latency of live traffic.",
+      "why": [
+        "Reserved floor capacity is sized for live triage; sharing it risks that latency target.",
+        "",
+        "On-demand works but pays full price for work that tolerates interruption.",
+        "Running batch work on the live pool competes with customer traffic."
+      ]
+    },
+    {
+      "id": "d33-q10",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "spot-capacity",
+        "reliability"
+      ],
+      "context": "A team moved part of an interactive inference pool to spot nodes to save money. Twice this week, about 40 streaming responses broke mid-answer at the same moment. Node events show an EC2 spot interruption warning two minutes before each node disappeared.",
+      "q": "What is the best fix?",
+      "options": [
+        "Raise client timeouts so streams survive the interruption",
+        "Move the whole pool back to reserved capacity",
+        "Disable streaming on the spot replicas",
+        "Drain nodes on the interruption notice and keep the floor off spot"
+      ],
+      "answer": 3,
+      "explain": "The two-minute notice is enough to stop routing new requests and let short generations finish, if a handler cordons and drains the node. Keeping the warm floor on reserved or on-demand capacity limits how much any interruption can take away. Longer timeouts cannot save a stream from a node that is gone.",
+      "why": [
+        "The node is terminated; no timeout keeps its streams alive.",
+        "This works but gives up the savings when a drain handler would solve the problem.",
+        "Non-streaming requests are lost the same way when the node disappears.",
+        ""
+      ]
+    },
+    {
+      "id": "d33-q11",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "load-balancing",
+        "admission-control"
+      ],
+      "context": "Relay's triage pool has three replicas. Callers report a burst of 503s.",
+      "artifact": {
+        "lang": "text",
+        "title": "Per-replica engine metrics at the time of the 503s",
+        "code": "replica  running  waiting  http_503/min\ntri-0         64       64           212\ntri-1         11        0             0\ntri-2          9        0             0\n\nservice: sessionAffinity: ClientIP"
+      },
+      "q": "What is the most likely cause?",
+      "options": [
+        "The pool lacks capacity and needs more replicas",
+        "Client IP affinity pins most traffic to one replica",
+        "tri-1 and tri-2 have failed readiness checks",
+        "The queue cap of 128 is too low for triage"
+      ],
+      "answer": 1,
+      "explain": "One replica is full and refusing while two are nearly idle, so the pool has capacity and routing is uneven. Client IP affinity sends everything from one source, here the gateway, to the same replica. Use per-request balancing that favors the least busy replica.",
+      "why": [
+        "Two replicas are almost idle; total capacity is not the problem.",
+        "",
+        "Replicas failing readiness would receive no traffic, yet tri-1 and tri-2 are running requests.",
+        "A larger queue on tri-0 would turn fast 503s into long waits while the others stay idle."
+      ]
+    },
+    {
+      "id": "d33-q12",
+      "type": "open",
+      "level": 3,
+      "tags": [
+        "autoscaling",
+        "cold-start"
+      ],
+      "context": "During each morning ramp, Relay's triage p50 TTFT stays near 0.3 s while p99 jumps to 25 s for about six minutes, then recovers. The autoscaler adds two replicas during that window.",
+      "q": "Explain what is happening and what you would change.",
+      "rubric": [
+        "New replicas need minutes to become ready, so existing ones queue during the ramp",
+        "Only requests arriving in that window wait, which shows in the tail and not the median",
+        "Confirm by lining up replica ready times with the p99 spike",
+        "Fixes: higher warm floor or scheduled pre-scaling before the ramp, faster starts from cached images and weights",
+        "A queue cap with fallback so the tail fails over quickly instead of waiting"
+      ],
+      "model": "The ramp outgrows the warm replicas, and the two new ones take minutes to pull, load weights and warm up. Meanwhile the existing replicas queue, so requests arriving in that window wait and the p99 jumps while most requests stay fast. I would confirm by comparing replica ready times with the spike, then raise the floor before the usual ramp, cache images and weights on nodes, and cap the queue so excess falls back quickly."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d33-x1",
+      "title": "Monday morning: triage times out",
+      "brief": "On Monday from 08:55 to 09:20, triage requests time out or return 503, and tickets pile up. On Friday a cost-saving change let the triage pool scale to zero overnight and switched its autoscaler to the cluster's standard CPU-based HPA. Also on Friday, a new triage model revision was deployed. A teammate wants to roll back the model.",
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Roll back the model revision deployed on Friday",
+            "Plot replica count, running and waiting requests for 08:30 to 09:30",
+            "Read a sample of triage outputs for quality problems",
+            "Restart the triage deployment to reset its state"
+          ],
+          "answer": 1,
+          "explain": "Timeouts and 503s are a capacity or availability symptom, and the replica and queue history shows in one chart whether the pool was too small. A model revision would show as wrong answers, while these are timeouts. Restarting erases the evidence.",
+          "reveal": "Replicas were 0 until 08:56, then 1 from 08:57 onward. That single replica ran at its 64-sequence cap with up to 64 waiting from 09:00, and returned 503s once in-flight requests reached 128.",
+          "artifact": {
+            "lang": "text",
+            "title": "Triage pool, Monday",
+            "code": "time   replicas  running  waiting  http_503/min  cpu_util\n08:50         0        -        -             -         -\n08:56         0        -        -             -         -\n08:57         1       12        0             0       21%\n09:05         1       64       64           140       34%\n09:15         1       64       64           310       36%\n09:20         2       64       38             0       35%"
+          }
+        },
+        {
+          "q": "Why did the autoscaler not add replicas sooner?",
+          "options": [
+            "The model revision is slower than the previous one",
+            "CPU stayed near 35 percent while the GPU queue was full",
+            "The cluster had no GPU nodes available that morning",
+            "KEDA was polling too slowly to notice the change"
+          ],
+          "answer": 1,
+          "explain": "The HPA targets CPU, and the engine's CPU stays low however full the GPU queue is. The second replica at 09:20 came from a manual scale-up. No Pending pods appeared, so GPU availability was not the limit.",
+          "reveal": "The HPA status shows a CPU target of 70 percent and a current value of 35 percent all morning. An engineer scaled to 2 by hand at 09:18."
+        },
+        {
+          "q": "What configuration fixes this?",
+          "options": [
+            "Lower the HPA CPU target to 30 percent",
+            "Scale on running plus waiting requests with KEDA, floor 2 on weekdays",
+            "Remove the queue cap so requests wait instead of failing",
+            "Roll back the model revision and keep the HPA"
+          ],
+          "answer": 1,
+          "explain": "Running plus waiting tracks the real bottleneck, and a weekday floor of 2 removes the cold start for the first tickets. A lower CPU target would still be a proxy that drifts with the engine version, and removing the cap turns 503s into long timeouts.",
+          "reveal": "With KEDA on running plus waiting at 48 per replica and a scheduled floor of 2 from 07:30 on weekdays, a replay of Monday's traffic stays under a 1 s TTFT p95 with 3 replicas at peak."
+        },
+        {
+          "q": "The team still wants overnight savings. What is the safest way to keep them?",
+          "options": [
+            "Keep scale to zero and accept the morning failures",
+            "Scale to zero at night and pre-warm to the floor before 07:30",
+            "Keep 6 replicas all night",
+            "Move triage to spot instances at night only"
+          ],
+          "answer": 1,
+          "explain": "Nights are quiet, so scaling to zero saves real money; a scheduled pre-warm before the morning ramp removes the cold start customers saw. Overnight tickets wait for one cold start, which the team accepts because triage at night is not customer-facing in real time."
+        }
+      ],
+      "debrief": "Root cause: the pool scaled to zero overnight, and the new CPU-based autoscaler never saw the GPU queue, so one replica carried the morning ramp and refused requests past its queue cap. The model revision, the obvious suspect, played no part. Fixes: scale on running plus waiting requests, a weekday floor with scheduled pre-warm, and scale to zero only in hours when a cold start is acceptable. The lesson: check replica count and queue history before blaming a model, and never scale a GPU pool on CPU."
+    },
+    {
+      "id": "d33-x2",
+      "title": "Design review: serving a fine-tuned extraction model",
+      "brief": "Relay will extract line items from merchants' supplier invoices with a fully fine-tuned open-weight 8B model. Launch is to 50 merchants, about 0.3 requests per second during business hours and almost nothing at night. The latency target is p95 under 3 seconds in business hours. The team has no one on GPU on-call. The shared per-token endpoints of the providers the team uses serve only their catalog models, not customer-uploaded full fine-tunes.",
+      "steps": [
+        {
+          "q": "Which rung fits the launch?",
+          "options": [
+            "A vLLM pool on Relay's own Kubernetes GPU nodes",
+            "A dedicated deployment of the fine-tuned weights on a managed platform",
+            "A serverless GPU function the team writes around vLLM",
+            "The catalog model on a shared per-token endpoint"
+          ],
+          "answer": 1,
+          "explain": "The custom weights rule out the shared endpoint, and the lack of on-call rules out running the engine yourself. A serverless function would work but makes the team own the serving container and its upgrades. A managed dedicated deployment serves the weights with the platform running the engine.",
+          "reveal": "Two platforms the team uses accept full fine-tuned weights for dedicated deployments, billed by GPU time while replicas run, with minimum and maximum replica settings."
+        },
+        {
+          "q": "How do you set the minimum replicas?",
+          "options": [
+            "0 at all times to save money",
+            "1 during business hours, 0 at night",
+            "3 at all times for safety",
+            "1 at all times, including weekends"
+          ],
+          "answer": 1,
+          "explain": "At 0.3 requests per second one replica is plenty, and keeping it warm in business hours avoids cold starts that would break the 3-second target. Night traffic is near zero, so paying for an idle GPU then buys little.",
+          "reveal": "Night requests are about 20 per night, from merchants in other time zones. With a minimum of 0, the first one waits through a cold start and the platform answers 503 until a replica is ready."
+        },
+        {
+          "q": "What must the client do about those night requests?",
+          "options": [
+            "Nothing; the platform handles cold starts invisibly",
+            "Retry 503s with backoff, or queue night jobs and process them async",
+            "Send night requests to the base catalog model instead",
+            "Lower the latency target to fit night traffic"
+          ],
+          "answer": 1,
+          "explain": "A scaled-to-zero deployment refuses with 503 while it warms, so the client must retry with backoff or treat invoices as async jobs, which suits extraction anyway. Swapping to the base model gives different, untested output."
+        },
+        {
+          "q": "At what point would you revisit self-hosting?",
+          "options": [
+            "After the platform's first serious incident affects extraction",
+            "When steady volume beats the managed price and someone can be on call",
+            "As soon as the model is retrained on a larger invoice set",
+            "Never, since a managed platform will always cost less to run"
+          ],
+          "answer": 1,
+          "explain": "Self-hosting pays off with steady high utilization and an operations team, both of which the launch lacks. Recompute the break-even with real utilization once volume is known. One incident or a retrain changes neither condition."
+        }
+      ],
+      "debrief": "The constraints did most of the work: custom weights ruled out shared endpoints, no on-call ruled out self-hosting, and low volume with business-hour peaks pointed to a dedicated deployment with a warm replica by day and scale to zero by night. The client handles cold-start 503s by retrying or by treating extraction as an async job. The general lesson: list what each rung makes you own, cross out the rungs a hard constraint forbids, and revisit the choice when volume and staffing change."
+    }
+  ],
+  "uses": [
+    {
+      "when": "A team wants to serve an open-weight model and is debating renting an endpoint against running vLLM itself.",
+      "reach": "The serving ladder: list what each rung makes you own, then compute cost at your real utilization.",
+      "why": "Per-token pricing tracks traffic while hours cost the same idle or busy, so utilization decides the cheaper option.",
+      "skip": "Frontier models only available through their provider's API, where there is no rung to choose."
+    },
+    {
+      "when": "A GPU inference pool queues during spikes while its autoscaler reports nothing wrong.",
+      "reach": "KEDA with a Prometheus trigger on running plus waiting requests, threshold from a load test.",
+      "why": "The GPU queue is the bottleneck, and the CPU the default autoscaler watches stays low.",
+      "skip": "Hosted endpoints, where the provider scales for you and you tune client concurrency instead."
+    },
+    {
+      "when": "An internal tool or dev environment calls a model a few times an hour.",
+      "reach": "Scale to zero on a dedicated deployment or a serverless GPU function, with client retries on cold-start 503s.",
+      "why": "Idle time costs nothing, and the occasional slow first call is acceptable for internal use.",
+      "skip": "Customer-facing routes with a latency target, which need a warm floor."
+    },
+    {
+      "when": "A marketing event or a daily ramp is predictable.",
+      "reach": "Scheduled pre-scaling of the warm floor ahead of the event, with the autoscaler handling the rest.",
+      "why": "New GPU replicas take minutes, so reacting after the spike starts leaves a window of queueing.",
+      "skip": "Unpredictable traffic, where headroom and a queue cap with fallback do the work."
+    },
+    {
+      "when": "A team must say how many GPUs to reserve for next quarter.",
+      "reach": "A load test with production-shaped requests, planning at about 75 percent of capacity at target, plus one replica for failures.",
+      "why": "Capacity is the highest rate that still meets latency targets, which is below the most the replica can process.",
+      "skip": "Workloads already on per-token APIs, where the provider's rate limits are the planning input."
+    },
+    {
+      "when": "Nightly evals, backfills or re-embedding run on your own GPUs.",
+      "reach": "Spot capacity with checkpointing and retries per shard.",
+      "why": "The discount is large and an interruption costs only a retry for work nobody waits on.",
+      "skip": "Interactive floors, or batch jobs whose deadline leaves no time for retries."
+    },
+    {
+      "when": "Pods stay Pending even though the cluster dashboard shows idle GPUs.",
+      "reach": "Read the pod's scheduling events for each reason, then check taints, node groups, quotas and how many GPUs each pod needs per node.",
+      "why": "Idle GPUs may be reserved by taints, in another pool, or fragmented across nodes.",
+      "skip": "Single-node setups, where the only question is whether the card is free."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Online Serving",
+      "by": "vLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.vllm.ai/en/latest/serving/online_serving/",
+      "why": "The endpoints `vllm serve` exposes, health checks and metrics. Read this before putting a gateway in front of a vLLM pool."
+    },
+    {
+      "title": "Schedule GPUs",
+      "by": "Kubernetes documentation",
+      "kind": "docs",
+      "url": "https://kubernetes.io/docs/tasks/manage-gpus/scheduling-gpus/",
+      "why": "How GPUs are requested, why limits are whole devices, and how labels and taints steer GPU pods. Ten minutes."
+    },
+    {
+      "title": "Prometheus",
+      "by": "KEDA documentation",
+      "kind": "docs",
+      "url": "https://keda.sh/docs/latest/scalers/prometheus/",
+      "why": "The scaler used to autoscale on engine queue metrics. Read with the Scaling Deployments concept page for thresholds and activation."
+    },
+    {
+      "title": "Cold start performance",
+      "by": "Modal documentation",
+      "kind": "docs",
+      "url": "https://modal.com/docs/guide/cold-start",
+      "why": "A clear account of where cold start time goes and the knobs that trade idle cost for latency. Useful even if you never use Modal."
+    },
+    {
+      "title": "Autoscaling",
+      "by": "Baseten documentation",
+      "kind": "docs",
+      "url": "https://docs.baseten.co/deployment/autoscaling",
+      "why": "How a managed platform exposes replicas, concurrency targets and scale-down delay. Good for seeing which knobs a dedicated deployment gives you."
+    },
+    {
+      "title": "Spot Instance interruption notices",
+      "by": "AWS documentation",
+      "kind": "docs",
+      "url": "https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-instance-termination-notices.html",
+      "why": "The two-minute notice and how to detect it. Read before putting any inference on spot capacity."
+    },
+    {
+      "title": "GenAI-Perf",
+      "by": "NVIDIA documentation",
+      "kind": "docs",
+      "url": "https://docs.nvidia.com/deeplearning/triton-inference-server/user-guide/docs/perf_analyzer/genai-perf/README.html",
+      "why": "A load-testing tool for OpenAI-compatible endpoints that reports TTFT, ITL and throughput. Use it, or GuideLLM, to produce the table your capacity plan needs."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-serving-queueing",
+      "note": "Your entry names admission, warm replicas and concurrency; this day turns them into a KEDA trigger, a queue cap and a warm floor you can configure."
+    },
+    {
+      "id": "concept-cluster-placement",
+      "note": "You saved that equal GPU counts can give unequal capacity; here you read the Pending pod event that shows exactly why."
+    },
+    {
+      "id": "product-vllm",
+      "note": "This day covers vLLM as an operated service: the flags in the container spec and the metrics that say which limit binds."
+    },
+    {
+      "id": "product-fireworks-inference",
+      "note": "Fireworks appears at two rungs, shared per-token and on-demand deployments, which makes it a clean example of the cost-shape change."
+    },
+    {
+      "id": "product-baseten-serving",
+      "note": "Its autoscaling settings map directly onto the warm floor, concurrency target and scale-down delay this day teaches."
+    },
+    {
+      "id": "product-modal-functions",
+      "note": "Your entry notes the warm-versus-cost tradeoff; this day places serverless GPU functions on the ladder and names when the cold start is acceptable."
+    },
+    {
+      "id": "product-coreweave-cks",
+      "note": "An example of the bottom rung: managed Kubernetes on GPU hardware, where scheduling and autoscaling are still yours."
+    },
+    {
+      "id": "product-amazon-ec2-accelerated",
+      "note": "EC2 accelerated instances are rented hours, and this day adds what reserved, on-demand and spot mean for an inference pool on them."
+    },
+    {
+      "id": "concept-gpu-hours",
+      "note": "Your entry warns that GPU-hours are not useful work; the break-even here divides hours by tokens actually served at real utilization."
+    },
+    {
+      "id": "inference-serving",
+      "note": "Your sector note separates engines from managed services; this day turns that into a ladder of responsibilities and a sizing method."
+    },
+    {
+      "id": "company-together-ai",
+      "note": "Together AI offers both serverless per-token models and dedicated endpoints billed by hardware time, another example of two rungs from one provider."
+    }
+  ]
+}

@@ -152,7 +152,7 @@
       "blocks": [
         {
           "t": "p",
-          "text": "An **idempotency key** is a unique string the caller sends with a write so the server can recognize a retry of the same request. Stripe's API is the common reference: the server saves the status and body of the first request with a key once it starts executing, returns that saved response to any retry with the same key, and rejects a reuse of the key with different parameters."
+          "text": "An **idempotency key** is a unique string the caller sends with a write so the server can recognize a retry of the same request. Stripe's API is the common reference. In its v1 API the server saves the status and body of the first request with a key once it starts executing, returns that saved response to any retry with the same key, and rejects a reuse of the key with different parameters."
         },
         {
           "t": "p",
@@ -219,7 +219,7 @@
         },
         {
           "t": "p",
-          "text": "Temporal's documentation suggests building an activity's key from the workflow run id and the activity id, which stays the same across retries. Note what that covers: retries inside one run. If an operator resets a workflow or someone starts the refund again as a new run, the run id changes. Keys built from the business intent survive both."
+          "text": "Temporal's documentation suggests building an activity's key from the workflow run id and the activity id, which stays the same across retries of that activity. That is the right key for what it covers: retries inside one run. Temporal's page on run ids also says a reset changes the current run id, and the same happens if someone starts the refund again as a new run. Keys built from the business intent survive both."
         },
         {
           "t": "callout",
@@ -720,7 +720,7 @@
         "The log shows one tool call producing two HTTP attempts inside the retry loop.",
         "The keys differ, so there was nothing for the provider to deduplicate.",
         "",
-        "Both requests come from the same retry loop, a few hundred milliseconds apart."
+        "Both requests are attempts 1 and 2 of one retry loop, with the same order and no new tool call."
       ]
     },
     {
@@ -1023,16 +1023,16 @@
           "reveal": "With the key moved to the refund tool, a replay of the 14 tickets against the provider's test mode creates one refund each."
         },
         {
-          "q": "How do you deal with the 14 extra refunds already paid?",
+          "q": "Fourteen duplicate refunds are already paid. What should engineering do about them?",
           "options": [
-            "Ask each affected customer to send the duplicate money back",
-            "Write them off, record each one, and add a kill-after-write test",
+            "Delete the duplicate rows so the refunds table matches the tickets",
+            "Record each one with its receipt for finance, and add a kill-after-write test",
             "Run the same refund code again with negative amounts to reverse them",
             "Charge each customer card for the duplicate amount without notice"
           ],
           "answer": 1,
-          "explain": "Clawing back money from customers for your bug costs more goodwill than it recovers, and any charge is itself an irreversible action needing consent. Record the loss, and add the kill-after-write test that would have caught the refactor.",
-          "reveal": "Finance records the 14 duplicates. CI now runs a test that times out the first refund attempt on purpose and asserts one refund at the provider."
+          "explain": "The money left, so the record has to show it. Each duplicate is logged with its receipt, and whether to recover or absorb the loss is a finance decision, not a code path. Deleting rows hides an external effect that happened. Reversing through the same code, or charging cards, creates new irreversible actions nobody consented to. The kill-after-write test is what would have caught the refactor.",
+          "reveal": "Finance records the 14 duplicates and chooses to absorb them. CI now runs a test that times out the first refund attempt on purpose and asserts one refund at the provider."
         }
       ],
       "debrief": "Root cause: a refactor moved idempotency key creation into a shared HTTP helper that generated a new key per attempt, so every timeout followed by a retry produced a second refund. The model was a plausible suspect and was cleared by counting tool calls. Fix: create the key once from the ticket, order and intent, store it in a receipt, and reuse it for every attempt. A test that forces a timeout after the provider acts would have caught it in CI."

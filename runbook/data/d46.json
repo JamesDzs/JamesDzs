@@ -508,7 +508,7 @@
             "**Worker Versioning.** Pin each run to the worker build it started on, so old runs keep old code while new runs get the new code.",
             "**Replay tests in CI.** Save real histories and replay them against each new build. A mismatch fails the build instead of production.",
             "**Continue-As-New** for long-lived runs: start a fresh run with the current state, which keeps history short and lets new code take over.",
-            "**For LangGraph**, resume a saved old thread against the new graph in a test, since renamed nodes or a changed state shape can strand old threads."
+            "**For LangGraph**, resume a saved old thread against the new graph in a test, since LangGraph applies the latest graph to every resuming thread, and its backward-compatibility guide warns that renaming or removing a node, or a state field old checkpoints still hold, can break them."
           ]
         },
         {
@@ -753,6 +753,7 @@
       "context": "On Tuesday the team added a `check_fraud_score` activity to `RefundWorkflow`, before `issue_refund`. Since then, refunds started before Tuesday are stuck; refunds started after Tuesday finish normally.",
       "artifact": {
         "lang": "log",
+        "title": "Worker log (illustrative)",
         "code": "[TMPRL1100] Nondeterminism error: Activity type of scheduled event\n'issue_refund' does not match activity type of activity command\n'check_fraud_score'\nworkflow task attempt=57 workflow_id=refund-T-58302"
       },
       "q": "What is the best fix?",
@@ -1041,7 +1042,7 @@
           ],
           "answer": 1,
           "explain": "The log shows the resumed run used a different thread id. Whether checkpoints exist for the first id tells you if saving works and resuming is broken, or saving itself is broken. A longer grace period only helps if work can finish inside it, which a two-hour run cannot.",
-          "reveal": "The Postgres checkpoint table holds 28 checkpoints for thread `4f1a9c2e-77d0`, the last at 11:31:05. Nothing ever read them."
+          "reveal": "The Postgres checkpoint table holds checkpoints for thread `4f1a9c2e-77d0` through step 28, the last at 11:31:05. Nothing ever read them."
         },
         {
           "q": "Saving works. Why did the new pod start over?",
@@ -1052,7 +1053,7 @@
             "Postgres was briefly unavailable while the deploy ran"
           ],
           "answer": 2,
-          "explain": "The checkpoints are in Postgres and intact, so persistence is fine. The resumed run asked for a brand new thread, which has no state, so the graph started at step 0. A graph change would raise an error on load, not silently start fresh.",
+          "explain": "The checkpoints are in Postgres and intact, so persistence is fine. The resumed run asked for a brand new thread, which has no state, so the graph started at step 0. A graph change would not give the resumed run a different thread id.",
           "reveal": "The service builds config with `thread_id = str(uuid4())` on every invocation. The dispute id is never stored with it, so a restarted job cannot find its thread.",
           "artifact": {
             "lang": "python",
