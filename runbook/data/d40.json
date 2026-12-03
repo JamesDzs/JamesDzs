@@ -259,7 +259,7 @@
         },
         {
           "t": "p",
-          "text": "In practice, Argilla lets you set how many submitted responses a record needs before it counts as complete (its task distribution setting), which is how you get overlap. Label Studio's open-source tutorial computes agreement and majority-vote consensus with its SDK, and its Enterprise edition shows per-task agreement and lets reviewers work through low-agreement tasks first."
+          "text": "In practice, Argilla lets you set how many submitted responses a record needs before it counts as complete (its task distribution setting), which is how you get overlap. Label Studio's open-source tutorial computes agreement and majority-vote consensus with its SDK, and HumanSignal documents built-in agreement reporting as a Label Studio Enterprise feature: per-task agreement in the Data Manager, a member agreement matrix and the top confusion pairs between labels."
         },
         {
           "t": "callout",
