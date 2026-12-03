@@ -21,7 +21,7 @@
       "blocks": [
         {
           "t": "p",
-          "text": "**Fine-tuning** continues training an existing model on your own examples so that its weights, not its prompt, carry a behavior. Day 23 placed it in the pipeline that makes a model. Here the question is practical: when is it the right fix for a problem you have, and when is it an expensive way to avoid writing a better prompt or adding retrieval?"
+          "text": "**Fine-tuning** continues training an existing model on your own examples so that a behavior lives in its weights instead of its prompt. Day 23 placed it in the pipeline that makes a model. Here the question is practical: when is it the right fix for a problem you have, and when is it an expensive way to avoid writing a better prompt or adding retrieval?"
         },
         {
           "t": "list",
@@ -1103,7 +1103,7 @@
           "reveal": "Most traffic moves to the student. The teacher still handles rare categories and the small share of tickets the student is unsure about."
         }
       ],
-      "debrief": "Distillation is supervised tuning with a teacher writing the labels, and its success is decided by the eval, not the training run. Establish the bar and baseline first, build stratified, filtered data from real inputs, train an adapter that fits the serving constraints, and route by slice with a fallback. Keep the data and recipe versioned, because the teacher, the base and the ticket mix will all change."
+      "debrief": "Distillation is supervised tuning with a teacher writing the labels, and the eval decides whether it succeeded. Establish the bar and baseline first, build stratified, filtered data from real inputs, train an adapter that fits the serving constraints, and route by slice with a fallback. Keep the data and recipe versioned, because the teacher, the base and the ticket mix will all change."
     }
   ],
   "uses": [

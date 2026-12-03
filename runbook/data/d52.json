@@ -4,7 +4,7 @@
   "phase": "p9",
   "title": "LLM observability in practice",
   "tagline": "Reading an agent run as a trace: spans, sessions, costs, and finding the step that went wrong.",
-  "minutes": 55,
+  "minutes": 60,
   "why": "Most of your debugging time on an agent goes into answering one question: what actually happened in this run. A good trace answers it in a minute, with the model call, tool arguments, token counts and cost of every step. A missing or badly shaped trace turns the same question into an afternoon of guessing from log lines and the final reply.",
   "objectives": [
     "List what a generation span, a tool span and a retrieval span must record, and name the matching OpenTelemetry GenAI and OpenInference attributes.",

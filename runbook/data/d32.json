@@ -1,0 +1,1273 @@
+{
+  "id": "d32",
+  "day": 32,
+  "phase": "p7",
+  "title": "How inference actually runs",
+  "tagline": "Prefill, decode, the KV cache and batching explain almost every latency number you will read.",
+  "minutes": 55,
+  "why": "When a self-hosted model is slow, the cause is almost always one of four things: requests waiting in a queue, long prompts being read, long answers being written, or memory running out. Each leaves a different fingerprint in the engine's metrics. Learning to read those fingerprints lets you tell a capacity problem from a prompt problem from a configuration problem before anyone restarts a pod.",
+  "objectives": [
+    "Split a slow request into queue time, prefill time and decode time, and say which one a long prompt or a long answer inflates",
+    "Estimate how many concurrent sequences fit in an accelerator's KV cache from model size and context length",
+    "Read an engine metrics excerpt and tell queueing from a slow decode step",
+    "Choose an operating point by goodput instead of raw throughput",
+    "Say when prefix caching, speculative decoding and quantization help, when they do nothing, and how to check which case you are in"
+  ],
+  "lessons": [
+    {
+      "id": "d32-l1",
+      "title": "Prefill and decode: two phases, two bottlenecks",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Day 29 introduced the two phases. **Prefill** reads the whole prompt in one parallel pass and produces the first token. **Decode** then produces one token per step, and every step reads the model's weights and the stored history from memory. Prefill is limited by arithmetic, decode by memory bandwidth. That split is why a long prompt and a long answer hurt different numbers."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Two requests on one Relay triage replica (8B model, vLLM), engine timings",
+          "code": "req  prompt  output  queue  prefill   ttft    itl   decode     e2e\nA    12,000      80  0.05s    0.90s  0.95s  25 ms    1.98s   2.93s\nB       300     900  0.05s    0.04s  0.09s  25 ms   22.48s  22.57s\n\ndecode = (output - 1) x itl        e2e = ttft + decode",
+          "notes": [
+            "Request A reads 40 times more prompt and its first token comes ten times later, 0.95 s against 0.09 s.",
+            "Request B writes about 11 times more output and finishes almost eight times later. Decode is 79 x 25 ms = 1.98 s for A and 899 x 25 ms = 22.48 s for B.",
+            "Inter-token latency is the same 25 ms for both, because it depends on the step, not on this request's prompt.",
+            "Numbers are illustrative. Real ratios depend on the model, the accelerator and how busy the replica is."
+          ]
+        },
+        {
+          "t": "compare",
+          "caption": "The four serving metrics and what each one blames",
+          "columns": [
+            "",
+            "What it measures",
+            "Rises when",
+            "Look next at"
+          ],
+          "rows": [
+            [
+              "Time to first token (TTFT)",
+              "Queue wait plus prefill",
+              "Requests wait for a slot, or prompts are long",
+              "Queue time and prompt length per request"
+            ],
+            [
+              "Inter-token latency (ITL)",
+              "Time between streamed tokens",
+              "Each decode step is slower: bigger batch, contention",
+              "Running sequences and batch settings"
+            ],
+            [
+              "End-to-end latency",
+              "TTFT plus every decode step",
+              "Outputs get longer, or either of the above",
+              "Output token counts before and after"
+            ],
+            [
+              "Throughput",
+              "Tokens or requests per second for the whole replica",
+              "More work is batched together",
+              "Whether it is flat while latency climbs"
+            ]
+          ],
+          "verdict": "Never accept one tokens-per-second number. Ask for TTFT and ITL at a stated concurrency, and for the prompt and output lengths of the test."
+        },
+        {
+          "t": "flow",
+          "title": "One request inside a vLLM replica",
+          "steps": [
+            {
+              "actor": "API server",
+              "label": "Receives and tokenizes",
+              "detail": "The OpenAI-compatible endpoint turns the chat messages into token IDs and checks them against the context limit.",
+              "fail": "A prompt over the limit returns a 400 at once, before any GPU work."
+            },
+            {
+              "actor": "Scheduler",
+              "label": "Waits for a slot",
+              "detail": "The request joins a waiting queue until the running batch has room and KV cache blocks are free.",
+              "fail": "Under load, waiting grows and TTFT climbs while everything else looks normal."
+            },
+            {
+              "actor": "GPU",
+              "label": "Prefill",
+              "detail": "The prompt is processed, in chunks if it is long, and its keys and values are stored in the KV cache.",
+              "fail": "Very long prompts take the step budget and can slow the decode steps of other users."
+            },
+            {
+              "actor": "GPU",
+              "label": "Decode steps",
+              "detail": "Each step adds one token for every running sequence in the batch and appends to their KV cache.",
+              "fail": "If memory runs short, sequences are preempted and recomputed later, which shows as stalls."
+            },
+            {
+              "actor": "API server",
+              "label": "Streams and finishes",
+              "detail": "Tokens stream back as server-sent events. On finish, the sequence's KV blocks are freed for the next request.",
+              "fail": "A client that disconnects without the server noticing keeps a slot busy until the request ends."
+            }
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "The cost of a long prompt or a long output",
+          "options": [
+            {
+              "name": "Long prompt, short answer",
+              "gain": [
+                "Prefill is parallel, so each token is cheap in time",
+                "Prefix caching can skip shared parts"
+              ],
+              "cost": [
+                "Higher TTFT",
+                "More KV cache per sequence, so fewer sequences fit"
+              ],
+              "choose": "Choose this shape for classification and extraction, and cache the shared instructions."
+            },
+            {
+              "name": "Short prompt, long answer",
+              "gain": [
+                "Low TTFT, streaming starts quickly",
+                "Little KV cache at first"
+              ],
+              "cost": [
+                "Every output token is a sequential step",
+                "Holds a batch slot for the whole generation",
+                "Output tokens are the expensive kind on hosted APIs"
+              ],
+              "choose": "Choose this only when the length is the product, and cap it with max_tokens and a format spec."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Modern engines split long prompts into chunks so one big prefill does not freeze every other user's stream. In vLLM this is **chunked prefill**, on by default where supported, with decode work scheduled first. The setting `--max-num-batched-tokens` caps the tokens processed per step. vLLM's tuning guide notes that smaller values favor inter-token latency and larger values favor time to first token."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Decompose before you tune",
+          "text": "vLLM exports per-request histograms for queue time, prefill time, decode time, TTFT and inter-token latency (`vllm:request_queue_time_seconds`, `vllm:request_prefill_time_seconds`, `vllm:request_decode_time_seconds`, `vllm:time_to_first_token_seconds`, `vllm:inter_token_latency_seconds`). Plot them side by side for the slow window. Whichever grew is the phase to fix; the others are bystanders."
+        },
+        {
+          "t": "p",
+          "text": "Engines differ in where they fit. vLLM and SGLang are the common choices for serving many users on data center GPUs. Hugging Face TGI is now in maintenance mode, and its maintainers point new deployments to vLLM or SGLang. llama.cpp runs quantized models on laptops and single machines, where one user and low memory matter more than fleet throughput."
+        },
+        {
+          "t": "check",
+          "q": "After a prompt change, Relay's triage TTFT p50 rose from 0.2 s to 0.6 s while ITL stayed at 25 ms and output length was unchanged. Which phase grew?",
+          "options": [
+            "Decode, because each step got slower",
+            "Prefill or queueing before the first token",
+            "Streaming, because the network got slower",
+            "Detokenization of the output"
+          ],
+          "answer": 1,
+          "explain": "TTFT covers queue plus prefill, and ITL is flat, so decode is untouched. A longer prompt is the usual cause after a prompt change; check queue time to rule out load."
+        }
+      ]
+    },
+    {
+      "id": "d32-l2",
+      "title": "The KV cache: memory traded for speed",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "The **KV cache** stores the attention keys and values of every token already processed, for every running sequence, so each decode step does not recompute the whole history. It is why decode is fast, and it is also why accelerator memory, more than compute, sets how many users one replica can serve at once."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "How much fits on one Relay triage replica (illustrative; read yours from the engine startup log)",
+          "code": "accelerator memory                         48 GB\nengine share (90 percent, configured)      43 GB\nweights: 8B params x 2 bytes               16 GB\nactivations, graphs, runtime overhead       3 GB\nleft for KV cache                          24 GB\n\nKV per token = 2 (K and V) x 32 layers x 8 KV heads\n               x 128 dims x 2 bytes = 128 KB\ntokens that fit: 24 GB / 128 KB      ~ 190,000\n\ntokens per sequence    sequences at once\n      2,000                 ~ 95\n      4,000                 ~ 48\n     16,000                 ~ 12",
+          "notes": [
+            "KV size grows with context length times concurrent sequences. Doubling one halves the other.",
+            "The per-token figure depends on the architecture. Grouped-query attention, used by many recent models, stores fewer key and value heads and shrinks it.",
+            "Weights are a fixed cost. Everything after them is the concurrency budget, which is why smaller weights buy more users.",
+            "vLLM prints the KV cache size and the maximum concurrency for the configured context length when it starts. Read that line instead of guessing."
+          ]
+        },
+        {
+          "t": "layers",
+          "title": "What fills accelerator memory on a serving replica",
+          "layers": [
+            {
+              "name": "Weights",
+              "role": "The model parameters, loaded once at startup.",
+              "breaks": "Too large for the card: the engine fails to start or needs more GPUs."
+            },
+            {
+              "name": "KV cache",
+              "role": "Keys and values for every token of every running sequence, held in fixed-size blocks.",
+              "breaks": "Fills at peak: new requests wait, and running ones are preempted and recomputed."
+            },
+            {
+              "name": "Activations and workspace",
+              "role": "Temporary tensors for the current step, largest during big batched prefills.",
+              "breaks": "Spikes past the reserved share: CUDA out of memory during a burst of long prompts."
+            },
+            {
+              "name": "Runtime overhead",
+              "role": "CUDA context, captured graphs, communication buffers.",
+              "breaks": "Underestimated: a setting that fit in testing fails on a different card or driver."
+            },
+            {
+              "name": "Anything else on the card",
+              "role": "A sidecar, a second model, a profiler.",
+              "breaks": "Takes memory the engine assumed was free, so failures appear only when the engine is busy."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "vLLM manages the cache with **PagedAttention**: memory is split into blocks and handed to sequences as they grow, the way an operating system pages memory. It reserves its share of the card at startup, so a full cache usually shows as waiting and preemption, not as a crash. A sequence that is **preempted** loses its blocks and is recomputed later, which shows up as a stall for that user."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Three memory failures on the same replica type (excerpts; wording varies by version)",
+          "code": "# 1. At startup, after a teammate set --gpu-memory-utilization 0.42\nValueError: The model's max seq len (16384) is larger than the maximum number\nof tokens that can be stored in KV cache (8850)... \n\n# 2. At peak, engine healthy but short of KV blocks\nvllm:kv_cache_usage_perc        0.99\nvllm:num_requests_waiting       57\nvllm:num_preemptions_total      +312 in the last 5 minutes\n\n# 3. At peak, only while several 12k-token prompts prefill together\ntorch.OutOfMemoryError: CUDA out of memory. Tried to allocate 2.00 GiB.",
+          "notes": [
+            "Case 1 is a configuration error caught at startup. Check the actual ValueError text in your version; the fix is more memory share or a shorter max-model-len.",
+            "Case 2 is a capacity limit, not a bug. Requests queue and some are recomputed; add replicas, shorten contexts, or lower max-num-seqs.",
+            "Case 3 is activation memory from big batched prefills, or memory taken outside the engine's reservation. Lower `--max-num-batched-tokens` or the memory share."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Raising the context limit cuts concurrency",
+          "text": "Raising `--max-model-len` so a few long tickets fit does not cost anything until those tickets arrive. Then each one holds as much cache as eight short ones, and at peak the replica serves fewer users. Cap context per route, and send the rare long input to a separate pool or a hosted model."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Long context limit or more sequences at once",
+          "options": [
+            {
+              "name": "Long max-model-len",
+              "gain": [
+                "Rare long inputs succeed",
+                "No routing logic needed"
+              ],
+              "cost": [
+                "Each long sequence holds many KV blocks",
+                "Peak concurrency falls when they arrive"
+              ],
+              "choose": "Choose this when long inputs are common on this route and the pool is sized for them."
+            },
+            {
+              "name": "Short limit, long inputs routed elsewhere",
+              "gain": [
+                "Predictable concurrency per replica",
+                "Fewer preemptions at peak"
+              ],
+              "cost": [
+                "A routing rule and a second path to run",
+                "Long inputs pay a different price or latency"
+              ],
+              "choose": "Choose this when long inputs are a small minority, as with Relay's triage traffic."
+            }
+          ]
+        },
+        {
+          "t": "check",
+          "q": "A replica serves 48 concurrent sequences of about 4,000 tokens. A new feature adds 4,000 tokens of order history to every prompt. With nothing else changed, roughly how many sequences fit at once?",
+          "options": [
+            "About 96",
+            "About 48",
+            "About 24",
+            "About 12"
+          ],
+          "answer": 2,
+          "explain": "The KV budget is fixed, and each sequence now needs about twice as many tokens, so about half as many fit. The new feature halves peak concurrency unless the history is trimmed or the pool grows."
+        }
+      ]
+    },
+    {
+      "id": "d32-l3",
+      "title": "Batching and scheduling",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Decode reads all the weights for every step. Running many sequences in the same step shares that read, so batching is where most serving throughput comes from. How requests enter and leave the batch decides how much of that throughput each user experiences as latency."
+        },
+        {
+          "t": "compare",
+          "caption": "Three ways to batch",
+          "columns": [
+            "",
+            "Static",
+            "Dynamic",
+            "Continuous"
+          ],
+          "rows": [
+            [
+              "How it forms",
+              "Fixed groups, processed to completion",
+              "Collects requests for a short window, then runs them together",
+              "Sequences join and leave at every decode step"
+            ],
+            [
+              "Waste",
+              "Short sequences wait for the longest one",
+              "Same, plus the collection delay",
+              "Little: finished slots refill at once"
+            ],
+            [
+              "Typical use",
+              "Offline jobs, evals",
+              "Classic model servers for fixed-size models",
+              "LLM engines: vLLM, SGLang, TGI"
+            ],
+            [
+              "Failure shape",
+              "High latency for short requests",
+              "Latency floor from the window",
+              "Queueing when every slot is busy"
+            ]
+          ],
+          "verdict": "Continuous batching is the default for LLM serving. Static batches remain fine for offline work where only total time matters."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Engine metrics during a promo ramp, one triage replica, max-num-seqs 64 (about 300 output tokens per request)",
+          "code": "time   req/s running waiting kv_use queue_p50 ttft_p50 ttft_p99 itl_p50 gen_tok/s\n10:00    2      13       0   0.17     0.01s    0.19s    0.41s   22 ms       590\n10:05    4      31       0   0.42     0.01s    0.21s    0.55s   26 ms     1,190\n10:10    7      64       3   0.86     0.12s    0.40s    1.40s   31 ms     2,060\n10:11    8      64      34   0.86     2.40s    2.70s    5.60s   31 ms     2,060\n10:12    8      64     102   0.86     9.80s   10.10s   15.30s   31 ms     2,060",
+          "notes": [
+            "Running stops at 64, the max-num-seqs cap. KV usage is 0.86, so the cap binds before memory does.",
+            "Generation holds at about 64 x (1 / 31 ms) = 2,060 tokens per second. At 300 tokens each, that is about 6.9 requests per second.",
+            "At 8 arriving and 6.9 finishing per second, the queue grows by about 68 requests a minute, from 34 to 102.",
+            "TTFT is queue time plus about 0.3 s of prefill. ITL is flat. Nothing got slower; requests are waiting."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Read the ramp from left to right. While running is under the cap, more traffic means a bigger batch: throughput rises and each user's tokens arrive a little slower, 22 ms then 26 ms then 31 ms apart. Once the cap binds, throughput is flat and every extra request waits. That is the signature of **queueing**: TTFT climbs under load while tokens per second stays flat."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Fleet throughput or latency for one request",
+          "options": [
+            {
+              "name": "Large batch (high max-num-seqs)",
+              "gain": [
+                "More tokens per second per GPU",
+                "Lower cost per token"
+              ],
+              "cost": [
+                "Slower token stream for each user",
+                "More KV cache in use, more preemption risk at peak"
+              ],
+              "choose": "Choose this for offline or batch work, or when the latency target has room to spare."
+            },
+            {
+              "name": "Small batch (low max-num-seqs)",
+              "gain": [
+                "Fast, steady token stream per user",
+                "Predictable tail latency"
+              ],
+              "cost": [
+                "Fewer tokens per GPU, more replicas for the same load",
+                "Requests queue sooner"
+              ],
+              "choose": "Choose this for interactive routes with a strict inter-token latency target."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "**Goodput** counts only the requests that finish inside their latency target, for example TTFT under one second and ITL under 50 ms. At 10:12 the replica completes 6.9 requests per second, yet almost none meet a one-second TTFT target. Throughput is perfect and goodput is near zero. Choose settings and replica counts by goodput, because that is what users feel."
+        },
+        {
+          "t": "h",
+          "text": "Queues in front of the engine"
+        },
+        {
+          "t": "p",
+          "text": "An unbounded queue turns overload into minute-long waits that time out anyway. An admission limit rejects early instead. vLLM's `--max-num-queued-reqs` caps requests in flight and returns HTTP 503 when full, so a gateway can retry another replica or fall back. Day 33 covers how autoscaling and admission work together; the point here is that a fast refusal often serves users better than a slow queue."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "p99 explodes while p50 is unchanged",
+          "text": "A minority of requests is having a different experience. Check whether the slow ones share a shape: very long prompts, very long outputs, preemptions, or one replica. Long prefills without chunking stall other users' streams; preempted sequences stall while they are recomputed; a replica that just started queues while its neighbors are idle."
+        },
+        {
+          "t": "reveal",
+          "prompt": "Relay's load test reports 2,060 tokens per second per replica and the team plans capacity from it. What two numbers do you ask for before trusting the plan?",
+          "answer": "The latency at that throughput, TTFT and ITL percentiles, because 2,060 tokens per second was measured with a queue that made TTFT 10 seconds. And the prompt and output lengths of the test, because throughput at 300-token outputs says little about 900-token outputs. Plan from the highest load that still meets the latency target."
+        },
+        {
+          "t": "check",
+          "q": "On a dashboard, per-user tokens per second falls from 45 to 32 as concurrency rises from 13 to 64 sequences, while replica throughput rises. Is something broken?",
+          "options": [
+            "Yes, the accelerator is throttling under heat",
+            "Yes, the KV cache is thrashing between sequences",
+            "No, larger batches trade per-user speed for total throughput",
+            "No, the dashboard averages the two numbers wrongly"
+          ],
+          "answer": 2,
+          "explain": "Each decode step does more work in a bigger batch, so it takes longer and each sequence gets its next token a bit later. Total tokens per step still rise. Only if per-user speed breaks the ITL target is it a problem, and then the fix is a lower cap or more replicas."
+        }
+      ]
+    },
+    {
+      "id": "d32-l4",
+      "title": "Speedups and their catches",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Three speedups come up in every serving discussion. Each attacks one phase under one condition, and does nothing outside it. Before enabling any of them, name the phase you need to speed up and the metric that should move, then measure at your real concurrency and prompt lengths."
+        },
+        {
+          "t": "compare",
+          "caption": "Prefix caching, speculative decoding, quantization",
+          "columns": [
+            "",
+            "Prefix caching",
+            "Speculative decoding",
+            "Quantization"
+          ],
+          "rows": [
+            [
+              "Speeds up",
+              "Prefill of a shared prompt start",
+              "Decode, several tokens per verify step",
+              "Memory use, sometimes decode speed"
+            ],
+            [
+              "Helps when",
+              "Many requests share a long identical prefix",
+              "Low concurrency and predictable text",
+              "Memory or bandwidth is the limit"
+            ],
+            [
+              "Does nothing when",
+              "Prefixes differ in the first block",
+              "Batches are large or proposals are mostly rejected",
+              "Hardware lacks fast kernels for the format"
+            ],
+            [
+              "Check",
+              "Prefix cache hits over queries",
+              "Acceptance metrics and ITL at your concurrency",
+              "Eval by category, then a load test"
+            ]
+          ],
+          "verdict": "Fix prefix layout first because it is free. Test quantization next because the memory it frees buys concurrency. Try speculation last, and only on routes that are decode-bound at low load."
+        },
+        {
+          "t": "h",
+          "text": "Prefix caching in the engine"
+        },
+        {
+          "t": "p",
+          "text": "Day 31 treated prefix caching as a provider billing feature. Inside vLLM it is **automatic prefix caching**: KV blocks are hashed, and a new request that starts with the same tokens reuses them instead of recomputing prefill. vLLM's V1 engine turns it on by default; confirm in your deployment flags. It reuses only whole blocks from the start, and each block's hash covers every token before it."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Triage replicas, prefix cache hit rate before and after moving a timestamp (PromQL over one hour)",
+          "code": "sum(rate(vllm:prefix_cache_hits_total[1h]))\n  / sum(rate(vllm:prefix_cache_queries_total[1h]))\n\nprompt v7   \"Received at {timestamp}\" on line 1     hit rate 0.013\nprompt v8   timestamp moved to the end              hit rate 0.708\n\ntriage TTFT p50     v7 0.31 s     v8 0.12 s",
+          "notes": [
+            "Counters are exported with a `_total` suffix in the scraped output. Hits and queries are counted in tokens.",
+            "With the timestamp first, every prompt differs in its first block, so nothing after it can be reused.",
+            "Each replica has its own cache. Spreading one prefix across six replicas at random dilutes reuse; routing by prefix or session helps.",
+            "Under memory pressure, cached blocks are evicted to make room for running sequences, so hit rate falls at peak."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "**Speculative decoding** lets a cheap proposer, a small draft model or a pattern-matching method, guess several next tokens, then has the large model check them in one step. Accepted guesses are tokens gained. vLLM configures it with `--speculative-config` and documents its aim as lowering inter-token latency for medium-to-low load, memory-bound workloads. At high concurrency the GPU is already busy, so verification work competes with real work."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Speculative decoding: gain against draft overhead",
+          "options": [
+            {
+              "name": "Enable speculation",
+              "gain": [
+                "Lower inter-token latency at low load",
+                "Large gains on predictable text such as JSON or code edits"
+              ],
+              "cost": [
+                "Draft model memory and compute",
+                "Rejected guesses are wasted work",
+                "Can slow things down at high concurrency"
+              ],
+              "choose": "Choose this for latency-sensitive routes that run at modest concurrency with long, predictable outputs."
+            },
+            {
+              "name": "Plain decoding",
+              "gain": [
+                "No extra memory or tuning",
+                "Best throughput when batches are full"
+              ],
+              "cost": [
+                "Per-user speed limited by memory bandwidth"
+              ],
+              "choose": "Choose this for busy pools with short outputs, like Relay's triage, which writes about 40 tokens of JSON."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "**Quantization** stores weights, and optionally the KV cache, in fewer bits: 8-bit formats such as FP8 or INT8, or 4-bit methods such as AWQ and GPTQ. vLLM supports these through `--quantization` and `--kv-cache-dtype`. On Relay's card, 8-bit weights take about 8 GB instead of 16 GB, and the freed memory goes to the KV cache. Day 34 treats quantization as a model choice; here the question is what it does to a replica."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Quantized weights or full precision on the triage replica",
+          "options": [
+            {
+              "name": "16-bit weights",
+              "gain": [
+                "Reference quality",
+                "No format or kernel compatibility questions"
+              ],
+              "cost": [
+                "16 GB of the card spent on weights",
+                "Fewer concurrent sequences"
+              ],
+              "choose": "Choose this when memory is not the bottleneck or the eval shows any loss you cannot accept."
+            },
+            {
+              "name": "8-bit weights",
+              "gain": [
+                "About 8 GB freed for KV cache, roughly a third more sequences",
+                "Often faster decode on hardware with native support"
+              ],
+              "cost": [
+                "Quality can drop unevenly across categories",
+                "Speed gain depends on kernel support"
+              ],
+              "choose": "Choose this when the replica is memory-bound and the eval, broken down by ticket category, shows no meaningful loss."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Speedup enabled, nothing changed",
+          "text": "A feature can be on and idle. Prefix caching with a timestamp at the top has zero hits; speculation with low acceptance adds work; a quantized model without native kernels may run at the old speed. For each one, find the metric that proves it is working before you count the gain in a capacity plan."
+        },
+        {
+          "t": "check",
+          "q": "Relay enables speculative decoding on the triage pool, which runs near 60 concurrent sequences and writes about 40 output tokens per request. ITL p50 rises slightly and throughput falls. What is the most likely reason?",
+          "options": [
+            "The draft model has corrupted the target model's outputs",
+            "Prefix caching is now disabled by the speculation setting",
+            "Full batches leave no idle compute, so verification costs more than it saves",
+            "The KV cache has been switched to a lower-precision format"
+          ],
+          "answer": 2,
+          "explain": "Speculation pays off when decode leaves the GPU underused, which happens at low concurrency. At 60 sequences per step the GPU is busy, and with only 40 output tokens there is little decode time to save. Turn it off for this pool."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Time to first token climbs under load while tokens per second stays flat",
+      "causes": [
+        "Replica saturated: running is at max-num-seqs or the KV cache is full",
+        "Too few replicas for the arrival rate"
+      ],
+      "look": "`vllm:num_requests_waiting`, `vllm:num_requests_running` and `vllm:request_queue_time_seconds` for the same window.",
+      "confirm": "Running is pinned at its cap, waiting grows, and TTFT minus queue time is unchanged.",
+      "fix": "Add replicas or shed load with an admission limit. Raising the cap trades per-user speed for throughput and only helps while KV cache remains."
+    },
+    {
+      "symptom": "CUDA out of memory only at peak concurrency",
+      "causes": [
+        "Activation spikes from large batched prefills",
+        "Memory used outside the engine's reservation, such as a sidecar",
+        "An engine that allocates KV cache per request instead of reserving it"
+      ],
+      "look": "The batch composition at the crash: how many long prompts were prefilling, `--max-num-batched-tokens`, and `nvidia-smi` for other processes.",
+      "confirm": "Crashes coincide with bursts of long prompts, or another process holds memory on the card.",
+      "fix": "Lower `--max-num-batched-tokens` or the memory share, move other processes off the card. Costs some prefill throughput."
+    },
+    {
+      "symptom": "Tokens per second per user falls as concurrency rises",
+      "causes": [
+        "Normal batching behavior: each step serves more sequences",
+        "Cap set higher than the latency target allows"
+      ],
+      "look": "ITL percentiles against running sequences over a day.",
+      "confirm": "ITL rises smoothly with running count, and replica throughput rises with it.",
+      "fix": "If ITL breaks the target, lower max-num-seqs and add replicas; if not, nothing is broken."
+    },
+    {
+      "symptom": "Prefix cache hit rate near zero though most prompts share instructions",
+      "causes": [
+        "A timestamp, ID or name at the top of the prompt",
+        "Requests for one prefix spread across many replicas",
+        "Cached blocks evicted under memory pressure"
+      ],
+      "look": "Rendered prompts for two requests, and `vllm:prefix_cache_hits` over `vllm:prefix_cache_queries` per replica.",
+      "confirm": "Two prompts differ in their first tokens, or hit rate falls only at peak.",
+      "fix": "Move per-request values to the end, route by prefix or session, and leave KV headroom."
+    },
+    {
+      "symptom": "p99 latency explodes while p50 is unchanged",
+      "causes": [
+        "A few very long prompts or outputs",
+        "Preemption and recompute of long sequences",
+        "One replica cold or overloaded"
+      ],
+      "look": "Slowest requests grouped by prompt length, output length, preemption count and replica.",
+      "confirm": "Slow requests share a shape or a replica.",
+      "fix": "Keep chunked prefill on, cap context per route, and fix routing to the odd replica."
+    },
+    {
+      "symptom": "Engine fails at startup: max seq len larger than what the KV cache can store",
+      "causes": [
+        "Memory share too low for the configured context",
+        "Context limit raised beyond what the card holds"
+      ],
+      "look": "The startup log line with KV cache size and maximum concurrency.",
+      "confirm": "The KV token capacity printed is below max-model-len.",
+      "fix": "Raise the memory share, lower max-model-len, quantize, or use a larger card."
+    },
+    {
+      "symptom": "Preemption counter rising and some users see long stalls mid-answer",
+      "causes": [
+        "KV cache full at peak",
+        "Context limit allows a few very long sequences"
+      ],
+      "look": "`vllm:num_preemptions` rate and `vllm:kv_cache_usage_perc`.",
+      "confirm": "Preemptions rise only when KV usage is near 1.",
+      "fix": "Lower max-num-seqs, cap context, quantize the KV cache, or add replicas."
+    },
+    {
+      "symptom": "A speedup was enabled and the latency charts did not move",
+      "causes": [
+        "The feature is on but idle: no shared prefix, low acceptance, no native kernels",
+        "The phase it speeds up is not the bottleneck"
+      ],
+      "look": "The feature's own metric: prefix hits, speculative acceptance, measured decode time.",
+      "confirm": "The metric shows no activity, or the improved phase is a small part of latency.",
+      "fix": "Remove it or fix its precondition. Measure on real prompt shapes at real concurrency."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Prefill",
+      "def": "The phase that processes the whole prompt in parallel, stores its keys and values, and produces the first token."
+    },
+    {
+      "term": "Decode",
+      "def": "The phase that generates output one token per step, reading weights and the KV cache each step."
+    },
+    {
+      "term": "Time to first token (TTFT)",
+      "def": "Time from request arrival to the first output token: queue wait plus prefill."
+    },
+    {
+      "term": "Inter-token latency (ITL)",
+      "def": "Time between consecutive streamed output tokens for one request, set by how long each decode step takes."
+    },
+    {
+      "term": "KV cache",
+      "def": "Stored attention keys and values for every processed token of every running sequence, held in accelerator memory."
+    },
+    {
+      "term": "PagedAttention",
+      "def": "vLLM's method of managing the KV cache in fixed-size blocks allocated as sequences grow."
+    },
+    {
+      "term": "Preemption",
+      "def": "The engine evicting a running sequence's KV blocks when memory runs short, then recomputing it later."
+    },
+    {
+      "term": "Continuous batching",
+      "def": "Scheduling in which sequences join and leave the running batch at every decode step."
+    },
+    {
+      "term": "Chunked prefill",
+      "def": "Splitting a long prompt's prefill across several steps so it does not stall other sequences' decoding."
+    },
+    {
+      "term": "Goodput",
+      "def": "The rate of requests that finish within their latency targets, as opposed to raw throughput."
+    },
+    {
+      "term": "Automatic prefix caching",
+      "def": "Engine-level reuse of KV blocks for requests whose prompts start with identical tokens."
+    },
+    {
+      "term": "Speculative decoding",
+      "def": "A cheap proposer guesses several tokens and the target model verifies them in one step."
+    },
+    {
+      "term": "Quantization",
+      "def": "Storing weights or the KV cache in fewer bits to save memory and sometimes time, at some risk to quality."
+    }
+  ],
+  "apply": {
+    "title": "Decompose your own model latency",
+    "minutes": 15,
+    "steps": [
+      "Call the model your project uses with streaming on, and record the time to the first token and the time of each later token for three prompts: short prompt with a short answer, long prompt with a short answer, short prompt with a long answer.",
+      "For each, compute TTFT, the average gap between tokens, and end-to-end time. Check that end-to-end is roughly TTFT plus gap times output tokens.",
+      "Say which of your project's real requests is prefill-heavy and which is decode-heavy, and which lever (shorter or cached prompt, or shorter output) would help each.",
+      "If you run a local model with vLLM or llama.cpp, fetch its metrics or logs while sending ten requests at once and note how per-request speed changes."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d32-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "prefill-decode",
+        "latency"
+      ],
+      "diagnostic": true,
+      "q": "A chat reply starts streaming quickly, but the text then arrives slowly, word by word. Which phase of generation is the slow one?",
+      "options": [
+        "Decode, the step-by-step generation of output tokens",
+        "Prefill, the parallel processing of the prompt",
+        "Tokenization of the incoming chat messages",
+        "Waiting in the queue for a free batch slot"
+      ],
+      "answer": 0,
+      "explain": "A quick first token means queueing and prefill were fast. Slow arrival after that is the gap between decode steps, which grows with batch size and contention. Prefill and queueing affect only the wait before the first token.",
+      "why": [
+        "",
+        "Prefill is complete once the first token appears.",
+        "Tokenization happens once, before the first token.",
+        "Queue time delays the first token, not the ones after it."
+      ]
+    },
+    {
+      "id": "d32-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "queueing",
+        "engine-metrics"
+      ],
+      "context": "Relay's triage latency doubled during a sale. The team suspects the new, longer prompt shipped that morning.",
+      "artifact": {
+        "lang": "text",
+        "title": "One triage replica, max-num-seqs 64",
+        "code": "time   running waiting queue_p50 prefill_p50 ttft_p50 itl_p50 gen_tok/s\n09:00       40       0     0.01s       0.29s    0.30s   27 ms     1,480\n10:00       64      88     7.90s       0.30s    8.20s   31 ms     2,060"
+      },
+      "q": "What is the most likely cause of the latency increase?",
+      "options": [
+        "The longer prompt made prefill much slower",
+        "Decode steps slowed because the GPU is throttling",
+        "The replica is saturated and requests are queueing",
+        "The KV cache is corrupt and being rebuilt"
+      ],
+      "answer": 2,
+      "explain": "Prefill is flat at about 0.3 s and ITL rose only as the batch filled. Running is pinned at the cap, waiting is 88, and queue time accounts for almost all of the 8.2 s TTFT. The prompt is a bystander; capacity is the problem.",
+      "why": [
+        "Prefill time barely moved, from 0.29 to 0.30 s.",
+        "ITL moved from 27 to 31 ms, consistent with a fuller batch, not throttling.",
+        "",
+        "Nothing in the metrics suggests corruption; throughput is at its normal ceiling."
+      ]
+    },
+    {
+      "id": "d32-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "kv-cache",
+        "out-of-memory"
+      ],
+      "context": "A Relay triage replica crashes with CUDA out of memory, but only at peak, and always while several 12,000-token prompts are being prefilled at once. Last week someone raised `--max-num-batched-tokens` from 8,192 to 65,536 to improve TTFT.",
+      "q": "What is the most likely cause?",
+      "options": [
+        "The KV cache is too small for the configured context length",
+        "Activation memory from very large batched prefills exceeds the headroom",
+        "The model weights are too large for the accelerator",
+        "Prefix caching is leaking blocks between requests"
+      ],
+      "answer": 1,
+      "explain": "Activation memory scales with the tokens processed in one step, and the change allows eight times as many. Several long prompts prefilling together now spike past the headroom. A small KV cache would cause waiting and preemption, and oversized weights would fail at startup.",
+      "why": [
+        "A small KV cache shows up as waiting, preemption or a startup error, not a peak-only crash.",
+        "",
+        "Weights that do not fit fail at load time, every time.",
+        "Cached blocks live inside the reserved KV area and are evicted normally."
+      ]
+    },
+    {
+      "id": "d32-q04",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "prefill-decode",
+        "prompt-length"
+      ],
+      "context": "A job labels 20,000-token call transcripts with a 10-token category. It is too slow and too expensive on a self-hosted model.",
+      "q": "Which change attacks the dominant cost?",
+      "options": [
+        "Enable speculative decoding to speed up generation",
+        "Lower max_tokens from 10 to 5",
+        "Raise max-num-seqs to batch more transcripts",
+        "Send only the relevant part of each transcript"
+      ],
+      "answer": 3,
+      "explain": "With 20,000 input tokens and 10 output tokens, almost all the work is prefill. Shortening the input is the only option here that cuts it. Speculation and shorter outputs act on decode, which is already tiny.",
+      "why": [
+        "Speculation speeds decode, and there are only 10 tokens to decode.",
+        "Halving a 10-token output saves almost nothing.",
+        "More concurrency can raise throughput, but each transcript still needs the same prefill work and KV memory.",
+        ""
+      ]
+    },
+    {
+      "id": "d32-q05",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "prefix-caching",
+        "engine-metrics"
+      ],
+      "q": "Which of these cause a prefix cache miss in a vLLM pool for requests that share a long system prompt? Select all that apply.",
+      "options": [
+        "A request ID printed in the first line of the prompt",
+        "The request lands on a replica that has not seen this prefix",
+        "The cached blocks were evicted under memory pressure",
+        "The request uses a different sampling temperature",
+        "The user message after the shared system prompt is different"
+      ],
+      "answers": [
+        0,
+        1,
+        2
+      ],
+      "explain": "Reuse needs identical leading tokens, on the same replica, in blocks that are still resident. Sampling settings do not change the prompt's keys and values, and a different user message after the shared part still lets the shared blocks hit."
+    },
+    {
+      "id": "d32-q06",
+      "type": "order",
+      "level": 1,
+      "tags": [
+        "prefill-decode",
+        "scheduling"
+      ],
+      "q": "Put the life of one request inside a serving engine in order.",
+      "items": [
+        "The API server tokenizes the messages",
+        "The request waits in the scheduler queue for a slot",
+        "Prefill processes the prompt and fills its KV cache",
+        "Decode steps add one token per step in the running batch",
+        "The sequence finishes and its KV blocks are freed"
+      ],
+      "explain": "Tokenization is needed to know the length; queueing happens before any GPU work; prefill produces the first token; decode produces the rest; freeing the blocks makes room for the next waiting request."
+    },
+    {
+      "id": "d32-q07",
+      "type": "match",
+      "level": 2,
+      "tags": [
+        "engine-metrics",
+        "latency"
+      ],
+      "q": "Match each pattern to what it most likely means.",
+      "pairs": [
+        [
+          "TTFT up, ITL flat, waiting growing",
+          "Requests are queueing for a slot"
+        ],
+        [
+          "ITL up smoothly as running count rises",
+          "Bigger batches make each step slower"
+        ],
+        [
+          "End-to-end up, TTFT and ITL flat",
+          "Outputs got longer"
+        ],
+        [
+          "Preemptions rising with KV use near 1",
+          "The KV cache is full at peak"
+        ]
+      ],
+      "explain": "Each metric isolates one cause: TTFT with flat ITL is the queue, ITL is the batch, end-to-end with both flat is output length, and preemption with full KV usage is memory. Reading them together beats any single number."
+    },
+    {
+      "id": "d32-q08",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "speculative-decoding",
+        "load-testing"
+      ],
+      "context": "Relay is considering speculative decoding for a new summarization route that writes about 400 tokens per request.",
+      "artifact": {
+        "lang": "text",
+        "title": "A/B load test on one replica",
+        "code": "concurrency   itl_p50 off   itl_p50 on   throughput off   throughput on\n    4            21 ms         13 ms          190 tok/s       300 tok/s\n   16            24 ms         19 ms          660 tok/s       830 tok/s\n   64            31 ms         36 ms        2,060 tok/s     1,770 tok/s"
+      },
+      "q": "The route is expected to run at 8 to 12 concurrent requests per replica. What do you conclude?",
+      "options": [
+        "Speculation hurts at every load, so leave it off",
+        "Speculation helps at this route's load, so enable it there",
+        "Speculation helps only above 64 sequences, so add load",
+        "The test is invalid because throughput varies with load"
+      ],
+      "answer": 1,
+      "explain": "At 4 and 16 concurrent requests speculation lowers ITL and raises throughput, and the route runs between those loads. It loses only at 64, where batches are already full. Enable it for this route and keep it off for busy pools.",
+      "why": [
+        "It clearly helps at 4 and 16, which bracket this route's expected load.",
+        "",
+        "The data shows the reverse: it helps at low load and hurts at 64.",
+        "Throughput is supposed to vary with load; that is what the test measures."
+      ]
+    },
+    {
+      "id": "d32-q09",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "quantization",
+        "kv-cache"
+      ],
+      "context": "Relay's triage replicas are memory-bound at peak: KV usage sits near 1 and requests wait, while ITL is well within target. Budget does not allow more replicas this quarter.",
+      "q": "Which approach fits best?",
+      "options": [
+        "Raise max-num-seqs so more sequences run per step",
+        "Raise max-model-len so long tickets stop failing",
+        "Serve 8-bit weights after checking the eval by category",
+        "Enable speculative decoding to finish sequences sooner"
+      ],
+      "answer": 2,
+      "explain": "The binding limit is memory, and 8-bit weights free about half the weight memory for KV cache, so more sequences fit. The eval by category guards against uneven quality loss. Raising the cap or the context limit asks for more of the memory that is already exhausted.",
+      "why": [
+        "More slots need more KV cache, which is already full; it would add preemption.",
+        "Longer contexts use more KV per sequence and lower concurrency further.",
+        "",
+        "Speculation adds draft memory and helps decode at low load, not a memory-bound busy pool."
+      ]
+    },
+    {
+      "id": "d32-q10",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "tail-latency",
+        "chunked-prefill"
+      ],
+      "context": "On one triage replica, ITL p99 jumped to 900 ms while ITL p50 stayed at 25 ms. The spikes line up with arrivals of 30,000-token prompts. During a debugging session last week, someone started the replica with chunked prefill disabled.",
+      "q": "What is the best next step?",
+      "options": [
+        "Restart the replica with chunked prefill enabled again",
+        "Double max-num-seqs so long prompts get their own slots",
+        "Move the replica to an accelerator with more memory",
+        "Disable streaming so users do not see the pauses"
+      ],
+      "answer": 0,
+      "explain": "Without chunking, a 30,000-token prefill runs as one long step and every running stream waits for it, which shows only in the tail. Chunked prefill interleaves that work with decode. More slots or memory do not change step length, and hiding the stream hides the symptom.",
+      "why": [
+        "",
+        "More slots do not shorten the giant prefill step that blocks everyone.",
+        "Memory is not the issue; the pause comes from one long compute step.",
+        "This hides the pauses from users and leaves the latency in place."
+      ]
+    },
+    {
+      "id": "d32-q11",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "goodput",
+        "batching"
+      ],
+      "context": "The latency target for triage is TTFT at most 1 s and ITL at most 50 ms. A sweep on one replica gives these results.",
+      "artifact": {
+        "lang": "text",
+        "title": "max-num-seqs sweep, same traffic shape",
+        "code": "max_num_seqs  completed req/s  ttft_p95  itl_p95  share meeting target\n     16            3.1          0.30s    24 ms          99%\n     32            5.4          0.45s    29 ms          97%\n     64            6.9          0.90s    41 ms          88%\n    128            7.6          2.60s    68 ms          31%"
+      },
+      "q": "Which setting gives the most goodput?",
+      "options": [
+        "16, because nearly every request meets the target",
+        "32, because both percentiles have wide margins",
+        "64, because it completes the most requests within target",
+        "128, because it completes the most requests overall"
+      ],
+      "answer": 2,
+      "explain": "Goodput is completed requests times the share meeting target: about 3.07, 5.24, 6.07 and 2.36 requests per second. The setting of 64 wins. At 128, raw throughput is highest but most requests miss the target.",
+      "why": [
+        "3.1 x 0.99 is about 3.07 per second, half of what 64 delivers.",
+        "5.4 x 0.97 is about 5.24 per second, less than 6.07 at 64.",
+        "",
+        "7.6 x 0.31 is about 2.36 per second; most of its throughput misses the target."
+      ]
+    },
+    {
+      "id": "d32-q12",
+      "type": "open",
+      "level": 2,
+      "tags": [
+        "load-testing",
+        "engine-metrics"
+      ],
+      "q": "A vendor tells you their serving setup reaches 5,000 tokens per second for the model Relay uses for triage. What do you ask before believing it fits Relay's workload?",
+      "rubric": [
+        "Prompt and output lengths used in the test, compared with Relay's",
+        "Concurrency or request rate at which it was measured",
+        "TTFT and ITL percentiles at that throughput, against Relay's targets",
+        "Hardware, precision or quantization, and features such as prefix caching or speculation",
+        "Whether it is per replica or for a fleet, and whether errors or rejections were excluded"
+      ],
+      "model": "I would ask what prompt and output lengths were used, because a short-prompt test says little about 2,400-token triage prompts. I would ask the concurrency and the TTFT and ITL percentiles at that throughput, since throughput bought with a long queue is useless to us. I would ask the hardware, precision and caching settings, whether the number is per replica, and whether failed or rejected requests were excluded."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d32-x1",
+      "title": "Triage stalls at the promo peak",
+      "brief": "At 10:00 a promotion goes live. By 10:12 triage TTFT p99 is 15 seconds and tickets sit untriaged. The team shipped triage prompt v9 at 08:00, which is about 400 tokens longer. Two replicas are running. The on-call engineer wants to roll back v9.",
+      "artifact": {
+        "lang": "text",
+        "title": "Triage pool at 10:12",
+        "code": "replica  running  waiting  kv_use  ttft_p50  ttft_p99  itl_p50\ntri-0         64      102    0.86    10.10s    15.30s   31 ms\ntri-1         64       97    0.86     9.70s    14.90s   31 ms"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Roll back prompt v9 and watch the latency",
+            "Split TTFT into queue time and prefill time",
+            "Restart both replicas to clear the queues",
+            "Raise max-num-seqs to 256 on both replicas"
+          ],
+          "answer": 1,
+          "explain": "TTFT is the sum of two different things. Splitting it tells you in one query whether the longer prompt matters. Rolling back, restarting and raising the cap all act before you know which phase grew.",
+          "reveal": "Queue p50 is 9.8 s on tri-0 and 9.4 s on tri-1. Prefill p50 is 0.30 s, up from 0.26 s before v9. ITL is normal for a full batch."
+        },
+        {
+          "q": "What is limiting the pool?",
+          "options": [
+            "Prompt v9 makes each prefill too slow",
+            "The KV cache is full and sequences are preempted",
+            "Both replicas are at their running cap and arrivals exceed completions",
+            "The network between the gateway and the replicas"
+          ],
+          "answer": 2,
+          "explain": "Running is pinned at 64 on both, waiting grows, KV usage is 0.86 with no preemption, and prefill grew only 40 ms. The promo raised arrivals above what two replicas can finish, about 6.9 requests per second each.",
+          "reveal": "Arrivals are about 16 requests per second against about 13.8 per second of capacity across both replicas. The queue grows by roughly 130 requests a minute, about 65 per replica."
+        },
+        {
+          "q": "What is the best immediate mitigation?",
+          "options": [
+            "Raise max-num-seqs to 256 so more requests run",
+            "Add replicas, and cap the queue so excess fails fast to the fallback",
+            "Roll back v9 to recover the 40 ms of prefill",
+            "Lower max_tokens for triage from 64 to 16"
+          ],
+          "answer": 1,
+          "explain": "More replicas add real capacity, and a queue cap turns 15-second waits into fast 503s that the gateway can send to the hosted fallback. A cap of 256 would fill the KV cache at about 74 sequences and start preempting. Rolling back saves a few percent.",
+          "reveal": "Two more replicas become ready at 10:21. Queues drain by 10:24. In the meantime about 300 triage requests went to the hosted fallback after fast 503s."
+        },
+        {
+          "q": "What prevents a repeat at the next promo?",
+          "options": [
+            "Keep prompt v8 forever",
+            "Pre-scale before known events and alert on queue time and waiting",
+            "Raise the timeout on triage calls to 60 seconds",
+            "Run triage on the CPU nodes as overflow"
+          ],
+          "answer": 1,
+          "explain": "The fault was capacity under a known spike. Pre-scaling covers known events, and alerts on queue time catch unknown ones while there is still time to react. Longer timeouts only make users wait longer for the same queue."
+        }
+      ],
+      "debrief": "Root cause: promotion traffic exceeded the capacity of two triage replicas, so requests queued behind a full running batch. The longer prompt, the obvious suspect, added 40 ms of prefill. Splitting TTFT into queue and prefill showed this in one step. Fixes: more replicas, a queue cap with fast failover, and pre-scaling for planned events. Day 33 covers autoscaling on queue depth so the next spike scales the pool without a human."
+    },
+    {
+      "id": "d32-x2",
+      "title": "Design review: which speedups for triage?",
+      "brief": "Finance asks the team to serve triage with fewer GPUs. A proposal enables speculative decoding and 4-bit weights together. Facts: triage prompts average 2,400 tokens, of which 2,000 are shared instructions; outputs average 40 tokens of JSON; peak is about 60 concurrent sequences per replica; a misrouted ticket costs a human handoff, so misroute rate must not rise.",
+      "steps": [
+        {
+          "q": "Where does most of the GPU work for triage go?",
+          "options": [
+            "Decode, since every output token is sequential",
+            "Prefill, since prompts are 60 times longer than outputs",
+            "Neither, since queueing dominates at all loads",
+            "Tokenization, since prompts are long"
+          ],
+          "answer": 1,
+          "explain": "With 2,400 input and 40 output tokens per request, prefill does most of the work. Speculation only speeds decode, so its ceiling for this route is small even before considering the busy batches.",
+          "reveal": "A profile of one replica at peak shows about two thirds of GPU step time spent on prefill tokens. Decode steps are shared by up to 60 sequences, so each request adds little decode work."
+        },
+        {
+          "q": "What do you try first?",
+          "options": [
+            "Speculative decoding with a small draft model",
+            "Make the 2,000 shared tokens a stable prefix and check hit rate",
+            "4-bit weights with no further checks",
+            "A shorter max-model-len"
+          ],
+          "answer": 1,
+          "explain": "Most of every prompt is identical instructions, so prefix caching can skip most prefill for free. It needs only a stable layout and a check of the hit-rate metric. Speculation targets the small decode share, and 4-bit weights carry quality risk.",
+          "reveal": "The current prompt puts the ticket ID on line 1. After moving it, the hit rate is 0.71 and prefill p50 falls from 0.26 s to 0.09 s."
+        },
+        {
+          "q": "The team still wants more sequences per replica. How do you evaluate 8-bit or 4-bit weights?",
+          "options": [
+            "Compare average accuracy on the eval and ship if within one point",
+            "Run the eval by ticket category and measure misroutes, then load test the survivor",
+            "Trust the quantization method's published benchmark",
+            "Ship 4-bit to one replica and watch complaints"
+          ],
+          "answer": 1,
+          "explain": "Quantization loss is often uneven, so an average can hide one category that gets much worse, which is exactly a misroute cost. A load test then shows whether the freed memory turns into goodput on this hardware.",
+          "reveal": "8-bit weights keep misroutes flat in every category. 4-bit raises misroutes on refund-dispute tickets from 3 to 9 percent. With 8-bit, goodput per replica rises about 25 percent."
+        },
+        {
+          "q": "What do you recommend?",
+          "options": [
+            "Speculation plus 4-bit, as proposed",
+            "Prefix layout fix plus 8-bit weights, speculation off",
+            "8-bit weights only, leaving the prompt layout alone",
+            "No changes, because every speedup has a risk"
+          ],
+          "answer": 1,
+          "explain": "The layout fix removes most prefill at no quality risk, and 8-bit adds concurrency with flat misroutes. Speculation targets a small decode share at high concurrency, and 4-bit failed the category check."
+        }
+      ],
+      "debrief": "The proposal reached for the two most talked-about speedups without asking which phase dominated. Triage is prefill-heavy with a long shared prefix, so the free layout fix gave the biggest gain. 8-bit weights passed a per-category eval and freed memory for more sequences; 4-bit failed on one category the average would have hidden. The lesson: name the phase, check the precondition metric, and evaluate quality by category before counting any speedup in a capacity plan."
+    }
+  ],
+  "uses": [
+    {
+      "when": "Users complain that answers take long, and the team cannot agree whether the model or the infrastructure is slow.",
+      "reach": "Split latency into queue time, prefill and decode using the engine's per-request histograms or client-side streaming timestamps.",
+      "why": "Each phase has different causes and fixes, and only one of them usually grew.",
+      "skip": "Hosted APIs where you see only TTFT and total time; use those two and output length instead."
+    },
+    {
+      "when": "A self-hosted model's replicas show requests waiting while the GPU looks busy.",
+      "reach": "Read running, waiting, KV usage and preemption metrics together to find which limit binds: the sequence cap or memory.",
+      "why": "A cap that binds first can be raised; full memory needs shorter contexts, quantization or more replicas.",
+      "skip": "Low-traffic replicas that never queue, where latency is set by prompt and output length."
+    },
+    {
+      "when": "Thousands of requests share a long, identical instruction block on a self-hosted engine.",
+      "reach": "Stable prompt layout with per-request values last, and engine prefix caching verified by its hit-rate metric.",
+      "why": "Shared blocks are reused across requests, cutting prefill time and compute.",
+      "skip": "Prompts with little shared content, or traffic spread across so many replicas that reuse is rare."
+    },
+    {
+      "when": "A latency-sensitive route writes long, predictable output, such as code edits or structured JSON, at modest concurrency.",
+      "reach": "Speculative decoding with a draft model or an n-gram method, A/B tested at the route's real concurrency.",
+      "why": "Verified guesses produce several tokens per step when the GPU has spare compute.",
+      "skip": "Busy pools with full batches, or short outputs where decode is a small share of latency."
+    },
+    {
+      "when": "Replicas are memory-bound and the budget does not allow more GPUs.",
+      "reach": "8-bit weights or an FP8 KV cache, gated on an eval broken down by category.",
+      "why": "Smaller weights or cache entries leave room for more concurrent sequences.",
+      "skip": "Replicas that are compute-bound, or tasks where the eval shows uneven loss you cannot accept."
+    },
+    {
+      "when": "You must pick max-num-seqs and replica counts for an interactive route.",
+      "reach": "A concurrency sweep that reports TTFT and ITL percentiles and the share meeting target, choosing the setting with the most goodput.",
+      "why": "Raw throughput keeps rising past the point where users get bad latency; goodput does not.",
+      "skip": "Offline jobs with no latency target, where maximum throughput is the right objective."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Optimization and Tuning",
+      "by": "vLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.vllm.ai/en/latest/configuration/optimization/",
+      "why": "Preemption, chunked prefill and the batching settings that trade TTFT against ITL. The page to read before changing any vLLM flag."
+    },
+    {
+      "title": "Production Metrics",
+      "by": "vLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.vllm.ai/en/latest/usage/metrics/",
+      "why": "The current list of engine metrics, from running and waiting counts to queue, prefill and decode histograms. Keep it open while building dashboards."
+    },
+    {
+      "title": "Automatic Prefix Caching",
+      "by": "vLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.vllm.ai/en/latest/features/automatic_prefix_caching/",
+      "why": "Short page on when engine-level prefix reuse helps and when it cannot. Read before changing prompt layout."
+    },
+    {
+      "title": "Speculative Decoding",
+      "by": "vLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.vllm.ai/en/latest/features/speculative_decoding/",
+      "why": "The methods vLLM supports and the workloads each suits. Read the section on choosing a method before an A/B test."
+    },
+    {
+      "title": "LLM Inference Performance Engineering: Best Practices",
+      "by": "Databricks engineering",
+      "kind": "guide",
+      "url": "https://www.databricks.com/blog/llm-inference-performance-engineering-best-practices",
+      "why": "A practitioner's tour of TTFT, per-token latency, batching and memory bandwidth with measured examples. One sitting, and it ties the four metrics together."
+    },
+    {
+      "title": "Achieve 23x LLM Inference Throughput & Reduce p50 Latency",
+      "by": "Anyscale",
+      "kind": "guide",
+      "url": "https://www.anyscale.com/blog/continuous-batching-llm-inference",
+      "why": "The clearest explanation of static versus continuous batching, with diagrams. Read the first half."
+    },
+    {
+      "title": "Efficient Memory Management for Large Language Model Serving with PagedAttention",
+      "by": "Kwon et al.",
+      "kind": "paper",
+      "url": "https://arxiv.org/abs/2309.06180",
+      "why": "The paper behind vLLM's KV cache design. Read the introduction and figures for why memory, not compute, limits concurrency."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-inference",
+      "note": "Your entry follows a model call down to hardware; this day shows the phases that call goes through and the metric each phase moves."
+    },
+    {
+      "id": "concept-prefill-decode",
+      "note": "You saved the distinction; here you decompose real request timings into queue, prefill and decode and pick a lever for each."
+    },
+    {
+      "id": "concept-kv-cache",
+      "note": "Your entry says the cache grows with context and concurrency; this day does the arithmetic for one 48 GB replica and shows the three memory failures."
+    },
+    {
+      "id": "concept-continuous-batching",
+      "note": "Your entry warns of latency tradeoffs; this day reads them off an engine metrics ramp and chooses an operating point by goodput."
+    },
+    {
+      "id": "concept-speculative-decoding",
+      "note": "You noted that benefits depend on batch size and acceptance; here an A/B load test shows exactly where it helps and where it costs."
+    },
+    {
+      "id": "concept-prefix-caching",
+      "note": "Day 31 used the provider side; this day covers the engine side, where the cache is per replica and blocks can be evicted at peak."
+    },
+    {
+      "id": "concept-quantization",
+      "note": "Your entry cautions about quality; this day turns that into a per-category eval gate and counts the memory it frees for concurrency."
+    },
+    {
+      "id": "concept-training-vs-inference",
+      "note": "Training memory is dominated by optimizer state and activations; this day shows inference memory is dominated by weights and the KV cache instead."
+    },
+    {
+      "id": "product-vllm",
+      "note": "Relay's triage engine; this day names the flags and metrics you will actually touch when it misbehaves."
+    },
+    {
+      "id": "inference-serving",
+      "note": "Your sector note separates demand reduction from processing efficiency; the four speedups here are all on the efficiency side."
+    }
+  ]
+}

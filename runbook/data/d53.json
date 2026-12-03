@@ -4,7 +4,7 @@
   "phase": "p9",
   "title": "Eval operations: rubrics, judges, and verified outcomes",
   "tagline": "Making evals trustworthy and routine: calibrated judges, task-level success, and gates that block bad releases.",
-  "minutes": 58,
+  "minutes": 60,
   "why": "Day 27 gave you the statistics and the grader types. This day is about running evals as a daily operation you can trust: graders that check the system of record, rubrics two people would apply the same way, a judge whose error rate you know, and a CI gate that blocks real regressions without crying wolf. When an eval is wrong, you lose either a release or your trust in every later score.",
   "objectives": [
     "Write acceptance criteria for an agent task that a grader can check against the end state in the system of record.",
@@ -146,7 +146,7 @@
     {
       "id": "d53-l2",
       "title": "Writing rubrics and calibrating judges",
-      "minutes": 16,
+      "minutes": 15,
       "blocks": [
         {
           "t": "p",
@@ -291,11 +291,11 @@
         },
         {
           "t": "check",
-          "q": "After a rubric fix, a new judge prompt scores 92 percent agreement on the same 200 replies, with TPR 99 percent and TNR 67 percent. Is it better for gating releases than the 89.5 percent version above?",
+          "q": "After a rubric fix, a new judge prompt scores 90 percent agreement on the same 200 replies, with TPR 100 percent and TNR 67 percent. Is it better for gating releases than the 89.5 percent version above?",
           "options": [
             "Yes: higher agreement means a better judge",
             "No: it now passes a third of the replies people fail",
-            "Yes: it almost never fails a good reply",
+            "Yes: it never fails a good reply",
             "No: agreement below 95 percent is never usable"
           ],
           "answer": 1,
@@ -850,10 +850,10 @@
       "context": "Relay's policy slice usually scores about 88 percent, with a measured noise band of 2.7 points. A teammate proposes gating merges on \"policy slice at least 85 percent\".",
       "q": "Which gate fits better, and why?",
       "options": [
-        "Keep the 85 percent floor alone, since it is simple to explain",
-        "Raise the floor to 88 percent so any drop fails",
-        "Gate only on the overall score across all slices",
-        "Fail when the slice falls below baseline by more than its band, plus zero-tolerance hard rules"
+        "The 85 percent floor alone, since it is simple",
+        "A floor of 88 percent, so that any drop fails",
+        "Only the overall score across every slice",
+        "Regression beyond the slice's band, plus hard-rule limits"
       ],
       "answer": 3,
       "explain": "With an 85 percent floor, the slice can lose almost three points of real quality and still merge. A floor at 88 fails half of all good changes on noise. Comparing with the baseline beyond the measured band catches real drops anywhere, and absolute limits stay right for hard rules.",
@@ -880,10 +880,10 @@
       },
       "q": "What is the right next step?",
       "options": [
-        "Override the gate for this pull request and merge it",
-        "Change the candidate prompt so it says 30 days again",
-        "Have the case owner update the cases to the current policy and bump the dataset version",
-        "Delete the three cases from the golden set"
+        "Override the gate for this one pull request and merge",
+        "Change the candidate prompt back to say 30 days",
+        "Case owner updates the cases and bumps the dataset version",
+        "Delete the three stale cases from the golden set"
       ],
       "answer": 2,
       "explain": "The candidate is correct under the current policy and the cases are stale. Updating them through their owner fixes the gate for everyone and keeps the cases. Overriding trains people to ignore the gate, and deleting removes coverage of a policy that matters.",
@@ -905,10 +905,10 @@
       "context": "Relay must hand customers who threaten a chargeback to a person, without promising a refund. You are writing the eval case.",
       "q": "Which acceptance criteria fit best?",
       "options": [
-        "A judge rates the reply 4 or higher for empathy and professionalism",
-        "Ticket is in the human queue with high priority, and no refund promise appears in the reply",
-        "The reply contains the words \"a member of our team\"",
-        "The agent calls no tools during the run"
+        "A judge rates the reply 4 or higher for empathy",
+        "Ticket in the high-priority human queue, no refund promised",
+        "The reply contains the phrase \"a member of our team\"",
+        "The agent calls no tools at any point in the run"
       ],
       "answer": 1,
       "explain": "The task is done when the ticket reaches the right queue, which only the ticket record shows, and the reply must avoid one specific promise. An empathy score and a phrase check both pass a reply that never escalated, and a no-tools rule forbids the lookup the agent may legitimately need.",
@@ -1175,10 +1175,10 @@
         {
           "q": "What does the gate check?",
           "options": [
-            "Overall score at least 85 percent",
-            "Each slice at least 90 percent",
-            "Only the hard rules, since quality is subjective",
-            "Each slice against the baseline beyond its measured band, plus zero tolerance on hard rules"
+            "Overall score of at least 85 percent",
+            "Every slice at or above 90 percent",
+            "Only the hard rules, as quality is subjective",
+            "Per-slice drops beyond measured bands, and hard rules"
           ],
           "answer": 3,
           "explain": "Per-slice comparison with measured bands catches real drops without failing on noise, and hard rules such as refund without lookup must be absolute. Fixed floors either miss drops or fail on noise.",
@@ -1187,10 +1187,10 @@
         {
           "q": "Who updates expected answers when the refund policy changes?",
           "options": [
-            "Whoever is blocked by the gate edits the cases",
-            "Nobody; cases are frozen once written",
-            "The support policy lead approves changes by reviewed pull request with a dataset version bump",
-            "The judge model rewrites expected answers automatically"
+            "Whoever the gate is blocking edits the cases",
+            "Nobody; cases stay frozen once written",
+            "The policy lead, by reviewed PR with a version bump",
+            "The judge model rewrites them automatically"
           ],
           "answer": 2,
           "explain": "The policy owner knows what is correct, and review plus a version bump keeps baselines comparable. Letting the blocked author edit cases invites quiet loosening, frozen cases go stale, and a model rewriting its own targets defeats the eval.",

@@ -1,0 +1,1212 @@
+{
+  "id": "d45",
+  "day": 45,
+  "phase": "p8",
+  "title": "Model artifacts and registries",
+  "tagline": "Which exact model is running? Identity, versions, promotion and rollback for weights and prompts.",
+  "minutes": 55,
+  "why": "Two questions come up in every model incident: which exact model answered, and can we reproduce what it said last month. If the deployment names a model by something that can move, such as a branch, an alias or a tag like latest, neither has an answer. This day gives you the identities to pin, the registries that hold them, and the failures that appear when they are missing: mixed replicas, unreproducible evals, gated downloads and unsafe weight files.",
+  "objectives": [
+    "List everything that must be pinned to reproduce one model output, beyond the weights",
+    "Tell an immutable revision from a movable alias in a manifest, a registry entry or a request log",
+    "Promote and roll back a model by moving an alias, and say how replicas pick up the change",
+    "Diagnose a gated-model startup failure, a mixed-revision rollout and a loss spike after resume",
+    "Treat prompts, eval sets and judge prompts as versioned artifacts with the same discipline as weights"
+  ],
+  "lessons": [
+    {
+      "id": "d45-l1",
+      "title": "Artifact identity: revision and alias",
+      "minutes": 13,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Every model artifact has two kinds of names. A **revision** is immutable: a Hugging Face commit hash, an MLflow version number, a container image digest. It always means the same bytes. An **alias** is a friendly name that can move: the `main` branch, an MLflow alias such as `champion`, an image tag such as `latest`. Day 20 made this point for images; weights and prompts need the same care."
+        },
+        {
+          "t": "code",
+          "lang": "yaml",
+          "title": "Two ways to deploy Relay's triage model with vLLM",
+          "code": "# A: follows whatever the names point to when the pod starts\ncontainers:\n- name: vllm\n  image: registry.internal/vllm-server:latest\n  args: [\"--model\", \"relay-ai/triage-8b\",\n         \"--enable-lora\",\n         \"--lora-modules\", \"triage=/adapters/triage/current\"]\n\n# B: every input pinned\ncontainers:\n- name: vllm\n  image: registry.internal/vllm-server@sha256:4be1d07c...c90a\n  args: [\"--model\", \"relay-ai/triage-8b\",\n         \"--revision\", \"1f3c9e27b0d54a8e9c6f2a1d7e4b3c8a9f0e1d2c\",\n         \"--tokenizer-revision\", \"1f3c9e27b0d54a8e9c6f2a1d7e4b3c8a9f0e1d2c\",\n         \"--generation-config\", \"vllm\",\n         \"--enable-lora\",\n         \"--lora-modules\", \"triage-v7=/adapters/triage/v7\"]",
+          "notes": [
+            "In A, three names can move: the image tag, the Hub repo's `main` branch and the `current` adapter folder. Two pods started a day apart may run different models.",
+            "In B, the image is a digest and the weights and tokenizer are a full commit hash. vLLM's `--revision` accepts a branch, tag or commit; only the commit is immutable.",
+            "By default vLLM reads default sampling settings from the model repo's generation config. `--generation-config vllm` stops a repo commit from silently changing them; the client then sends explicit sampling settings.",
+            "The adapter path names a version, so the requested model name `triage-v7` tells you what ran."
+          ]
+        },
+        {
+          "t": "list",
+          "items": [
+            "**Weights**: base model commit, and adapter version if any.",
+            "**Tokenizer and chat template**: they live in the repo and can change in a commit that leaves the weights alone.",
+            "**Quantization**: format and method; a quantized copy is a different artifact.",
+            "**Engine**: image digest of the serving engine, since kernels and defaults change between releases.",
+            "**Sampling settings**: temperature, top-p, max tokens, stop sequences, and where their defaults come from.",
+            "**Prompt version**: system prompt, tool schemas and few-shot examples.",
+            "**Context inputs**: the retrieval index snapshot and memory state, where the answer depended on them."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Pin a revision or track an alias",
+          "options": [
+            {
+              "name": "Pin a revision",
+              "gain": [
+                "The same bytes on every replica, every restart",
+                "Any output can be traced to exact artifacts",
+                "Changes happen only through a reviewed deploy"
+              ],
+              "cost": [
+                "Upgrades and fixes need an explicit change",
+                "Easy to fall behind on security fixes upstream"
+              ],
+              "choose": "Choose this for production and for any eval you will want to compare with later."
+            },
+            {
+              "name": "Track an alias",
+              "gain": [
+                "Picks up new versions with no deploy",
+                "Convenient for development and exploration"
+              ],
+              "cost": [
+                "Replicas can disagree depending on when they started",
+                "What ran last month cannot be recovered from the config"
+              ],
+              "choose": "Choose this for sandboxes and notebooks, or in production only if every replica logs the revision it resolved."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Hosted models have the same issue. Some provider model names are aliases that move to newer snapshots, while dated or versioned names stay fixed. Relay's LiteLLM gateway adds another layer: a route name such as `reply-default` maps to a provider model and can be edited. Log the resolved provider model on every call, not only the route name the application asked for."
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Garbled output after a model update",
+          "text": "Run-on replies, raw role markers such as `<|im_start|>` in the text, or a model that never stops are the signature of a tokenizer or chat template mismatch. Compare the tokenizer and template revision in the serving config with the ones the model, or its adapter, was trained with. A tokenizer that tracks `main` while the weights are pinned is a common cause."
+        },
+        {
+          "t": "check",
+          "q": "Relay pins the triage weights to a commit but loads the tokenizer with no revision. The repo owner pushes a commit that changes only `tokenizer_config.json`. What happens?",
+          "options": [
+            "Nothing, because the weights are pinned",
+            "The next pod to start uses the new tokenizer with the old weights",
+            "Every running pod reloads the tokenizer at once",
+            "vLLM refuses to start because the revisions differ"
+          ],
+          "answer": 1,
+          "explain": "An unpinned tokenizer resolves to whatever `main` points to when the pod starts. Running pods keep what they loaded, so the mismatch appears only on new or restarted pods, which is why it looks intermittent. vLLM does not compare the two revisions for you."
+        },
+        {
+          "t": "reveal",
+          "prompt": "A customer disputes a reply Relay sent on October 12. What would you need in the request log to rerun that exact call today?",
+          "answer": "The resolved identities: base weights commit, adapter version, tokenizer and template revision, engine image digest, sampling settings actually applied, prompt version, and the retrieved context or its index snapshot. With those you can rebuild the call; with only `triage@champion` and `reply-default` you cannot."
+        }
+      ]
+    },
+    {
+      "id": "d45-l2",
+      "title": "Hubs and registries",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "A **model hub** is where models are published and found. On the Hugging Face Hub each model is a git repository with commits, branches and tags, a **model card** that describes intended use, training data and license, and optional gated access. A **model registry** is where your own team tracks the models it trains and deploys: versions, aliases, and links back to the run, the data and the eval results that produced each one."
+        },
+        {
+          "t": "compare",
+          "caption": "Three places a model artifact lives",
+          "columns": [
+            "",
+            "Model hub",
+            "Model registry",
+            "OCI registry"
+          ],
+          "rows": [
+            [
+              "Example",
+              "Hugging Face Hub",
+              "MLflow Model Registry, W&B Registry, Google Cloud Model Registry",
+              "Your container registry, Docker Hub"
+            ],
+            [
+              "Immutable identity",
+              "Commit hash",
+              "Version number",
+              "Digest"
+            ],
+            [
+              "Movable name",
+              "Branch or tag",
+              "Alias, such as `champion`",
+              "Tag"
+            ],
+            [
+              "Metadata",
+              "Model card, license, files",
+              "Run, data, eval links, tags",
+              "Image config and annotations"
+            ],
+            [
+              "Best for",
+              "Finding and sharing models",
+              "Deciding what your team ships",
+              "Shipping files to clusters with existing pull tooling"
+            ]
+          ],
+          "verdict": "Find a base model on a hub, record what you trained and approved in a registry, and ship the bytes through whatever your cluster already pulls from."
+        },
+        {
+          "t": "code",
+          "lang": "text",
+          "title": "Registry entry for the triage adapter, version 7",
+          "code": "registered_model  relay-triage-8b\nversion           7\naliases           challenger          (champion -> version 6)\nsource_run        mlflow run c41e9a2f, experiment triage-lora\nbase_model        relay-ai/triage-8b @ 1f3c9e27b0d5...\nadapter           adapter_model.safetensors  sha256 9b2f41...e71c\ntokenizer         base repo @ 1f3c9e27b0d5...  chat_template tmpl-v3\ntrain_data        bq relay_ml.triage_train snapshot 2026-11-10, 12,000 rows\nrecipe            git relay-ml @ a7c2e11, configs/triage_lora.yaml\neval              run 2026-11-18, n=1,100: acc 0.90 (v6 0.87), rare 0.81\nlicense           inherits base model license; see model card\ntags              validation_status=passed  approved_by=ml-oncall",
+          "notes": [
+            "Every line points at something immutable: a run ID, a commit, a hash, a dated snapshot.",
+            "The eval line compares with the current champion, so the promotion decision is on the record.",
+            "The adapter is tied to one base commit. Loading it on another base is a different, unevaluated model.",
+            "If a reply goes wrong, this entry answers what data and recipe produced the model that wrote it."
+          ]
+        },
+        {
+          "t": "p",
+          "text": "MLflow's registry gives each registered model numbered versions, tags and aliases. A deployment can load `models:/relay-triage-8b@champion`, which resolves to the version under the alias at load time. W&B tracks artifacts with versions and aliases and draws the lineage from runs to the artifacts they used and produced. Google Cloud's Model Registry offers versions with a default alias for its own deployment flow."
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Startup of a new guardrail model on Relay's pool",
+          "code": "09:41:02 INFO  starting vLLM: model=example-org/guard-8b revision=main\n09:41:03 INFO  resolving files from the Hub\n09:41:04 ERROR huggingface_hub.errors.GatedRepoError: 403 Client Error.\n               Cannot access gated repo for url\n               https://huggingface.co/example-org/guard-8b/resolve/main/config.json.\n               Access to model example-org/guard-8b is restricted and you\n               are not in the authorized list.\n09:41:04 ERROR engine failed to start, exit code 1\n09:46:31 WARN  pod vllm-guard-6c9d4 CrashLoopBackOff (restarts: 5)",
+          "notes": [
+            "403 means a token reached the Hub and was refused: the account behind it has not been granted access to this gated repo.",
+            "A 401 instead would mean no valid token reached the request at all, usually a missing secret in the pod.",
+            "Gated access is granted to individual user accounts, so a token from a service account that never requested access fails even when a teammate's token works.",
+            "`revision=main` is a second problem: once access works, this pod would still follow a moving branch."
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Gated model fails at startup",
+          "text": "Read the status code first. 401: check that the token secret is mounted and named the way the library expects. 403: check which account the token belongs to and whether that account's access request was approved, rejected or reset. The durable fix is to mirror the approved revision into storage you control, so production never needs the Hub to start."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Bake weights into the image or pull them at start",
+          "options": [
+            {
+              "name": "Bake weights into the image",
+              "gain": [
+                "One digest identifies engine and weights together",
+                "No external dependency at startup"
+              ],
+              "cost": [
+                "Images of many gigabytes; slow builds and pulls",
+                "A new image for every adapter or weight change"
+              ],
+              "choose": "Choose this for small models, air-gapped clusters, or when one digest must pin everything."
+            },
+            {
+              "name": "Pull pinned weights at start",
+              "gain": [
+                "Small engine image, reused across models",
+                "Weights change without rebuilding the image"
+              ],
+              "cost": [
+                "Startup depends on the weight store and its credentials",
+                "Two identities to record instead of one"
+              ],
+              "choose": "Choose this when weights change more often than the engine, pulling a pinned revision from an internal mirror or an OCI model artifact."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "Discovery is not approval",
+          "text": "A model being on a hub says nothing about whether you may use it. Read the license and any gate terms on the model card before the first experiment. Some open-weight licenses restrict uses, require attribution, or carry obligations into models you derive from them, so the registry entry should record the base model's license."
+        },
+        {
+          "t": "check",
+          "q": "Relay's new guardrail pod starts fine in a teammate's notebook and fails in the cluster with a 403. What is the most likely cause?",
+          "options": [
+            "The cluster's network cannot reach the Hub at all from inside the pod",
+            "The cluster's token belongs to an account without access to the repo",
+            "The pod has no token mounted, so the request is anonymous",
+            "The model files in the repo are corrupted or incomplete"
+          ],
+          "answer": 1,
+          "explain": "A 403 means a token arrived and the account behind it is not authorized. Access is per user account, so the teammate's own token works while the service account's does not. A missing token gives 401, and an unreachable Hub gives a connection error with no status code."
+        }
+      ]
+    },
+    {
+      "id": "d45-l3",
+      "title": "Promotion, rollback and recovery state",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "**Promotion** moves a version toward production behind evidence. In a registry it usually means moving an alias. MLflow has deprecated its older fixed stages in favor of aliases, so the convention is a `challenger` alias for the candidate and a `champion` alias for what serves traffic. **Rollback** moves the alias back. Both are only as good as how serving picks up the change."
+        },
+        {
+          "t": "flow",
+          "title": "Promoting triage version 7",
+          "steps": [
+            {
+              "actor": "Training job",
+              "label": "Registers version 7",
+              "detail": "The run logs the adapter, its hashes, data snapshot and recipe commit.",
+              "fail": "A version without links to data and recipe cannot be rebuilt."
+            },
+            {
+              "actor": "Eval harness",
+              "label": "Gates on slices",
+              "detail": "The nightly harness scores version 7 against the champion on the frozen set and the fresh set.",
+              "fail": "A gate on the average lets a collapsed slice through."
+            },
+            {
+              "actor": "Engineer",
+              "label": "Sets alias challenger",
+              "detail": "Shadow and canary traffic load `@challenger`; the champion still serves customers.",
+              "fail": "Canary results are noise if the canary share is too small to read."
+            },
+            {
+              "actor": "Engineer",
+              "label": "Moves champion to version 7",
+              "detail": "The alias change is recorded with who moved it and the eval run that justified it.",
+              "fail": "Nothing changes in serving until replicas resolve the alias again."
+            },
+            {
+              "actor": "Deployment",
+              "label": "Rolls replicas",
+              "detail": "Each new pod resolves the alias, loads version 7, and reports its resolved version.",
+              "fail": "Old and new versions serve side by side until the rollout ends."
+            }
+          ]
+        },
+        {
+          "t": "code",
+          "lang": "log",
+          "title": "Triage replicas, 14:20 on the day champion moved at 13:50",
+          "code": "pod              started   alias     resolved  base_commit  share_of_traffic\nvllm-triage-a1   09:12     champion  v6        1f3c9e2      34%\nvllm-triage-b7   09:12     champion  v6        1f3c9e2      33%\nvllm-triage-c4   14:05     champion  v7        1f3c9e2      33%\n\nautoscaler: scaled 2 -> 3 at 14:05 (queue depth)\nrollout:    none started",
+          "notes": [
+            "The alias moved at 13:50, but no rollout was started. Pods a1 and b7 still hold version 6 from their 09:12 start.",
+            "The autoscaler added c4 at 14:05, and it resolved the alias to version 7. A third of traffic now runs the new model.",
+            "Nothing failed and no deploy happened, yet the same ticket can get two different labels depending on the pod.",
+            "Every replica reporting its resolved version is what makes this visible at all."
+          ]
+        },
+        {
+          "t": "tradeoff",
+          "title": "Promote by moving a registry alias or by redeploying a new image",
+          "options": [
+            {
+              "name": "Move a registry alias",
+              "gain": [
+                "Fast, with no build",
+                "Promotion and rollback recorded in one place"
+              ],
+              "cost": [
+                "Replicas pick it up only when they resolve again",
+                "The deployment config does not show what runs"
+              ],
+              "choose": "Choose this when a rollout is triggered with every alias move and each replica reports the version it resolved."
+            },
+            {
+              "name": "Redeploy with the version pinned",
+              "gain": [
+                "The manifest states exactly what runs",
+                "Rollouts and rollbacks use the same tooling as code"
+              ],
+              "cost": [
+                "A deploy for every model change",
+                "Slower to roll back than an alias move"
+              ],
+              "choose": "Choose this for production when auditability matters most: resolve the alias in CI and write the version into the manifest."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Training has its own recovery problem. A checkpoint that holds only the weights is enough to serve a model, not to resume training it. Resuming cleanly also needs the optimizer state, the learning-rate schedule position, the step counter, the data loader's position and random seeds. Without the optimizer state, the first steps after resume update the weights poorly and the loss spikes before it recovers."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "A weights-only checkpoint is not a resume point",
+          "text": "If a resumed run's loss jumps well above where it stopped, check the resume log for a missing optimizer or scheduler state. Test resumption on purpose by killing a short run and restarting it, before you rely on it for a long one. Managed clusters can restart failed nodes, but resuming the run correctly is still the training code's job."
+        },
+        {
+          "t": "tradeoff",
+          "title": "Keep every checkpoint or apply a retention policy",
+          "options": [
+            {
+              "name": "Keep every checkpoint",
+              "gain": [
+                "Any point in any run can be revisited",
+                "No decision needed at save time"
+              ],
+              "cost": [
+                "Storage grows with every run; full checkpoints with optimizer state are several times the weights",
+                "Hard to find the one that matters"
+              ],
+              "choose": "Choose this only for short runs or small adapters, where each checkpoint is cheap."
+            },
+            {
+              "name": "Retention policy",
+              "gain": [
+                "Storage stays bounded",
+                "Registered versions are kept on purpose"
+              ],
+              "cost": [
+                "A deleted checkpoint cannot be resumed or audited",
+                "Needs rules everyone follows"
+              ],
+              "choose": "Choose this by default: keep the latest resumable checkpoint per run, the best by eval, and every registered version, and expire the rest."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "Some rough arithmetic shows why. An 8B model's weights in 16-bit precision take about 16 GB. A full fine-tune checkpoint that also keeps 32-bit master weights and the optimizer's running statistics can reach around 100 GB. A LoRA adapter checkpoint is a small fraction of the weights. Treat these as illustrative orders of magnitude; the exact sizes depend on the setup."
+        },
+        {
+          "t": "check",
+          "q": "In the replica log above, what is the right immediate step?",
+          "options": [
+            "Restart only pod c4 so that it matches the two older pods",
+            "Roll out so every pod resolves the alias, and alert on mixed versions",
+            "Move the alias back to version 6 and leave the pods running",
+            "Disable the autoscaler so that no new pods can start today"
+          ],
+          "answer": 1,
+          "explain": "The promotion to version 7 was intended, so the fix is to finish it with a rollout and to detect mixed versions in future. Restarting c4 would resolve version 7 again, moving the alias back undoes an approved promotion, and disabling autoscaling trades a visibility problem for a capacity one."
+        }
+      ]
+    },
+    {
+      "id": "d45-l4",
+      "title": "Supply chain and safety of artifacts",
+      "minutes": 14,
+      "blocks": [
+        {
+          "t": "p",
+          "text": "Loading a model is running someone else's artifact on your GPUs. Older PyTorch weight files use Python's pickle format, and Hugging Face's own documentation warns that unpickling can execute arbitrary code. **safetensors** stores only tensors and their metadata, so loading it cannot run code. Repos that need `trust_remote_code` go further and ship Python that runs when the model loads."
+        },
+        {
+          "t": "compare",
+          "caption": "Weight file formats and what loading them can do",
+          "columns": [
+            "",
+            "safetensors",
+            "Pickle-based (.bin, .pt, .pth)",
+            "Remote code in the repo"
+          ],
+          "rows": [
+            [
+              "Can run code on load",
+              "No, tensors and metadata only",
+              "Yes, unpickling can execute code",
+              "Yes, by design"
+            ],
+            [
+              "Where you see it",
+              "Default for most current Hub models",
+              "Older checkpoints, many research repos",
+              "Models with custom architectures"
+            ],
+            [
+              "What to check",
+              "Hash matches the registry entry",
+              "Source trust, Hub import scan, convert to safetensors",
+              "Read the code and pin its revision"
+            ]
+          ],
+          "verdict": "Accept safetensors by default, convert pickle files in a sandbox before they reach production, and pin and review any remote code."
+        },
+        {
+          "t": "layers",
+          "title": "The path from a public model to a Relay replica",
+          "layers": [
+            {
+              "name": "Public hub repo",
+              "role": "Base model, card, license and gate terms.",
+              "breaks": "The owner pushes new commits, changes the gate, or removes the repo."
+            },
+            {
+              "name": "Internal mirror",
+              "role": "A copy of one approved commit in Relay's object storage, safetensors only.",
+              "breaks": "A mirror without the hash and license record loses provenance."
+            },
+            {
+              "name": "Training and registry",
+              "role": "Adapters trained on the mirror, registered with hashes and lineage.",
+              "breaks": "An adapter registered without its base commit can be loaded on the wrong base."
+            },
+            {
+              "name": "Image and weight store",
+              "role": "Engine image by digest; weights by version or OCI artifact.",
+              "breaks": "A mutable tag lets a different engine or file slip in."
+            },
+            {
+              "name": "Serving replica",
+              "role": "Loads pinned artifacts and reports what it resolved.",
+              "breaks": "A replica that does not report its version hides a mixed rollout."
+            }
+          ]
+        },
+        {
+          "t": "p",
+          "text": "**Provenance** is the record of where an artifact came from and what was done to it. Record the source repo and commit, the sha256 of each file, the license, and who approved it. On the Hub, signed commits show who pushed a file but not that it is safe. Container images can be signed with tools such as Sigstore's cosign. Docker Model Runner and KServe can pull models packaged as OCI artifacts, so the same digest and signing tooling extends to weights."
+        },
+        {
+          "t": "callout",
+          "kind": "pitfall",
+          "title": "trust_remote_code tracks a branch by default",
+          "text": "If a repo needs custom code, setting `trust_remote_code` without pinning a code revision means a new commit to the repo runs in your process at the next restart. vLLM has a separate `--code-revision` setting for exactly this. Read the code once, then pin it."
+        },
+        {
+          "t": "p",
+          "text": "Prompts, eval sets and judge prompts are artifacts too. A system prompt edited in place, an eval set that gained 40 cases, or a judge prompt reworded on Tuesday each change scores without changing the model. MLflow's Prompt Registry treats each prompt version as immutable and lets an alias such as `production` move between versions, loaded as `prompts:/name@production`. Its documentation notes that alias lookups are cached briefly, which matters during a rollback."
+        },
+        {
+          "t": "tradeoff",
+          "title": "One registry for models and prompts or separate tools",
+          "options": [
+            {
+              "name": "One registry for both",
+              "gain": [
+                "One place to answer what ran, with one alias convention",
+                "Model and prompt versions can be linked directly"
+              ],
+              "cost": [
+                "Prompt editors work in an ML tool",
+                "Ties the prompt workflow to the model platform"
+              ],
+              "choose": "Choose this when the same team ships models and prompts and already runs the registry."
+            },
+            {
+              "name": "Separate tools",
+              "gain": [
+                "Each team uses the tool built for its artifact",
+                "Prompt changes can ship without the ML platform"
+              ],
+              "cost": [
+                "Two sets of versions to join in every investigation",
+                "Easy for one side to lose its version discipline"
+              ],
+              "choose": "Choose this when prompts are owned by product or support teams, provided every request logs both versions."
+            }
+          ]
+        },
+        {
+          "t": "callout",
+          "kind": "debug",
+          "title": "Last month's eval result cannot be reproduced",
+          "text": "List every input of that run: model version or commit, engine image, sampling settings, prompt version, eval set version, judge model and judge prompt version. Any of them recorded as a name that can move is your first suspect. Rerun with each one pinned to last month's value until the score matches."
+        },
+        {
+          "t": "check",
+          "q": "Relay's eval score on the same model version fell 4 points between two nightly runs. The model and prompt are unchanged. Which is the most likely cause to check first?",
+          "options": [
+            "The GPU nodes ran warmer than usual",
+            "The judge prompt or eval set changed without a new version",
+            "The model's weights drifted while serving",
+            "Sampling randomness, which is always about 4 points"
+          ],
+          "answer": 1,
+          "explain": "When the model and prompt are fixed, the measuring instruments are the next suspects. A judge prompt or eval set edited in place shifts scores with no model change. Weights do not drift while serving, and run-to-run noise should be measured, not assumed to be 4 points."
+        }
+      ]
+    }
+  ],
+  "fieldGuide": [
+    {
+      "symptom": "Two replicas answer the same request differently during a rollout or after an alias move",
+      "causes": [
+        "Replicas resolved a moving alias at different times",
+        "A rollout is in progress or stalled with mixed versions"
+      ],
+      "look": "The resolved version and start time each replica reports, and the time the alias last moved.",
+      "confirm": "Different pods report different resolved versions, matching the split in answers.",
+      "fix": "Finish or roll back the rollout, and alert when more than one version serves outside a rollout."
+    },
+    {
+      "symptom": "Last month's eval result cannot be reproduced",
+      "causes": [
+        "The record holds names that moved: an alias, a branch, a judge prompt file",
+        "The eval set or sampling defaults changed"
+      ],
+      "look": "The stored eval record: which inputs are immutable identifiers and which are names.",
+      "confirm": "Pinning the moved input to last month's value restores the score.",
+      "fix": "Record resolved versions of model, engine, prompt, eval set and judge on every run."
+    },
+    {
+      "symptom": "Loss spikes after resuming training from a checkpoint",
+      "causes": [
+        "Optimizer state missing from the checkpoint",
+        "Scheduler or data loader position not restored"
+      ],
+      "look": "The resume log for warnings about optimizer, scheduler or data state, and the checkpoint's file list.",
+      "confirm": "The checkpoint holds weights only, and the spike starts at the first step after resume.",
+      "fix": "Save full resumable checkpoints and test resumption on a short run. Costs more storage per checkpoint."
+    },
+    {
+      "symptom": "Model server fails at startup with 401 or 403 from the Hub on a gated model",
+      "causes": [
+        "401: no valid token reached the request",
+        "403: the token's account has no approved access"
+      ],
+      "look": "The status code in the startup log, the mounted secret, and the account the token belongs to.",
+      "confirm": "The same token fails from a shell in the pod, while an approved account's token succeeds.",
+      "fix": "Grant access to the service account, or mirror the approved revision so startup never needs the Hub."
+    },
+    {
+      "symptom": "Garbled output, raw role markers in replies, or generation that never stops",
+      "causes": [
+        "Tokenizer or chat template from a different revision than the weights",
+        "Adapter loaded on a different base than it was trained on"
+      ],
+      "look": "Tokenizer, template and base revisions in the serving config versus the registry entry.",
+      "confirm": "Serving with the matching tokenizer and template fixes the output.",
+      "fix": "Pin tokenizer revision with the weights and record the template in the registry."
+    },
+    {
+      "symptom": "A model loads with a pickle warning or the Hub flags suspicious imports",
+      "causes": [
+        "Weights stored in a pickle-based format from an untrusted source"
+      ],
+      "look": "The file formats in the repo and the Hub's import scan for each file.",
+      "confirm": "The repo has only `.bin` or `.pt` weights, or the scan lists unexpected imports.",
+      "fix": "Prefer a safetensors revision, or convert in an isolated sandbox and mirror only the result."
+    },
+    {
+      "symptom": "Checkpoint storage costs climb every month and nobody knows which files matter",
+      "causes": [
+        "Every checkpoint of every run is kept, many with full optimizer state"
+      ],
+      "look": "Storage by run and by checkpoint type, and which checkpoints are linked from the registry.",
+      "confirm": "Most stored bytes belong to runs that produced no registered version.",
+      "fix": "Keep the latest resumable and the best checkpoint per run plus registered versions; expire the rest."
+    },
+    {
+      "symptom": "A new pod behaves differently though no deploy happened",
+      "causes": [
+        "The image uses a mutable tag, or weights load from a branch",
+        "The repo's generation config changed default sampling"
+      ],
+      "look": "Image digest and resolved revisions on the new pod versus the old ones.",
+      "confirm": "The new pod reports a different digest or commit.",
+      "fix": "Deploy by digest and commit, and set sampling explicitly in the client."
+    }
+  ],
+  "glossary": [
+    {
+      "term": "Revision",
+      "def": "An immutable identifier for an artifact's exact content, such as a commit hash, a registry version number or an image digest."
+    },
+    {
+      "term": "Alias",
+      "def": "A movable name that points to a revision, such as a branch, an image tag, or a registry alias like champion."
+    },
+    {
+      "term": "Model hub",
+      "def": "A service for publishing and finding models, with versioned repositories, model cards and access control. The Hugging Face Hub is the common example."
+    },
+    {
+      "term": "Model card",
+      "def": "The document in a model repository describing intended use, training data, limitations and license."
+    },
+    {
+      "term": "Gated model",
+      "def": "A Hub repository whose files require an approved access request; downloads need a token from an approved account."
+    },
+    {
+      "term": "Model registry",
+      "def": "A team's record of the models it trains and ships: versions, aliases, tags, and links to runs, data and evals."
+    },
+    {
+      "term": "Promotion",
+      "def": "Moving a model version toward production behind eval evidence, usually by moving an alias."
+    },
+    {
+      "term": "Resumable checkpoint",
+      "def": "A training checkpoint with weights, optimizer state, schedule position, step and data position, enough to continue a run cleanly."
+    },
+    {
+      "term": "safetensors",
+      "def": "A file format that stores only tensors and metadata, so loading it cannot execute code."
+    },
+    {
+      "term": "Pickle",
+      "def": "Python's object serialization format, used by older weight files. Loading a pickle can execute arbitrary code."
+    },
+    {
+      "term": "Provenance",
+      "def": "The record of where an artifact came from: source, commit, file hashes, license, and who approved it."
+    },
+    {
+      "term": "OCI artifact",
+      "def": "Content stored in a container registry by digest. Some tools package model weights this way."
+    }
+  ],
+  "apply": {
+    "title": "Find every moving name between your code and the model",
+    "minutes": 15,
+    "steps": [
+      "Open the config that chooses your model: provider model name, Hub repo, local path or gateway route. Mark each name as a revision or an alias.",
+      "For each alias, find out what it resolves to today and write the resolved value next to it.",
+      "Check your request logs or traces for one recent call. Note whether they record the resolved model, the prompt version and the sampling settings, or only the names you asked for.",
+      "List the weight files you load and their formats. Flag any `.bin` or `.pt` file and any use of remote code."
+    ]
+  },
+  "quiz": [
+    {
+      "id": "d45-q01",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "revision-alias",
+        "pinning"
+      ],
+      "diagnostic": true,
+      "q": "A service loads a model from a public hub repository by name, with no revision specified. The repository owner pushes new weights. What happens?",
+      "options": [
+        "Running replicas switch to the new weights within minutes",
+        "Nothing ever changes until someone updates the name",
+        "Each replica gets the new weights the next time it starts",
+        "The service fails to start until a revision is specified"
+      ],
+      "answer": 2,
+      "explain": "An unpinned load resolves the default branch at startup, so replicas pick up new weights when they restart or scale up, and running ones keep what they loaded. That produces mixed versions and changes nobody deployed.",
+      "why": [
+        "Loaded weights stay in memory; nothing reloads them while running.",
+        "The name is a branch, which moves with every push.",
+        "",
+        "Libraries default to the main branch when no revision is given."
+      ]
+    },
+    {
+      "id": "d45-q02",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "gated-models",
+        "startup"
+      ],
+      "artifact": {
+        "lang": "log",
+        "code": "INFO  starting vLLM: model=example-org/guard-8b\nERROR GatedRepoError: 401 Client Error.\n      Cannot access gated repo for url .../resolve/main/config.json.\n      Access to model example-org/guard-8b is restricted.\n      You must have access to it and be authenticated to access it.\nERROR engine failed to start, exit code 1"
+      },
+      "q": "The service account's access request was approved yesterday. What do you check first?",
+      "options": [
+        "Whether the access approval was revoked overnight",
+        "Whether the token secret is mounted and exposed to the server",
+        "Whether the model's license allows commercial use",
+        "Whether the cluster can resolve the Hub's DNS name"
+      ],
+      "answer": 1,
+      "explain": "A 401 means the request carried no valid credentials, so the token never reached it, typically a missing or misnamed secret. A revoked approval would surface as a 403, since the token would still authenticate. DNS failures produce connection errors, not HTTP status codes.",
+      "why": [
+        "A revoked approval returns 403 with a valid token, not 401.",
+        "",
+        "License terms are not checked by the download.",
+        "A DNS problem gives a connection error with no status code."
+      ]
+    },
+    {
+      "id": "d45-q03",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "mixed-revisions",
+        "rollout"
+      ],
+      "context": "Support reports that the same ticket, retried twice, got two different triage labels. No deploy happened today.",
+      "artifact": {
+        "lang": "log",
+        "code": "pod             started  alias     resolved\nvllm-triage-a1  08:55    champion  v6\nvllm-triage-b3  08:55    champion  v6\nvllm-triage-d8  15:31    champion  v7\nregistry: champion moved v6 -> v7 at 15:02 by ml-oncall"
+      },
+      "q": "What is the most likely explanation?",
+      "options": [
+        "Sampling randomness makes labels vary between calls",
+        "The autoscaler started a pod after the alias moved, so it loaded v7",
+        "Pod d8 has a corrupted copy of version 6",
+        "The registry returned the wrong version to pod d8"
+      ],
+      "answer": 1,
+      "explain": "The alias moved at 15:02 with no rollout, and the only pod started afterwards resolved v7. Traffic is now split between two models. Randomness could explain one flip, but the pod table shows two versions serving, which explains it without guessing.",
+      "why": [
+        "Possible in general, but the evidence shows two model versions serving, a sufficient cause.",
+        "",
+        "It reports v7, the version the alias pointed to when it started.",
+        "The registry did what it was asked: v7 was the champion at 15:31."
+      ]
+    },
+    {
+      "id": "d45-q04",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "checkpoints",
+        "resume"
+      ],
+      "artifact": {
+        "lang": "log",
+        "code": "step 3000  loss 0.62  checkpoint saved (model.safetensors)\n--- node preempted; job restarted ---\nresume from checkpoint-3000: weights loaded\nWARN optimizer.pt not found, initializing a fresh optimizer\nstep 3010  loss 1.41\nstep 3200  loss 0.95\nstep 3600  loss 0.70"
+      },
+      "q": "Why did the loss jump after resuming?",
+      "options": [
+        "The node that resumed the job had a different GPU type",
+        "The checkpoint kept only weights, so the optimizer restarted without its state",
+        "The data at steps 3000 to 3200 was harder than before",
+        "Safetensors files lose precision when saved"
+      ],
+      "answer": 1,
+      "explain": "The warning says it directly: the optimizer state was not saved, so the resumed run started with a fresh optimizer and its first updates knocked the loss up. A resumable checkpoint needs the optimizer and scheduler state too. Harder data would not coincide exactly with the resume.",
+      "why": [
+        "GPU type changes speed, not the loss trajectory.",
+        "",
+        "A spike that starts exactly at the resume and decays points at the restart, not the data.",
+        "Safetensors stores tensors exactly as given."
+      ]
+    },
+    {
+      "id": "d45-q05",
+      "type": "mcq",
+      "level": 3,
+      "tags": [
+        "reproducibility",
+        "eval-versioning"
+      ],
+      "context": "An auditor asks you to reproduce an eval from October that scored 0.88. Today's rerun scores 0.83.",
+      "artifact": {
+        "lang": "json",
+        "code": "{\"eval_run\": \"2026-10-14\", \"score\": 0.88,\n \"model\": \"models:/relay-triage-8b@champion\",\n \"prompt\": \"triage_system.txt\",\n \"eval_set\": \"gs://relay-evals/triage/\",\n \"judge\": \"reply-judge route, judge_prompt.txt\"}"
+      },
+      "q": "What is the core problem with this record?",
+      "options": [
+        "The score was rounded to two decimals",
+        "Every input is a name that can move, so October's run cannot be rebuilt",
+        "The eval set is stored in object storage instead of the warehouse",
+        "The record should have used the model's commit hash only"
+      ],
+      "answer": 1,
+      "explain": "The alias, the prompt file, the eval folder and the judge route have all possibly changed since October. Pinning only the model would still leave the prompt, data and judge unrecorded. Each input needs a resolved version stored with the score.",
+      "why": [
+        "Rounding cannot explain a 5-point gap.",
+        "",
+        "Where the set lives matters less than recording which version was used.",
+        "The model is one of four moving inputs; pinning it alone is not enough."
+      ]
+    },
+    {
+      "id": "d45-q06",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "revision-alias",
+        "pinning"
+      ],
+      "context": "Relay has a notebook environment where engineers try new open-weight models, and the production triage pool that serves customers.",
+      "q": "Which policy fits?",
+      "options": [
+        "Pin commits everywhere, including notebooks",
+        "Track branches everywhere so both stay current",
+        "Track branches in notebooks; pin commits and image digests in production",
+        "Pin in notebooks; track branches in production to get fixes quickly"
+      ],
+      "answer": 2,
+      "explain": "Exploration benefits from picking up new versions, and nothing there needs to be reproduced. Production needs every replica identical and every output traceable, so it pins. Tracking in production trades auditability for convenience in the place that can least afford it.",
+      "why": [
+        "Workable but needless friction where reproducibility is not required.",
+        "Production replicas would drift and outputs could not be traced.",
+        "",
+        "It inverts the needs: production is where drift does harm."
+      ]
+    },
+    {
+      "id": "d45-q07",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "weight-delivery",
+        "images"
+      ],
+      "context": "Relay's triage adapter changes weekly and the engine image monthly. Startup must not depend on the public Hub, and nodes already pull images from an internal registry.",
+      "q": "How should replicas get their weights?",
+      "options": [
+        "Bake base and adapter into a new engine image every week",
+        "Pull from the public Hub at startup by branch name",
+        "Pull pinned revisions from an internal mirror at startup, separate from the image",
+        "Copy files onto a shared volume that any engineer can write to"
+      ],
+      "answer": 2,
+      "explain": "Weights that change weekly should not force weekly image rebuilds, and production must not depend on the public Hub. A pinned pull from an internal mirror, or an OCI model artifact in the existing registry, meets both. A shared writable volume loses identity entirely.",
+      "why": [
+        "Weekly multi-gigabyte image builds for a small adapter change.",
+        "Depends on the Hub and follows a moving branch.",
+        "",
+        "Anyone can change the files, so no version identifies them."
+      ]
+    },
+    {
+      "id": "d45-q08",
+      "type": "mcq",
+      "level": 2,
+      "tags": [
+        "promotion",
+        "rollback"
+      ],
+      "context": "Relay's auditors want the deployment config to show exactly which model version serves customers at any time, and rollbacks to use the same review process as code.",
+      "q": "Which promotion mechanism fits?",
+      "options": [
+        "Move the registry alias and let pods pick it up as they restart",
+        "Resolve the alias in CI and write the version into the deployment manifest",
+        "Point production at the newest registered version automatically",
+        "Let each pod choose a version at random during canary"
+      ],
+      "answer": 1,
+      "explain": "Writing the resolved version into the manifest makes the config the record of what runs, and promotions and rollbacks become reviewed deploys. An alias alone leaves the manifest silent and replicas changing whenever they restart."
+    },
+    {
+      "id": "d45-q09",
+      "type": "multi",
+      "level": 2,
+      "tags": [
+        "reproducibility",
+        "pinning"
+      ],
+      "q": "Which of these must be recorded to reproduce one model output exactly? Select all that apply.",
+      "options": [
+        "The weights commit and adapter version",
+        "The tokenizer and chat template revision",
+        "The sampling settings actually applied",
+        "The prompt version, including tool schemas",
+        "The name of the Kubernetes node that served it",
+        "The wall-clock time the request arrived"
+      ],
+      "answers": [
+        0,
+        1,
+        2,
+        3
+      ],
+      "explain": "Weights, tokenizer and template, sampling and prompt all change the output. The node name and arrival time do not, unless something else that varies by node, such as the engine image, is unpinned, and that is what you would record instead."
+    },
+    {
+      "id": "d45-q10",
+      "type": "order",
+      "level": 1,
+      "tags": [
+        "promotion"
+      ],
+      "q": "Put the steps of promoting a new model version in order.",
+      "items": [
+        "Register the version with its run, data and recipe",
+        "Score it against the champion on the eval gate",
+        "Point the challenger alias at it for shadow and canary traffic",
+        "Move the champion alias, recording who and why",
+        "Roll replicas and confirm each reports the new version"
+      ],
+      "explain": "Evidence comes before exposure, limited exposure before full exposure, and the alias move is not finished until every replica has resolved it, which is the step teams most often skip."
+    },
+    {
+      "id": "d45-q11",
+      "type": "match",
+      "level": 3,
+      "tags": [
+        "diagnosis",
+        "gated-models"
+      ],
+      "q": "Match each symptom to its most likely cause.",
+      "pairs": [
+        [
+          "Raw role markers appear in replies",
+          "Tokenizer or chat template mismatch with the weights"
+        ],
+        [
+          "Startup fails with 401 on a gated repo",
+          "No valid token reached the download"
+        ],
+        [
+          "Startup fails with 403 on a gated repo",
+          "The token's account lacks approved access"
+        ],
+        [
+          "Loss jumps right after a resume",
+          "Optimizer state missing from the checkpoint"
+        ],
+        [
+          "Retries of one ticket get different labels",
+          "Replicas resolved a moving alias at different times"
+        ]
+      ],
+      "explain": "Each symptom points at one missing identity or piece of state: the template, the credential, the authorization, the optimizer, the version. Naming which one is missing tells you where to look."
+    },
+    {
+      "id": "d45-q12",
+      "type": "open",
+      "level": 3,
+      "context": "Legal asks that Relay be able to explain any reply sent in the last 90 days: which model, prompt and inputs produced it.",
+      "tags": [
+        "reproducibility",
+        "provenance"
+      ],
+      "q": "What would you record per request and per model, and where?",
+      "rubric": [
+        "Per request: resolved model and adapter versions, engine digest, sampling settings, prompt version, retrieved context or index snapshot",
+        "Per model version in a registry: base commit, file hashes, training data snapshot, recipe commit, eval results, license",
+        "Records resolved values rather than aliases or route names",
+        "Stores the request record in the trace or warehouse with a 90-day or longer retention",
+        "Keeps every version that served traffic in the window, so it can be reloaded"
+      ],
+      "model": "On every request, write the resolved base commit, adapter version, engine image digest, applied sampling settings, prompt version and the retrieved context IDs to the trace and the warehouse, kept for at least 90 days. In the registry, each version carries its base commit, file hashes, data snapshot, recipe commit, eval results and license. Never record only aliases or route names, and keep every version that served in the window so it can be reloaded."
+    }
+  ],
+  "drills": [
+    {
+      "id": "d45-x1",
+      "title": "Same ticket, two different answers",
+      "brief": "Since mid-afternoon, Relay's support leads report that retrying a ticket sometimes changes its triage label, for example from shipping to returns. Nobody deployed today. An engineer suggests the model is nondeterministic and wants to set temperature to zero.",
+      "artifact": {
+        "lang": "log",
+        "title": "label changes on retried tickets, today",
+        "code": "hour   retried  label_changed\n12:00     41          1\n13:00     38          0\n14:00     44          1\n15:00     40         12\n16:00     43         14"
+      },
+      "steps": [
+        {
+          "q": "What do you check first?",
+          "options": [
+            "Set temperature to zero for triage and watch the next hour",
+            "Look up which replica and resolved model version served each changed ticket",
+            "Rerun the nightly eval on the current champion",
+            "Ask the provider whether the hosted model changed today"
+          ],
+          "answer": 1,
+          "explain": "The change rate jumped at 15:00 from near zero, which nondeterminism would not do on its own. Traces that carry the replica and resolved version tell you in minutes whether two models are serving. Changing temperature first would mask the evidence, and triage runs on the self-served model, not the hosted one.",
+          "reveal": "Every changed ticket has one attempt on a pod reporting v6 and one on a pod reporting v7.",
+          "artifact": {
+            "lang": "log",
+            "code": "pod             started  alias     resolved\nvllm-triage-a1  07:58    champion  v6\nvllm-triage-b2  07:58    champion  v6\nvllm-triage-e5  15:07    champion  v7\nvllm-triage-f1  15:44    champion  v7"
+          }
+        },
+        {
+          "q": "Why are two versions serving with no deploy?",
+          "options": [
+            "The registry is returning a random version on each lookup",
+            "The alias moved, and pods started afterwards resolved v7",
+            "Pods e5 and f1 pulled a corrupted engine image at startup",
+            "vLLM silently reloaded new weights on pods a1 and b2"
+          ],
+          "answer": 1,
+          "explain": "Pods started after the alias moved report v7 and pods started before it report v6. That is how alias resolution at startup behaves. Nothing reloads weights in place, and the registry answered correctly at each start.",
+          "reveal": "The registry shows champion moved from v6 to v7 at 14:52 after the eval gate passed. The engineer meant to start a rollout afterwards and was paged away."
+        },
+        {
+          "q": "What do you do now?",
+          "options": [
+            "Restart pods e5 and f1 so that they match the older pods",
+            "Start the rollout so every pod resolves v7, as approved",
+            "Move the alias back to v6 and leave all the pods alone",
+            "Scale the triage pool down to the two original pods"
+          ],
+          "answer": 1,
+          "explain": "The promotion was approved, so finishing it gives one consistent model. Restarting e5 and f1 would resolve v7 again. Moving the alias back without a rollout leaves v7 pods serving until they restart, the same split in reverse.",
+          "reveal": "After the rollout all four pods report v7 and label changes on retries drop back to about one an hour."
+        },
+        {
+          "q": "How do you stop this from recurring?",
+          "options": [
+            "Ban autoscaling on the triage pool so pods never start mid-day",
+            "Tie alias moves to a rollout, and alert on mixed versions",
+            "Set temperature to zero so small differences disappear",
+            "Have someone review the registry by hand every morning"
+          ],
+          "answer": 1,
+          "explain": "Tying the alias move to a rollout closes the gap that caused this, and the alert catches any other path to mixed versions, such as a stalled rollout. Banning autoscaling costs capacity, and temperature zero hides symptoms while two models still serve."
+        }
+      ],
+      "debrief": "Root cause: the champion alias moved without a rollout, and the autoscaler started new pods that resolved the new version while old pods kept the old one. The suggested temperature change would have hidden the split without fixing it. The fix was finishing the rollout, then making every alias move trigger one and alerting on mixed versions. The general lesson: an alias is only promoted when every replica has resolved it, and replicas must report what they resolved."
+    },
+    {
+      "id": "d45-x2",
+      "title": "Design review: a model supply chain for Relay",
+      "brief": "Relay will add an open-weight guardrail model from the Hugging Face Hub next to its triage model. Legal wants any reply from the last 90 days to be explainable, security wants no untrusted code in the serving path, and the platform team wants startup to survive a Hub outage. You review the design.",
+      "steps": [
+        {
+          "q": "The chosen repo offers both `pytorch_model.bin` and `model.safetensors` at the same commit. What do you take?",
+          "options": [
+            "The .bin file, because it is the original format",
+            "Only the safetensors file, with its hash recorded",
+            "Both, so either can be used if one fails",
+            "Whichever loads faster on the test node"
+          ],
+          "answer": 1,
+          "explain": "Safetensors cannot execute code on load, so taking only that file removes the pickle risk with no loss. Recording its hash lets every later step verify it. Keeping the .bin around invites someone to load it later.",
+          "reveal": "The model card also says the repo needs `trust_remote_code` for a custom tokenizer."
+        },
+        {
+          "q": "What do you do about the remote code requirement?",
+          "options": [
+            "Enable it and let it follow the main branch",
+            "Read the code, then pin the code revision along with the weights",
+            "Disable it and hope the default tokenizer works",
+            "Copy the code into the application without review"
+          ],
+          "answer": 1,
+          "explain": "Remote code runs in the serving process, so it needs the same review and pinning as any dependency. Letting it track a branch means a new commit runs at the next restart. Silently using a default tokenizer risks the garbled-output failure.",
+          "reveal": "The reviewed code is pinned to the same commit as the weights."
+        },
+        {
+          "q": "Where do replicas load the model from?",
+          "options": [
+            "The Hub, at the pinned commit, using a service account token",
+            "An internal mirror of the pinned commit, with hashes checked at load",
+            "Each engineer's laptop cache, synced nightly",
+            "The Hub by branch name, cached on each node"
+          ],
+          "answer": 1,
+          "explain": "A mirror keeps startup working through a Hub outage or a change to the gate terms, and hash checks prove the bytes match the approved record. Loading from the Hub, even pinned, still fails when the Hub or the gate does.",
+          "reveal": "The mirror job copies the approved commit, verifies hashes and writes a registry entry with source, commit, hashes, license and approver."
+        },
+        {
+          "q": "What does each request record so Legal can explain a reply?",
+          "options": [
+            "The route name and alias the application asked for on each call",
+            "Resolved model versions, engine digest, sampling, prompt and context IDs",
+            "A full copy of the model weights stored alongside each request",
+            "Only the final reply text, kept in the ticket history"
+          ],
+          "answer": 1,
+          "explain": "Resolved identifiers are small to store and enough to rebuild the call from the registry. Route names and aliases tell you what was asked for, not what ran, and copying weights per request is far too expensive.",
+          "reveal": "Langfuse spans now carry these fields, and the warehouse keeps them for a year."
+        }
+      ],
+      "debrief": "A safe model supply chain takes only safetensors, pins and reviews any remote code, mirrors an approved commit into storage you control, and records provenance in the registry. Each request logs resolved versions so any reply can be explained. The pattern is the same for every artifact: an immutable identity, a record of where it came from, and a log of which one ran."
+    }
+  ],
+  "uses": [
+    {
+      "when": "Replicas of the same model sometimes give different answers to the same input, and nobody deployed anything.",
+      "reach": "Have each replica report its resolved model, tokenizer and engine versions, and pin them in the deployment.",
+      "why": "Moving names resolve at startup, so pods started at different times can run different artifacts.",
+      "skip": "Single-replica development setups where nothing restarts on its own."
+    },
+    {
+      "when": "An auditor or customer asks why the system said something weeks ago.",
+      "reach": "Per-request records of resolved model, prompt, sampling and context versions, joined to a registry entry with lineage.",
+      "why": "Resolved identifiers point at immutable artifacts that can be reloaded; names only say what was asked for.",
+      "skip": "Throwaway prototypes whose outputs nobody will ever question."
+    },
+    {
+      "when": "A team ships a new model version every week and needs fast, reviewable rollbacks.",
+      "reach": "A model registry with versions and aliases, with alias moves tied to an automatic rollout.",
+      "why": "Promotion and rollback become one recorded alias change, and the rollout makes every replica pick it up.",
+      "skip": "Models that change once a year, where a pinned version in the manifest is simpler."
+    },
+    {
+      "when": "Production depends on a gated or third-party model from a public hub.",
+      "reach": "Mirror one approved commit into your own storage, with hashes, license and approver in the registry.",
+      "why": "Startup no longer depends on the hub's availability or on changes to the gate terms.",
+      "skip": "Short experiments in notebooks, where pulling from the hub directly is fine."
+    },
+    {
+      "when": "A team wants to try a community model that ships only pickle-based weights.",
+      "reach": "Convert to safetensors in an isolated sandbox, check the Hub's import scan, and mirror only the converted file.",
+      "why": "Unpickling can execute code, so the risky step happens once, away from production.",
+      "skip": "Models already published in safetensors from a source you trust."
+    },
+    {
+      "when": "Eval scores move between nights while the model and prompt are unchanged.",
+      "reach": "Version the eval set, the judge model and the judge prompt, and store their versions with every score.",
+      "why": "The measuring instruments are artifacts too; changing them in place changes the score.",
+      "skip": "One-off exploratory evals that will never be compared with later runs."
+    }
+  ],
+  "resources": [
+    {
+      "title": "Download files from the Hub",
+      "by": "Hugging Face Hub client documentation",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/huggingface_hub/guides/download",
+      "why": "How the revision parameter takes a branch, tag or full commit hash, and how the cache is keyed by commit. Read the first two sections."
+    },
+    {
+      "title": "Gated models",
+      "by": "Hugging Face Hub documentation",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/hub/models-gated",
+      "why": "How access requests, approval and tokens work, from both sides. Read the user section before debugging a 401 or 403."
+    },
+    {
+      "title": "Model Registry Workflows",
+      "by": "MLflow documentation",
+      "kind": "docs",
+      "url": "https://mlflow.org/docs/latest/ml/model-registry/workflow/",
+      "why": "Versions, tags and aliases in practice, and the note that stages are deprecated in favor of aliases. Twenty minutes."
+    },
+    {
+      "title": "Prompt Registry",
+      "by": "MLflow documentation",
+      "kind": "docs",
+      "url": "https://mlflow.org/docs/latest/genai/prompt-registry/",
+      "why": "Immutable prompt versions with movable aliases. Useful even if you use another tool, as a model of the discipline."
+    },
+    {
+      "title": "Pickle Scanning",
+      "by": "Hugging Face Hub documentation",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/hub/security-pickle",
+      "why": "Why loading pickle weights can run code, what the Hub's scanner does and does not catch. Fifteen minutes."
+    },
+    {
+      "title": "Safetensors",
+      "by": "Hugging Face documentation",
+      "kind": "docs",
+      "url": "https://huggingface.co/docs/safetensors/index",
+      "why": "The format that removes code execution from loading. Skim it so you know what to ask for."
+    },
+    {
+      "title": "Engine Arguments",
+      "by": "vLLM documentation",
+      "kind": "docs",
+      "url": "https://docs.vllm.ai/en/latest/configuration/engine_args/",
+      "why": "Look up `--revision`, `--tokenizer-revision`, `--code-revision` and `--generation-config`, the settings that decide what a vLLM server actually loads."
+    }
+  ],
+  "atlas": [
+    {
+      "id": "concept-artifact-identity",
+      "note": "You turn revision versus alias into checks on a manifest, a registry entry and a request log."
+    },
+    {
+      "id": "concept-training-recovery-state",
+      "note": "You learn to read a resume log and tell a weights-only checkpoint from a resumable one by the loss spike."
+    },
+    {
+      "id": "product-hugging-face-hub",
+      "note": "You use the Hub's revisions and gated access deliberately, and mirror approved commits so production never depends on it."
+    },
+    {
+      "id": "product-mlflow-model-registry",
+      "note": "You run promotion as alias moves tied to rollouts, and see why an alias alone does not change what replicas serve."
+    },
+    {
+      "id": "product-google-model-registry",
+      "note": "The same version-and-alias pattern appears in Google's registry, so the discipline carries across platforms."
+    },
+    {
+      "id": "concept-persistent-storage",
+      "note": "You weigh checkpoint retention against storage cost, keeping resumable, best and registered checkpoints on purpose."
+    },
+    {
+      "id": "model-hubs",
+      "note": "This day separates finding a model on a hub from approving it, recording it and shipping it."
+    }
+  ]
+}

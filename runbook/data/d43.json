@@ -550,7 +550,7 @@
         },
         {
           "t": "p",
-          "text": "A **persona** is the character an assistant presents, with a name and a consistent voice. Combined with memory, it simulates a relationship. It holds no authority of its own: Relay's persona cannot promise a refund that policy forbids, and the continuity it shows is a recall of stored text, not knowledge of the person. Keep that clear to users, especially vulnerable ones."
+          "text": "A **persona** is the character an assistant presents, with a name and a consistent voice. Combined with memory, it simulates a relationship. It holds no authority of its own: Relay's persona cannot promise a refund that policy forbids, and the continuity it shows is recalled text, and it knows nothing else about the person. Keep that clear to users, especially vulnerable ones."
         },
         {
           "t": "p",
