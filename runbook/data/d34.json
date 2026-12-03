@@ -194,15 +194,15 @@
             ],
             [
               "Labs offering both",
-              "Mistral, DeepSeek, Alibaba Qwen; Google Gemma and OpenAI open-weight releases",
+              "Mistral, DeepSeek, Alibaba Qwen, Meta; Google Gemma and OpenAI open-weight releases",
               "Hosted APIs and downloadable weights, often under different licenses",
               "Which license applies to which release"
             ],
             [
-              "Open-weight first",
-              "Meta Llama family",
-              "Weights under a community license",
-              "Acceptable-use terms and user thresholds"
+              "Open-weight only",
+              "Research releases such as Ai2's OLMo, and community fine-tunes on Hugging Face",
+              "Weights, sometimes with training data and code, under licenses from permissive to community terms",
+              "License terms, acceptable-use rules and any user thresholds"
             ],
             [
               "Clouds and inference hosts",
@@ -343,7 +343,7 @@
         },
         {
           "t": "p",
-          "text": "Read a quantized file's name for two things: the bit width and the method. GGUF is the single-file format used by llama.cpp; names such as `Q4_K_M` encode a 4-bit scheme that keeps a per-block scale, which is why it averages about 4.5 bits per weight. GPU engines load other formats, so check that your engine supports the method before you download a checkpoint."
+          "text": "Read a quantized file's name for two things: the bit width and the method. GGUF is the single-file format used by llama.cpp; names such as `Q4_K_M` encode a 4-bit scheme that stores a scale and minimum per block, which is why Q4_K averages about 4.5 bits per weight. The `_M` variant keeps some tensors at higher precision, so the file comes out a little larger. GPU engines load other formats, so check that your engine supports the method before you download a checkpoint."
         },
         {
           "t": "tradeoff",
@@ -987,14 +987,14 @@
       ],
       "q": "Put the steps of a model bake-off in order.",
       "items": [
-        "Pull and freeze fifty real cases with expected outcomes",
-        "Write the pass bar for quality, tool calls, latency and cost",
-        "Port the prompt to each candidate's format",
-        "Run all candidates on the same cases with fixed settings",
-        "Compare per category and read the disagreements",
-        "Promote survivors to the full nightly eval"
+        "Freeze fifty real cases and write the pass bar before any run",
+        "Run every candidate on those cases with its ported prompt and fixed settings",
+        "Grade every output with the nightly grader",
+        "Drop candidates that miss the written bar",
+        "Read the cases where the surviving candidates disagree",
+        "Promote the survivors to the full nightly eval"
       ],
-      "explain": "The bar is written before results exist so nobody moves it to fit a favorite. Porting comes before running so no candidate is handicapped by a prompt tuned for another. Fifty cases only separate large gaps, so survivors go to the full set before a decision."
+      "explain": "The cases and the bar are fixed before results exist so nobody moves them to fit a favorite. You can only check the bar after grading, and only read disagreements among candidates that survived it. Fifty cases only separate large gaps, so survivors go to the full set before a decision."
     },
     {
       "id": "d34-q10",
@@ -1241,7 +1241,7 @@
       "title": "Model deprecations",
       "by": "Claude Platform documentation",
       "kind": "docs",
-      "url": "https://docs.claude.com/en/docs/about-claude/model-deprecations",
+      "url": "https://platform.claude.com/docs/en/about-claude/model-deprecations",
       "why": "A provider deprecation page in full: lifecycle states, retirement dates, and the note that partner clouds set their own schedules. Use it as the model for what to track for any provider."
     },
     {

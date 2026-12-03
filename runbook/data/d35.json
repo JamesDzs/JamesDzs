@@ -239,7 +239,7 @@
         },
         {
           "t": "p",
-          "text": "The real tools expose both steps. LiteLLM has pre-call checks that filter deployments by context window and region, separate fallback lists for context-window and content-policy errors, retries and cooldowns for failing deployments. OpenRouter takes a `models` list for model fallbacks and a provider object with `require_parameters`, `data_collection`, `zdr` and allowed quantizations. Cloudflare AI Gateway has fallbacks on its universal endpoint and dynamic routes with conditions, rate limits and budget limits."
+          "text": "The real tools expose both steps. LiteLLM has pre-call checks that filter deployments by context window and region, separate fallback lists for context-window and content-policy errors, retries and cooldowns for failing deployments. OpenRouter takes a `models` list for model fallbacks and a provider object with `require_parameters`, `data_collection`, `zdr` and allowed quantizations. Cloudflare AI Gateway has dynamic routes with conditions, percentage splits, rate limits and budget limits that switch to a fallback; its older universal endpoint, which also takes a fallback chain, is deprecated."
         },
         {
           "t": "compare",
@@ -382,7 +382,7 @@
         {
           "t": "code",
           "lang": "http",
-          "title": "A 429 that the provider never sent (abridged)",
+          "title": "A 429 that the provider never sent (abridged; error wording illustrative)",
           "code": "POST /v1/chat/completions HTTP/1.1\nHost: llm-gateway.relay.internal\nAuthorization: Bearer sk-eval-...\n\nHTTP/1.1 429 Too Many Requests\nx-ratelimit-limit-tokens: 200000\nx-ratelimit-remaining-tokens: 0\nx-litellm-call-id: 5b0e9c41-...\n\n{\"error\": {\"type\": \"rate_limit_error\",\n  \"message\": \"key sk-eval-... over its tokens-per-minute limit\"}}",
           "notes": [
             "The host is the gateway, and the call ID is the gateway's own. The provider was never contacted.",
@@ -542,7 +542,7 @@
           "notes": [
             "`model-group` is what Relay asked for; `model-id` and `api-base` say which deployment answered. Here the fallback did.",
             "Two retries on the primary, then one fallback, explain the 11.8 second total.",
-            "The body's `model` field repeats the requested name, so a log that records only the body cannot show the fallback. Log the headers.",
+            "By default the body's `model` field repeats the requested name, so a log that records only the body cannot show the fallback. Log the headers.",
             "The call ID is what you search for in Langfuse and in the gateway's spend logs."
           ]
         },
@@ -550,7 +550,7 @@
           "t": "callout",
           "kind": "debug",
           "title": "The response names a different model than the one requested",
-          "text": "That is the gateway telling the truth. OpenRouter reports the model that actually served in the body, so a fallback shows up there. LiteLLM keeps the requested name in the body and reports the deployment in headers. Either way, store requested and served model as separate fields and alert when they differ more than usual."
+          "text": "That is the gateway telling the truth. OpenRouter reports the model that actually served in the body, so a fallback shows up there. LiteLLM by default keeps the requested name in the body and reports the deployment in headers; a router setting can put the served model in the body instead. Either way, store requested and served model as separate fields and alert when they differ more than usual."
         },
         {
           "t": "reveal",
@@ -757,7 +757,7 @@
         "The response came from the gateway's cache"
       ],
       "answer": 2,
-      "explain": "The headers show two retries on the primary and one fallback, and the deployment ID is the fallback's. The body repeats the requested name, which is why the app log looks normal. A cache hit would be fast and carry no retries.",
+      "explain": "The headers show two retries on the primary and one fallback, and the deployment ID is the fallback's. By default the body repeats the requested name, which is why the app log looks normal. A cache hit would be fast and carry no retries.",
       "why": [
         "A rendering bug would affect calls on every deployment, and these headers show a fallback.",
         "The served deployment is the fallback, so the primary's version is not in play.",
@@ -1195,7 +1195,7 @@
       "why": "The headers that say which deployment served, how many retries and fallbacks fired, the gateway overhead and the cost. Five minutes; keep it open while debugging."
     },
     {
-      "title": "Provider Selection",
+      "title": "Provider Routing",
       "by": "OpenRouter documentation",
       "kind": "docs",
       "url": "https://openrouter.ai/docs/guides/routing/provider-selection",
@@ -1219,7 +1219,7 @@
       "title": "Home",
       "by": "Agent Router (formerly Envoy AI Gateway) documentation",
       "kind": "docs",
-      "url": "https://aigateway.envoyproxy.io/docs/",
+      "url": "https://theagentrouter.ai/docs/",
       "why": "The Kubernetes-native alternative, built on Envoy. Read the overview to see when a platform team would prefer it over an application-level proxy."
     }
   ],

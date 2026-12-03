@@ -249,7 +249,7 @@
             ],
             [
               "70B at 16-bit on one card",
-              "Does not fit: 140 GB of weights leaves about 1 GB",
+              "Too tight: 140 GB of weights nearly fills the card, leaving little or no KV cache",
               "Fits with about 52 GB for KV cache and overhead"
             ],
             [
@@ -258,7 +258,7 @@
               "70 GB weights, about 122 GB left"
             ]
           ],
-          "verdict": "Read capacity first to see what fits, then bandwidth to see how fast it generates. Check which numbers are per card and which are per eight-card platform."
+          "verdict": "Read capacity first to see what fits, then bandwidth to see how fast it generates. Check which numbers are per card and which are per eight-card platform. Spec-sheet capacities count binary gigabytes, about 7 percent more bytes than the GB in this lesson's arithmetic, so a margin of a few GB is too close to call on paper; load test it."
         },
         {
           "t": "tradeoff",
@@ -310,7 +310,7 @@
             "Two 48 GB cards over PCIe"
           ],
           "answer": 0,
-          "explain": "The 192 GB card holds the weights with about 52 GB to spare for KV cache and overhead. The 141 GB card is left with about 1 GB, too little for any KV cache. Offload and a split are exactly what the question excludes, and 96 GB would not hold the weights anyway."
+          "explain": "The 192 GB card holds the weights with about 52 GB to spare for KV cache and overhead. The 141 GB card is left with a few GB at most once the runtime loads, far too little KV cache to serve. Offload and a split are exactly what the question excludes, and 96 GB would not hold the weights anyway."
         }
       ]
     },
@@ -885,7 +885,7 @@
       "why": [
         "",
         "GPU-hours and the price are the same both weeks, so cost is identical.",
-        "Throttling would lower utilization, which rose.",
+        "Nothing points to throttling, and the tripled prompt length explains the drop on its own.",
         "High utilization is normal for a busy server and is not the cause."
       ]
     },
@@ -995,15 +995,15 @@
         "memory-sizing",
         "kv-cache"
       ],
-      "context": "A team wants to serve a 70B dense model at 16-bit on one 192 GB accelerator for 20 concurrent conversations of 8,192 tokens. The model card gives 80 layers and 8 key-value heads of 128 values.",
+      "context": "A team wants to serve a 70B dense model at 16-bit on one 192 GB accelerator for 32 concurrent conversations of 8,192 tokens. The model card gives 80 layers and 8 key-value heads of 128 values.",
       "q": "Does it fit? Show the arithmetic and propose what you would change.",
       "rubric": [
         "Weights: 70 billion x 2 bytes = about 140 GB",
-        "KV per token: 2 x 80 x 8 x 128 x 2 = 327,680 bytes; per conversation about 2.7 GB; for 20 about 54 GB",
-        "Total about 194 GB before overhead, so it does not fit",
+        "KV per token: 2 x 80 x 8 x 128 x 2 = 327,680 bytes; per conversation about 2.7 GB; for 32 about 86 GB",
+        "Total about 226 GB before overhead, so it does not fit",
         "Proposes a fix with its cost: 8-bit weights, fewer or shorter conversations, or a second card with a fast link"
       ],
-      "model": "Weights are 70 billion times 2 bytes, about 140 GB. KV is 327,680 bytes per token, about 2.7 GB per 8,192-token conversation, about 54 GB for 20. That is about 194 GB before overhead, more than 192. At 8-bit weights it becomes about 124 GB plus overhead and fits, after a per-category eval."
+      "model": "Weights are 70 billion times 2 bytes, about 140 GB. KV is 327,680 bytes per token, about 2.7 GB per 8,192-token conversation, about 86 GB for 32. That is about 226 GB before overhead, well over 192. At 8-bit weights it becomes about 156 GB plus overhead and fits, after a per-category eval."
     }
   ],
   "drills": [
@@ -1120,7 +1120,7 @@
           "explain": "Finance compares against a per-token API price, so the honest figure is paid GPU-hours divided by tokens served, also expressed per summary. Showing the full-load figure and paid hours explains the gap and what would close it. Utilization and GPU counts do not convert to price."
         }
       ],
-      "debrief": "Self-hosting looked four times cheaper than it was because the full-load figure ignored idle hours. Converting GPU-hours to tokens with a measured throughput, then dividing paid hours by tokens actually served, gave the real number, and scaling plus trough filling brought it down. The general lesson: price self-hosted inference on tokens served per paid hour, and compare that with the API, never the full-load figure."
+      "debrief": "Self-hosting looked 3.6 times cheaper than it was because the full-load figure ignored idle hours. Converting GPU-hours to tokens with a measured throughput, then dividing paid hours by tokens actually served, gave the real number, and scaling plus trough filling brought it down. The general lesson: price self-hosted inference on tokens served per paid hour, and compare that with the API, never the full-load figure."
     }
   ],
   "uses": [
@@ -1259,7 +1259,7 @@
     },
     {
       "id": "product-nvidia-h200-sxm",
-      "note": "You read its memory lines to decide a 70B model does not fit at 16-bit, and its footnotes to halve sparse TFLOPS."
+      "note": "You read its memory lines to see that a 70B model at 16-bit leaves no room for KV cache, and its footnotes to halve sparse TFLOPS."
     },
     {
       "id": "product-amd-instinct-mi300x",
